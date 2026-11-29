@@ -257,14 +257,27 @@ def get_current_user_required(
     return verify_auth_token(authorization, supabase_client=supabase_client)
 
 
+# In-memory admin tokens (username/password based)
+ADMIN_TOKENS: set = set()
+
+def issue_admin_token() -> str:
+    import uuid
+    token = "adm_" + uuid.uuid4().hex
+    ADMIN_TOKENS.add(token)
+    return token
+
 def require_admin_user(
     authorization: Optional[str] = Header(None),
     supabase_client: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """
     FastAPI dependency that enforces an Admin user role.
-    Raises 403 Forbidden if user is authenticated but not an admin.
+    Supports both Supabase admin users and local admin username/password tokens.
     """
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.split(" ", 1)[1].strip()
+        if token in ADMIN_TOKENS:
+            return {"id": "admin", "email": "admin", "role": "admin"}
     user = get_current_user_required(authorization, supabase_client=supabase_client)
     user_role = user.get("role")
     user_email = (user.get("email") or "").strip().lower()

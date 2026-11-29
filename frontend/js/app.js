@@ -30,6 +30,8 @@ const els = {
 let currentJobId = null;
 let eventSource = null;
 let allLeads = [];
+let authToken = localStorage.getItem("authToken") || null;
+let currentUser = null;
 const PAGE_SIZE = 7;
 let currentPage = 1;
 
@@ -154,6 +156,12 @@ async function startScraping() {
     });
     const data = await res.json();
     if (!res.ok) {
+      const code = data.detail?.code || data.detail?.status;
+      if (code === "LOGIN_REQUIRED" || code === "login_required") {
+        openLoginModal();
+        setScrapingState(false);
+        return;
+      }
       log(data.detail || "Failed to start scraping", "ERROR");
       setScrapingState(false);
       return;
@@ -251,6 +259,40 @@ setInterval(() => {
     els.prompt.setAttribute("placeholder", examplePrompts[exampleIndex]);
   }
 }, 3000);
+
+function openLoginModal() {
+  const m = document.getElementById("loginModal");
+  if (m) m.classList.remove("hidden");
+}
+function closeLoginModal() {
+  const m = document.getElementById("loginModal");
+  if (m) m.classList.add("hidden");
+}
+const loginSubmit = document.getElementById("loginSubmit");
+if (loginSubmit) {
+  loginSubmit.addEventListener("click", async () => {
+    const email = document.getElementById("loginEmail").value.trim();
+    const password = document.getElementById("loginPassword").value;
+    const msg = document.getElementById("loginMsg");
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Login failed");
+      authToken = data.access_token;
+      currentUser = data.user;
+      localStorage.setItem("authToken", authToken);
+      if (msg) msg.textContent = "Login successful. Admin will approve your request for >200 leads.";
+      alert("Login successful. Admin will approve your request.");
+      closeLoginModal();
+    } catch (err) {
+      if (msg) msg.textContent = err.message;
+    }
+  });
+}
 
 checkHealth();
 fetchQuota();

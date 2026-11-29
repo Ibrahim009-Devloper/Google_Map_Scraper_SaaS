@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LeadPulse Admin Console</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: { primary: "#1E40AF", background: "#F8FAFC", card: "#FFFFFF", border: "#DBEAFE" },
+          fontFamily: { headline: ["Fira Code", "monospace"], body: ["Fira Sans", "sans-serif"] }
+        }
+      }
+    };
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;600&family=Fira+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: "Fira Sans", sans-serif; background: radial-gradient(circle at top, #eef2ff 0%, #f8fafc 100%); }
+  </style>
+</head>
+<body class="min-h-screen text-slate-800">
+  <header class="bg-white/80 backdrop-blur border-b border-blue-100 px-6 py-4 flex items-center justify-between">
+    <h1 class="font-headline text-xl font-bold text-blue-900">LeadPulse Admin Console</h1>
+    <span id="adminStatus" class="text-xs text-slate-500">Not logged in</span>
+  </header>
+
+  <main class="w-full px-6 py-6 space-y-6">
+    <!-- Admin Login -->
+    <section id="adminLoginCard" class="max-w-md mx-auto glass rounded-2xl border border-blue-100 bg-white p-6 space-y-3 shadow-lg">
+      <h2 class="font-headline text-lg font-bold text-blue-900">Admin Login</h2>
+      <input id="adminUser" placeholder="Username" class="w-full rounded-xl border border-blue-100 px-3 py-2.5 text-sm" />
+      <input id="adminPass" type="password" placeholder="Password" class="w-full rounded-xl border border-blue-100 px-3 py-2.5 text-sm" />
+      <button id="adminLoginBtn" class="w-full rounded-xl bg-gradient-to-r from-blue-700 to-blue-500 text-white font-bold py-3">Login</button>
+      <p id="adminLoginMsg" class="text-xs text-slate-500"></p>
+    </section>
+
+    <!-- Admin Dashboard -->
+    <section id="adminDashboard" class="hidden space-y-6">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="rounded-2xl border border-blue-100 bg-white p-4">
+          <p class="text-xs uppercase text-slate-500">Users</p>
+          <p id="userCount" class="font-headline text-2xl font-bold text-blue-900 mt-1">0</p>
+        </div>
+        <div class="rounded-2xl border border-blue-100 bg-white p-4">
+          <p class="text-xs uppercase text-slate-500">Jobs</p>
+          <p id="jobCount" class="font-headline text-2xl font-bold text-blue-900 mt-1">0</p>
+        </div>
+        <div class="rounded-2xl border border-blue-100 bg-white p-4">
+          <p class="text-xs uppercase text-slate-500">Leads</p>
+          <p id="leadCount" class="font-headline text-2xl font-bold text-blue-900 mt-1">0</p>
+        </div>
+      </div>
+
+      <div class="rounded-2xl border border-blue-100 bg-white p-4">
+        <h3 class="font-headline text-sm font-bold text-blue-900 mb-3">Users</h3>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-blue-50 text-slate-600">
+              <tr>
+                <th class="text-left px-3 py-2">Email</th>
+                <th class="text-left px-3 py-2">Role</th>
+                <th class="text-left px-3 py-2">Plan</th>
+              </tr>
+            </thead>
+            <tbody id="usersTable" class="divide-y divide-blue-50"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="rounded-2xl border border-blue-100 bg-white p-4">
+        <h3 class="font-headline text-sm font-bold text-blue-900 mb-3">Jobs / Searches</h3>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-blue-50 text-slate-600">
+              <tr>
+                <th class="text-left px-3 py-2">Job ID</th>
+                <th class="text-left px-3 py-2">Prompt</th>
+                <th class="text-left px-3 py-2">Status</th>
+                <th class="text-left px-3 py-2">Leads</th>
+                <th class="text-left px-3 py-2">Action</th>
+              </tr>
+            </thead>
+            <tbody id="jobsTable" class="divide-y divide-blue-50"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="rounded-2xl border border-blue-100 bg-white p-4">
+        <h3 class="font-headline text-sm font-bold text-blue-900 mb-3">Job Leads</h3>
+        <div id="jobLeads" class="text-xs text-slate-600">Select a job to view leads.</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/js/admin.js"></script>
+</body>
+</html>

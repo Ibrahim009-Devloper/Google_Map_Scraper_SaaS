@@ -38,6 +38,9 @@ from agent.planner import generate_plan
 from agent.pipeline import run_pipeline
 from backend import temp_store
 from backend import security
+import os
+ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
 from backend import supabase_db
 from backend.excel_exporter import generate_leads_excel
 
@@ -73,10 +76,24 @@ if FRONTEND_DIR.exists():
     async def serve_frontend():
         return FileResponse(str(FRONTEND_DIR / "index.html"))
 
+    @app.get("/admin", tags=["Frontend"])
+    async def serve_admin():
+        return FileResponse(str(FRONTEND_DIR / "admin.html"))
+
 
 @app.get("/health", tags=["Health"])
 def health_check():
     return {"status": "active", "service": "LeadPluse Harvester Pro"}
+
+
+@app.post("/api/admin/login", tags=["Admin"])
+async def admin_login(payload: dict):
+    username = (payload or {}).get("username")
+    password = (payload or {}).get("password")
+    if username == ADMIN_USERNAME and password == ADMIN_PASSWORD:
+        token = security.issue_admin_token()
+        return {"access_token": token}
+    raise HTTPException(status_code=401, detail="Invalid admin credentials")
 
 
 # ============================================================================
@@ -397,9 +414,19 @@ async def start_scraping_job(
         client_ip = session_owner.replace("anon_ip_", "").replace("_", ".")
         user_email = f"Guest ({client_ip})"
 
-    # Run restrictions removed: no guest quota enforcement
+    # Guest limit: 200 leads. More than 200 requires login + admin approval.
     if not is_authenticated:
-        effective_limit_for_job = payload.target_leads or 1000000
+        requested = payload.target_leads or 100
+        if requested > 200:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "status": "login_required",
+                    "code": "LOGIN_REQUIRED",
+                    "message": "More than 200 leads requires sign in. Admin approval may be required.",
+                },
+            )
+        effective_limit_for_job = min(requested, 200)
 
     # Concurrency Lock: 1 active job per user/IP
     can_start = await job_manager.can_start(session_owner)
