@@ -21,12 +21,17 @@ const els = {
   empty: document.getElementById("emptyState"),
   feedCount: document.getElementById("feedCount"),
   log: document.getElementById("logBox"),
-  clearLog: document.getElementById("clearLogBtn")
+  clearLog: document.getElementById("clearLogBtn"),
+  pageInfo: document.getElementById("pageInfo"),
+  prevPage: document.getElementById("prevPage"),
+  nextPage: document.getElementById("nextPage")
 };
 
 let currentJobId = null;
 let eventSource = null;
 let allLeads = [];
+const PAGE_SIZE = 50;
+let currentPage = 1;
 
 function log(msg, level = "INFO") {
   if (!els.log) return;
@@ -59,18 +64,34 @@ function updateKpis() {
 function addLead(lead) {
   if (allLeads.some(l => l.place_id === lead.place_id)) return;
   allLeads.push(lead);
-  const tr = document.createElement("tr");
-  tr.className = "lead-row transition";
-  tr.innerHTML = `
-    <td class="px-4 py-3 font-semibold text-slate-800">${escapeHtml(lead.name || "")}</td>
-    <td class="px-4 py-3 text-slate-600">${escapeHtml(lead.category || "")}</td>
-    <td class="px-4 py-3 text-slate-600">${escapeHtml(lead.phone || "")}</td>
-    <td class="px-4 py-3 text-blue-700">${lead.website_url ? `<a href="${lead.website_url}" target="_blank" class="hover:underline">${escapeHtml(cleanDomain(lead.website_url))}</a>` : escapeHtml(lead.website_status || "")}</td>
-    <td class="px-4 py-3 text-slate-600">${escapeHtml((lead.emails || []).join(", "))}</td>
-    <td class="px-4 py-3 text-slate-600">${lead.rating != null ? lead.rating : ""}</td>
-  `;
-  els.tbody.appendChild(tr);
   updateKpis();
+  renderPage();
+}
+
+function renderPage() {
+  if (!els.tbody) return;
+  els.tbody.innerHTML = "";
+  const start = (currentPage - 1) * PAGE_SIZE;
+  const pageLeads = allLeads.slice(start, start + PAGE_SIZE);
+  for (const lead of pageLeads) {
+    const tr = document.createElement("tr");
+    tr.className = "lead-row transition";
+    tr.innerHTML = `
+      <td class="px-4 py-3 font-semibold text-slate-800">${escapeHtml(lead.name || "")}</td>
+      <td class="px-4 py-3 text-slate-600">${escapeHtml(lead.category || "")}</td>
+      <td class="px-4 py-3 text-slate-600">${escapeHtml(lead.phone || "")}</td>
+      <td class="px-4 py-3 text-blue-700">${lead.website_url ? `<a href="${lead.website_url}" target="_blank" class="hover:underline">${escapeHtml(cleanDomain(lead.website_url))}</a>` : escapeHtml(lead.website_status || "")}</td>
+      <td class="px-4 py-3 text-slate-600">${escapeHtml((lead.emails || []).join(", "))}</td>
+      <td class="px-4 py-3 text-slate-600">${lead.rating != null ? lead.rating : ""}</td>
+    `;
+    els.tbody.appendChild(tr);
+  }
+  els.empty.style.display = allLeads.length ? "none" : "block";
+  const totalPages = Math.max(1, Math.ceil(allLeads.length / PAGE_SIZE));
+  if (currentPage > totalPages) currentPage = totalPages;
+  if (els.pageInfo) els.pageInfo.textContent = `Page ${currentPage} of ${totalPages} (${allLeads.length} leads)`;
+  if (els.prevPage) els.prevPage.disabled = currentPage <= 1;
+  if (els.nextPage) els.nextPage.disabled = currentPage >= totalPages;
 }
 
 function escapeHtml(value) {
@@ -118,6 +139,10 @@ async function startScraping() {
     audit_seo: false
   };
   log("Launching scraping job...");
+  allLeads = [];
+  currentPage = 1;
+  if (els.tbody) els.tbody.innerHTML = "";
+  renderPage();
   setScrapingState(true);
   els.status.textContent = "Starting";
   els.kpiStatus.textContent = "Starting";
@@ -194,6 +219,8 @@ if (els.clearLog) els.clearLog.addEventListener("click", () => { if (els.log) el
 document.querySelectorAll(".downloadBtn").forEach(btn => {
   btn.addEventListener("click", () => download(btn.dataset.format));
 });
+if (els.prevPage) els.prevPage.addEventListener("click", () => { if (currentPage > 1) { currentPage--; renderPage(); } });
+if (els.nextPage) els.nextPage.addEventListener("click", () => { const totalPages = Math.max(1, Math.ceil(allLeads.length / PAGE_SIZE)); if (currentPage < totalPages) { currentPage++; renderPage(); } });
 
 checkHealth();
 fetchQuota();
