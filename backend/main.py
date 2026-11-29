@@ -98,6 +98,55 @@ async def admin_login(payload: dict):
     raise HTTPException(status_code=401, detail="Invalid admin credentials")
 
 
+@app.post("/api/request-approval", tags=["Auth"])
+async def request_approval(authorization: Optional[str] = Header(None)):
+    sb_client = None
+    try:
+        sb_client = supabase_db.get_supabase_client()
+    except Exception:
+        pass
+    user = security.get_current_user_optional(authorization, supabase_client=sb_client)
+    email = None
+    if user:
+        email = user.get("email")
+    else:
+        # allow anonymous registration by email in body? fallback
+        email = None
+    if not email:
+        raise HTTPException(status_code=400, detail="Email required")
+    security.request_user_approval(email)
+    return {"status": "pending", "message": "Waiting for admin approval."}
+
+
+@app.get("/api/approval-status", tags=["Auth"])
+async def approval_status(authorization: Optional[str] = Header(None)):
+    sb_client = None
+    try:
+        sb_client = supabase_db.get_supabase_client()
+    except Exception:
+        pass
+    user = security.get_current_user_optional(authorization, supabase_client=sb_client)
+    if not user:
+        return {"approved": False}
+    return {"approved": security.is_user_approved(user.get("email"))}
+
+
+@app.get("/api/admin/pending-users", tags=["Admin"])
+async def admin_pending_users(authorization: Optional[str] = Header(None)):
+    security.require_admin_user(authorization)
+    return {"pending": sorted(security.PENDING_USERS)}
+
+
+@app.post("/api/admin/approve", tags=["Admin"])
+async def admin_approve(payload: dict, authorization: Optional[str] = Header(None)):
+    security.require_admin_user(authorization)
+    email = (payload or {}).get("email")
+    if not email:
+        raise HTTPException(status_code=400, detail="email required")
+    security.approve_user(email)
+    return {"status": "approved", "email": email}
+
+
 # ============================================================================
 # Concurrency & Active Task Manager (Prevents memory leaks & race conditions)
 # ============================================================================
@@ -227,89 +276,29 @@ async def health_check():
 
 @app.post("/api/auth/register", tags=["Auth"])
 async def register_new_user(payload: RegisterRequest):
-    """
-    Registers a new user via Supabase Admin API with auto-confirmed email.
-    Eliminates the 'email rate limit exceeded' error during development and testing.
-    """
     clean_email = payload.email.strip().lower()
     if security.is_disposable_email(clean_email):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Temporary / disposable email domains are not permitted. Please use your official email address."
+            detail="Temporary / disposable email domains are not permitted."
         )
-
-    sb_client = supabase_db.get_supabase_client()
-    try:
-        user_resp = sb_client.auth.admin.create_user({
-            "email": clean_email,
-            "password": payload.password,
-            "email_confirm": True,
-            "user_metadata": {"full_name": payload.name.strip()}
-        })
-        return {
-            "status": "success",
-            "message": "Account created and verified successfully!",
-            "user_id": str(user_resp.user.id),
-            "email": user_resp.user.email,
-        }
-    except Exception as e:
-        err_msg = str(e)
-        if "already" in err_msg.lower() or "unique" in err_msg.lower() or "exists" in err_msg.lower():
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="This email is already registered. Please switch to the Sign In tab."
-            )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Registration failed: {err_msg}"
-        )
+    ok = security.register_local_user(payload.name.strip(), clean_email, payload.password)
+    if not ok:
+        raise HTTPException(status_code=409, detail="Email already registered.")
+    return {"status": "success", "message": "Account created.", "email": clean_email}
 
 
 @app.post("/api/auth/login", tags=["Auth"])
 async def login_user(payload: LoginRequest):
-    """
-    Authenticates a user via Supabase Auth and returns an access_token.
-    Provides a resilient backend fallback for sign in when client-side Supabase SDK is not initialized.
-    """
     clean_email = payload.email.strip().lower()
-    sb_client = supabase_db.get_supabase_client()
-    try:
-        res = sb_client.auth.sign_in_with_password({
-            "email": clean_email,
-            "password": payload.password
-        })
-        if not res.session or not res.session.access_token:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid credentials. Please check your email and password."
-            )
-        return {
-            "status": "success",
-            "access_token": res.session.access_token,
-            "user": {
-                "id": str(res.user.id),
-                "email": res.user.email,
-                "user_metadata": res.user.user_metadata or {},
-            }
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        err_msg = str(e)
-        if "api key" in err_msg.lower():
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Supabase API key is invalid. Please check SUPABASE_KEY and SUPABASE_ANON_KEY in your hosting environment variables."
-            )
-        if "invalid" in err_msg.lower() or "credentials" in err_msg.lower():
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid email or password. Please verify your credentials."
-            )
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Login failed: {err_msg}"
-        )
+    token = security.login_local_user(clean_email, payload.password)
+    if not token:
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+    return {
+        "status": "success",
+        "access_token": token,
+        "user": {"id": clean_email, "email": clean_email, "user_metadata": {"full_name": clean_email}},
+    }
 
 
 @app.get("/api/quota", tags=["Quota"])
@@ -400,6 +389,17 @@ async def start_scraping_job(
         is_authenticated = True
         user_email = user["email"]
         user_id = user["id"]
+
+        # Require admin approval for any scraping by logged-in users
+        if not security.is_user_approved(user_email):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "status": "pending_approval",
+                    "code": "PENDING_APPROVAL",
+                    "message": "Waiting for admin approval. You cannot scrape until approved.",
+                },
+            )
 
         # Check email verification for email-signup users
         if not user.get("email_verified", False) and user.get("provider") == "email":

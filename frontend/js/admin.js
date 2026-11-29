@@ -36,6 +36,30 @@ async function adminLogin() {
   await loadAll();
 }
 
+async function loadPending() {
+  const res = await fetch("/api/admin/pending-users", { headers: authHeaders() });
+  if (!res.ok) return;
+  const data = await res.json();
+  const pending = data.pending || [];
+  const container = document.getElementById("pendingUsers");
+  if (!container) return;
+  container.innerHTML = pending.length ? pending.map(email => `
+    <div class="flex items-center justify-between border border-blue-100 rounded-lg px-3 py-2">
+      <span>${email}</span>
+      <button onclick="approveUser('${email}')" class="px-3 py-1 rounded-lg bg-blue-700 text-white text-xs font-bold">Approve</button>
+    </div>
+  `).join("") : "No pending users.";
+}
+
+async function approveUser(email) {
+  await fetch("/api/admin/approve", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ email })
+  });
+  await loadPending();
+}
+
 async function loadUsers() {
   const res = await fetch("/api/admin/users?limit=200", { headers: authHeaders() });
   if (!res.ok) return;
@@ -78,6 +102,7 @@ async function viewJobLeads(jobId) {
 }
 
 async function loadAll() {
+  await loadPending();
   await loadUsers();
   await loadJobs();
 }

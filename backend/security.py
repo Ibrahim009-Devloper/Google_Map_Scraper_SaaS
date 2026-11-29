@@ -64,6 +64,34 @@ def get_client_identifier(request: Request) -> str:
     return f"anon_ip_{clean_ip}"
 
 
+# Simple local auth store (works without Supabase)
+LOCAL_USERS: dict = {}
+LOCAL_TOKENS: dict = {}
+
+def register_local_user(name: str, email: str, password: str) -> bool:
+    email = (email or "").strip().lower()
+    if email in LOCAL_USERS:
+        return False
+    LOCAL_USERS[email] = {"name": name or email, "email": email, "password": password}
+    return True
+
+def login_local_user(email: str, password: str) -> Optional[str]:
+    email = (email or "").strip().lower()
+    u = LOCAL_USERS.get(email)
+    if not u or u.get("password") != password:
+        return None
+    import uuid
+    token = "loc_" + uuid.uuid4().hex
+    LOCAL_TOKENS[token] = email
+    return token
+
+def get_local_user(token: str) -> Optional[Dict[str, Any]]:
+    email = LOCAL_TOKENS.get(token)
+    if not email:
+        return None
+    u = LOCAL_USERS.get(email, {})
+    return {"user_uid": email, "email": email, "full_name": u.get("name", email), "role": "user", "provider": "local", "id": email}
+
 def verify_auth_token(token: str, supabase_client: Optional[Any] = None) -> Dict[str, Any]:
     """
     Verifies an authentication Bearer token.
@@ -97,6 +125,12 @@ def verify_auth_token(token: str, supabase_client: Optional[Any] = None) -> Dict
             detail="Authentication token is invalid (received empty or null token). Please sign in.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+    # Local auth token support
+    if clean_token in LOCAL_TOKENS:
+        u = get_local_user(clean_token)
+        if u:
+            return u
 
     user_id: Optional[str] = None
     verified_email: Optional[str] = None
@@ -259,6 +293,24 @@ def get_current_user_required(
 
 # In-memory admin tokens (username/password based)
 ADMIN_TOKENS: set = set()
+
+# In-memory user approval state
+PENDING_USERS: set = set()
+APPROVED_USERS: set = set()
+
+def request_user_approval(email: str):
+    email = (email or "").strip().lower()
+    if email and email not in APPROVED_USERS:
+        PENDING_USERS.add(email)
+
+def approve_user(email: str):
+    email = (email or "").strip().lower()
+    PENDING_USERS.discard(email)
+    APPROVED_USERS.add(email)
+
+def is_user_approved(email: str) -> bool:
+    email = (email or "").strip().lower()
+    return email in APPROVED_USERS
 
 def issue_admin_token() -> str:
     import uuid

@@ -162,6 +162,11 @@ async function startScraping() {
         setScrapingState(false);
         return;
       }
+      if (code === "PENDING_APPROVAL" || code === "pending_approval") {
+        alert("Waiting for admin approval. You cannot scrape until approved.");
+        setScrapingState(false);
+        return;
+      }
       log(data.detail || "Failed to start scraping", "ERROR");
       setScrapingState(false);
       return;
@@ -285,14 +290,18 @@ if (loginSubmit) {
       authToken = data.access_token;
       currentUser = data.user;
       localStorage.setItem("authToken", authToken);
-      if (msg) msg.textContent = "Login successful. Admin will approve your request for >200 leads.";
-      alert("Login successful. Admin will approve your request.");
+      try { await fetch("/api/request-approval", { method: "POST", headers: { "Authorization": `Bearer ${authToken}` } }); } catch {}
+      if (msg) msg.textContent = "Login successful. Waiting for admin approval.";
+      alert("Login successful. Waiting for admin approval.");
       closeLoginModal();
     } catch (err) {
       if (msg) msg.textContent = err.message;
     }
   });
 }
+
+const signInBtn = document.getElementById("signInBtn");
+if (signInBtn) signInBtn.addEventListener("click", openLoginModal);
 
 checkHealth();
 fetchQuota();
