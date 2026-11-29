@@ -203,9 +203,14 @@
         <button onclick="closeLoginModal()" class="text-slate-500 hover:text-blue-700">✕</button>
       </div>
       <p class="text-xs text-slate-500">Required for more than 200 leads. Admin approval may be required.</p>
+      <input id="loginName" type="text" placeholder="Full Name (for new account)" class="w-full rounded-xl border border-blue-100 bg-white px-3 py-2.5 text-sm hidden" />
       <input id="loginEmail" type="email" placeholder="Email" class="w-full rounded-xl border border-blue-100 bg-white px-3 py-2.5 text-sm" />
       <input id="loginPassword" type="password" placeholder="Password" class="w-full rounded-xl border border-blue-100 bg-white px-3 py-2.5 text-sm" />
       <button id="loginSubmit" class="w-full rounded-xl bg-gradient-to-r from-blue-700 to-blue-500 text-white font-bold py-3">Sign In</button>
+      <p class="text-xs text-center text-slate-500">
+        <span id="loginToggleText">No account?</span>
+        <button id="loginToggleBtn" type="button" class="text-blue-700 font-semibold hover:underline">Create one</button>
+      </p>
       <div id="loginMsg" class="text-xs text-slate-500"></div>
     </div>
   </div>

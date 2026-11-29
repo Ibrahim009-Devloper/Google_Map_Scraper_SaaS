@@ -32,6 +32,7 @@ let eventSource = null;
 let allLeads = [];
 let authToken = localStorage.getItem("authToken") || null;
 let currentUser = null;
+let loginMode = "login"; // or "register"
 const PAGE_SIZE = 7;
 let currentPage = 1;
 
@@ -274,12 +275,47 @@ function closeLoginModal() {
   if (m) m.classList.add("hidden");
 }
 const loginSubmit = document.getElementById("loginSubmit");
+const loginToggleBtn = document.getElementById("loginToggleBtn");
+const loginName = document.getElementById("loginName");
+if (loginToggleBtn) {
+  loginToggleBtn.addEventListener("click", () => {
+    loginMode = loginMode === "login" ? "register" : "login";
+    if (loginMode === "register") {
+      loginName.classList.remove("hidden");
+      loginSubmit.textContent = "Create Account";
+      loginToggleBtn.textContent = "Sign In";
+      document.getElementById("loginToggleText").textContent = "Have an account?";
+    } else {
+      loginName.classList.add("hidden");
+      loginSubmit.textContent = "Sign In";
+      loginToggleBtn.textContent = "Create one";
+      document.getElementById("loginToggleText").textContent = "No account?";
+    }
+  });
+}
 if (loginSubmit) {
   loginSubmit.addEventListener("click", async () => {
     const email = document.getElementById("loginEmail").value.trim();
     const password = document.getElementById("loginPassword").value;
+    const name = document.getElementById("loginName").value.trim();
     const msg = document.getElementById("loginMsg");
     try {
+      if (loginMode === "register") {
+        const res = await fetch("/api/auth/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, email, password })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Register failed");
+        msg.textContent = "Account created. Now sign in.";
+        loginMode = "login";
+        loginName.classList.add("hidden");
+        loginSubmit.textContent = "Sign In";
+        loginToggleBtn.textContent = "Create one";
+        document.getElementById("loginToggleText").textContent = "No account?";
+        return;
+      }
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
