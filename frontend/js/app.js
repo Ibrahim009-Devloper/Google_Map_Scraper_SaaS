@@ -327,8 +327,19 @@ if (loginSubmit) {
       currentUser = data.user;
       localStorage.setItem("authToken", authToken);
       try { await fetch("/api/request-approval", { method: "POST", headers: { "Authorization": `Bearer ${authToken}` } }); } catch {}
-      if (msg) msg.textContent = "Login successful. Waiting for admin approval.";
-      alert("Login successful. Waiting for admin approval.");
+      let approved = false;
+      try {
+        const st = await fetch("/api/approval-status", { headers: { "Authorization": `Bearer ${authToken}` } });
+        const sd = await st.json();
+        approved = !!sd.approved;
+      } catch {}
+      if (approved) {
+        if (msg) msg.textContent = "Login successful. Approved. You can scrape.";
+        alert("Login successful. Approved. You can scrape.");
+      } else {
+        if (msg) msg.textContent = "Login successful. Waiting for admin approval.";
+        alert("Login successful. Waiting for admin approval.");
+      }
       closeLoginModal();
     } catch (err) {
       if (msg) msg.textContent = err.message;
