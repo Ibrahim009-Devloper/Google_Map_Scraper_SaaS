@@ -30,7 +30,7 @@ const els = {
 let currentJobId = null;
 let eventSource = null;
 let allLeads = [];
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 7;
 let currentPage = 1;
 
 function log(msg, level = "INFO") {
@@ -77,12 +77,12 @@ function renderPage() {
     const tr = document.createElement("tr");
     tr.className = "lead-row transition";
     tr.innerHTML = `
-      <td class="px-4 py-3 font-semibold text-slate-800">${escapeHtml(lead.name || "")}</td>
-      <td class="px-4 py-3 text-slate-600">${escapeHtml(lead.category || "")}</td>
-      <td class="px-4 py-3 text-slate-600">${escapeHtml(lead.phone || "")}</td>
-      <td class="px-4 py-3 text-blue-700">${lead.website_url ? `<a href="${lead.website_url}" target="_blank" class="hover:underline">${escapeHtml(cleanDomain(lead.website_url))}</a>` : escapeHtml(lead.website_status || "")}</td>
-      <td class="px-4 py-3 text-slate-600">${escapeHtml((lead.emails || []).join(", "))}</td>
-      <td class="px-4 py-3 text-slate-600">${lead.rating != null ? lead.rating : ""}</td>
+      <td class="px-3 py-2 font-semibold text-slate-800 whitespace-nowrap max-w-[180px] truncate">${escapeHtml(lead.name || "")}</td>
+      <td class="px-3 py-2 text-slate-600 whitespace-nowrap max-w-[140px] truncate">${escapeHtml(lead.category || "")}</td>
+      <td class="px-3 py-2 text-slate-600 whitespace-nowrap">${escapeHtml(lead.phone || "")}</td>
+      <td class="px-3 py-2 text-blue-700 whitespace-nowrap max-w-[160px] truncate">${lead.website_url ? `<a href="${lead.website_url}" target="_blank" class="hover:underline">${escapeHtml(cleanDomain(lead.website_url))}</a>` : escapeHtml(lead.website_status || "")}</td>
+      <td class="px-3 py-2 text-slate-600 whitespace-nowrap max-w-[220px] truncate">${escapeHtml((lead.emails || []).join(", "))}</td>
+      <td class="px-3 py-2 text-slate-600 whitespace-nowrap">${lead.rating != null ? lead.rating : ""}</td>
     `;
     els.tbody.appendChild(tr);
   }
