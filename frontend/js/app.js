@@ -208,9 +208,24 @@ async function stopScraping() {
   }
 }
 
-function download(format) {
+async function download(format) {
   if (!currentJobId) { log("No job to download.", "ERROR"); return; }
-  window.location.href = `/api/scrape/download/${currentJobId}?format=${format}`;
+  try {
+    const res = await fetch(`/api/scrape/download/${currentJobId}?format=${format}`);
+    if (!res.ok) { log("Download failed.", "ERROR"); return; }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `leads_${currentJobId}.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    log(`Downloaded ${format.toUpperCase()} file.`, "SUCCESS");
+  } catch (err) {
+    log(err.message, "ERROR");
+  }
 }
 
 els.start.addEventListener("click", startScraping);
