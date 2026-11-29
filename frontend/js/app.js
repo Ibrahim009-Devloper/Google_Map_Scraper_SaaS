@@ -29,6 +29,7 @@ let eventSource = null;
 let allLeads = [];
 
 function log(msg, level = "INFO") {
+  if (!els.log) return;
   const line = document.createElement("div");
   line.textContent = `[${level}] ${msg}`;
   if (level === "ERROR") line.className = "text-red-400";
@@ -151,7 +152,7 @@ function connectStream(jobId) {
     if (data.error) { log(data.error, "ERROR"); return; }
     els.status.textContent = data.status || "Running";
     els.kpiStatus.textContent = data.status || "Running";
-    els.currentArea.textContent = data.current_area || "Processing...";
+    els.area.textContent = data.current_area || "Processing...";
     els.leadsCount.textContent = data.leads_count || allLeads.length;
     const target = data.target_leads || parseInt(els.target.value || "50", 10);
     els.targetCount.textContent = target;
@@ -189,7 +190,7 @@ function download(format) {
 
 els.start.addEventListener("click", startScraping);
 els.stop.addEventListener("click", stopScraping);
-els.clearLog.addEventListener("click", () => { els.log.innerHTML = ""; });
+if (els.clearLog) els.clearLog.addEventListener("click", () => { if (els.log) els.log.innerHTML = ""; });
 document.querySelectorAll(".downloadBtn").forEach(btn => {
   btn.addEventListener("click", () => download(btn.dataset.format));
 });
