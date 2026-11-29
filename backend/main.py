@@ -39,8 +39,8 @@ from agent.pipeline import run_pipeline
 from backend import temp_store
 from backend import security
 import os
-ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
+ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "ibrahim009.developer@gmail.com")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")  # Must be set in environment; never hardcode
 from backend import supabase_db
 from backend.excel_exporter import generate_leads_excel
 
@@ -88,6 +88,8 @@ def health_check():
 
 @app.post("/api/admin/login", tags=["Admin"])
 async def admin_login(payload: dict):
+    if not ADMIN_PASSWORD:
+        raise HTTPException(status_code=503, detail="Admin password not configured")
     username = (payload or {}).get("username")
     password = (payload or {}).get("password")
     if username == ADMIN_USERNAME and password == ADMIN_PASSWORD:
