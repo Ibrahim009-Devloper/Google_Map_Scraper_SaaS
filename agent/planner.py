@@ -791,6 +791,10 @@ def generate_plan(
 
     # Post-process plan to ensure target_leads, keywords preservation, and multi-location scaling
     if plan:
+        try:
+            plan.enrichment.audit_seo = False
+        except Exception:
+            pass
         effective_target = target_leads or plan.target_leads or extract_target_count(user_prompt)
         plan.target_leads = effective_target
 
@@ -841,6 +845,7 @@ def generate_plan(
             plan.enrichment.extract_emails = True
             plan.enrichment.extract_socials = True
             plan.enrichment.detect_cms = True
+            plan.enrichment.audit_seo = False
 
         # Rating & Reviews filters extraction & strict enforcement
         r_min, r_max = extract_rating_range(user_prompt)

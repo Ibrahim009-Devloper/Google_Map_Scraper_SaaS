@@ -544,6 +544,7 @@ def extract_raw_title_and_status(
     city: Optional[str] = None,
     category: Optional[str] = None,
     audited_page_type: str = "homepage",
+    business_name: Optional[str] = None,
 ) -> Tuple[AuditIssue, str, str]:
     """Check 7 & 8: Extracted Title Text and Title Tag Status (Fix #6)."""
     page_name = audited_page_type.capitalize()
@@ -578,12 +579,41 @@ def extract_raw_title_and_status(
     t_clean = raw_title.lower()
     preview = truncate_preview(raw_title, max_len=35)
 
-    # Title Quality: Flag titles that are raw URLs or generic prefixes as High Issue
-    is_raw_url = any(u in t_clean for u in ("www.", ".com", ".net", ".org", "http://", "https://"))
-    is_generic = (
-        t_clean in GENERIC_TITLES or
-        any(t_clean.startswith(prefix) for prefix in ("home -", "home |", "home :", "welcome to", "untitled"))
-    )
+    # Title Quality: Check for raw URL or generic title
+    # Only flag generic titles if the ENTIRE title (after stripping separators/brand) is generic
+    # ('Home', 'Welcome', 'Untitled', or raw URL)—do NOT flag descriptive titles just because they start with 'Welcome to'.
+    clean_no_slash = t_clean.rstrip("/")
+    is_raw_url = bool(re.fullmatch(r"(https?://)?(www\.)?[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(/[^\s]*)?", clean_no_slash))
+
+    parts = [p.strip() for p in re.split(r"\s*[|\-–—:•·/]\s*", t_clean) if p.strip()]
+    generic_words = {
+        "home", "welcome", "untitled", "homepage", "index", "default",
+        "our business", "our company", "our website", "our site", "our page", "my website",
+    }
+    b_brand = business_name.strip().lower() if business_name else ""
+
+    non_generic_parts = []
+    for p in parts:
+        # Skip raw URLs
+        if re.fullmatch(r"(https?://)?(www\.)?[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(/[^\s]*)?", p.rstrip("/")):
+            continue
+        # Skip generic words
+        if p in generic_words:
+            continue
+        # Skip generic greetings
+        if p in {"welcome to our website", "welcome to our site", "welcome to our page", "welcome to our business", "welcome to our company", "my website"}:
+            continue
+        # Skip brand if it matches business name
+        if b_brand and (p == b_brand or p == f"welcome to {b_brand}"):
+            continue
+        if p.startswith("welcome to "):
+            rem = p[len("welcome to "):].strip()
+            if not rem or (b_brand and rem == b_brand) or rem in generic_words or rem.startswith("our "):
+                continue
+
+        non_generic_parts.append(p)
+
+    is_generic = (len(non_generic_parts) == 0 and len(parts) > 0) or (t_clean in generic_words)
 
     if is_raw_url or is_generic:
         reason = "Raw URL in Title" if is_raw_url else "Generic Title"
@@ -1033,6 +1063,19 @@ def check_local_keywords(
 
     resolved_city = primary_city or (valid_candidates[0].title() if valid_candidates else (city.strip() if city else ""))
 
+    if not category or not category.strip():
+        summary = "Not Checked (No GBP Category)"
+        return AuditIssue(
+            check_name="local_keywords",
+            audit_status="Unverified",
+            priority="None",
+            severity="None",
+            confidence="High",
+            evidence="GBP category was not provided in lead profile; local keyword check marked as Not Checked (No GBP Category).",
+            recommended_fix=None,
+            xlsx_summary=summary,
+        ), summary
+
     if not valid_candidates and not category:
         summary = "Unverified (No City/Category Specified)"
         return AuditIssue(
@@ -1201,12 +1244,17 @@ def check_nap_status(
 ) -> Tuple[AuditIssue, str]:
     """Check 16: NAP Consistency (Name, Address, Phone on homepage)."""
     clean_phone_digits = normalize_phone_digits(phone)
-    if not clean_phone_digits and not address:
+    has_gbp_phone = bool(phone and str(phone).strip() and clean_phone_digits)
+    has_gbp_address = bool(address and str(address).strip())
+
+    if not has_gbp_phone and not has_gbp_address:
         summary = "Unverified (No Phone/Address Provided in Lead)"
         return AuditIssue(
             check_name="nap_consistency",
             audit_status="Unverified",
             priority="None",
+            severity="None",
+            confidence="Unverified",
             evidence="Lead record did not contain GBP phone or address.",
             recommended_fix=None,
             xlsx_summary=summary,
@@ -1215,11 +1263,11 @@ def check_nap_status(
     html_text = soup.get_text() if soup else ""
     html_digits = normalize_phone_digits(html_text)
 
-    phone_found = bool(clean_phone_digits and (clean_phone_digits[-7:] in html_digits or clean_phone_digits[-10:] in html_digits))
+    phone_found = bool(has_gbp_phone and (clean_phone_digits[-7:] in html_digits or clean_phone_digits[-10:] in html_digits))
 
     # Check address keywords (first 2 words of street address)
     address_found = False
-    if address:
+    if has_gbp_address:
         words = clean_words(address)
         if len(words) >= 2:
             lead_street = f"{words[0]} {words[1]}"
@@ -1227,12 +1275,69 @@ def check_nap_status(
         else:
             address_found = words[0] in html_text.lower() if words else False
 
+    # Case 1: GBP phone is missing/empty -> evaluate NAP on available fields (address)
+    if not has_gbp_phone:
+        if address_found:
+            summary = "Pass: Street Address Verified in HTML [Phone: Not Checked (No GBP Phone)]"
+            return AuditIssue(
+                check_name="nap_consistency",
+                audit_status="Pass",
+                priority="None",
+                severity="None",
+                confidence="High",
+                evidence="Street address verified in HTML matching Google Maps listing. Phone check: Not Checked (No GBP Phone).",
+                recommended_fix=None,
+                xlsx_summary=summary,
+            ), summary
+        else:
+            summary = "Warning: Street Address Missing in HTML [Phone: Not Checked (No GBP Phone)]"
+            return AuditIssue(
+                check_name="nap_consistency",
+                audit_status="Warning",
+                priority="High",
+                severity="High",
+                confidence="High",
+                evidence=f"Street address ({address}) could not be located in HTML text. Phone check: Not Checked (No GBP Phone).",
+                recommended_fix="Add full physical street address in footer and contact page matching Google Business Profile.",
+                xlsx_summary=summary,
+            ), summary
+
+    # Case 2: GBP address is missing/empty -> evaluate NAP on available fields (phone)
+    if not has_gbp_address:
+        if phone_found:
+            summary = "Pass: Phone Verified in HTML [Address: Not Checked (No GBP Address)]"
+            return AuditIssue(
+                check_name="nap_consistency",
+                audit_status="Pass",
+                priority="None",
+                severity="None",
+                confidence="High",
+                evidence=f"Verified phone ({phone}) matches Google Business Profile. Address check: Not Checked (No GBP Address).",
+                recommended_fix=None,
+                xlsx_summary=summary,
+            ), summary
+        else:
+            summary = "Warning: GBP Phone Missing in HTML [Address: Not Checked (No GBP Address)]"
+            return AuditIssue(
+                check_name="nap_consistency",
+                audit_status="Warning",
+                priority="High",
+                severity="High",
+                confidence="High",
+                evidence=f"Google Business Profile phone ({phone}) is missing from homepage text. Address check: Not Checked (No GBP Address).",
+                recommended_fix="Add clickable tel: phone number matching your Google Business Profile.",
+                xlsx_summary=summary,
+            ), summary
+
+    # Case 3: Both phone and address exist in GBP
     if phone_found and address_found:
         summary = "Pass: Full NAP Match (Business Name, Phone, and Address Verified in HTML)"
         return AuditIssue(
             check_name="nap_consistency",
             audit_status="Pass",
             priority="None",
+            severity="None",
+            confidence="High",
             evidence=f"Verified phone ({phone}) and street address match Google Maps listing.",
             recommended_fix=None,
             xlsx_summary=summary,
@@ -1244,6 +1349,8 @@ def check_nap_status(
             check_name="nap_consistency",
             audit_status="Warning",
             priority="High",
+            severity="High",
+            confidence="High",
             evidence=f"Phone number ({phone}) found on page, but street address ({address}) could not be located in HTML text.",
             recommended_fix="Add full physical street address in footer and contact page matching Google Business Profile.",
             xlsx_summary=summary,
@@ -1255,6 +1362,8 @@ def check_nap_status(
             check_name="nap_consistency",
             audit_status="Warning",
             priority="High",
+            severity="High",
+            confidence="High",
             evidence=f"Street address verified, but Google Business Profile phone ({phone}) is missing from homepage text.",
             recommended_fix="Add clickable tel: phone number matching your Google Business Profile.",
             xlsx_summary=summary,
@@ -1265,6 +1374,8 @@ def check_nap_status(
         check_name="nap_consistency",
         audit_status="Fail",
         priority="High",
+        severity="High",
+        confidence="High",
         evidence=f"Neither Google Maps phone ({phone}) nor address ({address}) were found in homepage HTML.",
         recommended_fix="Place exact Name, Address, and Phone (NAP) matching Google Business Profile in homepage footer.",
         xlsx_summary=summary,
@@ -1738,7 +1849,7 @@ def run_all_seo_checks(input_data: AuditInput, fetch_res: FetchResult) -> CheckR
     candidate_cities = input_data.get_candidate_cities() if hasattr(input_data, "get_candidate_cities") else ([input_data.city] if input_data.city else [])
 
     iss_title, raw_title, s_title = extract_raw_title_and_status(
-        soup, primary_city, input_data.category, audited_page_type=audited_page_type
+        soup, primary_city, input_data.category, audited_page_type=audited_page_type, business_name=input_data.business_name
     )
     issues["title_tag"] = iss_title
     xlsx_row["Extracted Title Text"] = raw_title
@@ -1782,6 +1893,18 @@ def run_all_seo_checks(input_data: AuditInput, fetch_res: FetchResult) -> CheckR
             xlsx_summary="Skipped (No GBP Address)",
         )
         s_kw = "Skipped (No GBP Address)"
+    elif not input_data.category or not input_data.category.strip():
+        iss_kw = AuditIssue(
+            check_name="local_keywords",
+            audit_status="Unverified",
+            priority="None",
+            severity="None",
+            confidence="High",
+            evidence="GBP category was not provided in lead profile; local keyword check marked as Not Checked (No GBP Category).",
+            recommended_fix=None,
+            xlsx_summary="Not Checked (No GBP Category)",
+        )
+        s_kw = "Not Checked (No GBP Category)"
     else:
         iss_kw, s_kw = check_local_keywords(
             soup,

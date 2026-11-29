@@ -63,7 +63,20 @@ def is_lead_category_relevant(lead_category: Optional[str], target_keywords: Lis
     if not target_keywords:
         return True
 
-    from backend.seo_audit.analyzer import matches_category_synonyms
+    try:
+        from backend.seo_audit.analyzer import matches_category_synonyms
+    except Exception:
+        def matches_category_synonyms(category, text):
+            if not category or not text:
+                return False
+            c = str(category).strip().lower()
+            t = str(text).lower()
+            if c in t or t in c:
+                return True
+            for w in c.split():
+                if len(w) >= 3 and w in t:
+                    return True
+            return False
 
     target_terms = list(target_keywords)
     if user_prompt:
@@ -80,11 +93,42 @@ def is_lead_category_relevant(lead_category: Optional[str], target_keywords: Lis
     return False
 
 
+def is_non_business_pin(lead: LeadItem) -> bool:
+    """
+    Identifies non-business pins (e.g. neighborhood landmarks, administrative pins, gov/edu).
+    Returns True if the pin should be dropped/skipped:
+    - NO category AND reviews_count == 0 AND no phone
+    - Website domain ends with .gov or .edu
+    """
+    has_no_category = not (lead.category and lead.category.strip())
+    has_zero_reviews = (lead.reviews_count or 0) == 0
+    has_no_phone = not (lead.phone and str(lead.phone).strip())
+    if has_no_category and has_zero_reviews and has_no_phone:
+        return True
+
+    if lead.website_url:
+        try:
+            from urllib.parse import urlsplit
+            dom = urlsplit(lead.website_url).netloc.lower().split(":")[0].strip()
+            if dom.startswith("www."):
+                dom = dom[4:]
+            if dom.endswith(".gov") or dom.endswith(".edu") or ".gov." in dom or ".edu." in dom:
+                return True
+        except Exception:
+            pass
+
+    return False
+
+
 def filter_lead(lead: LeadItem, plan: ActionPlan) -> bool:
     """
     Applies criteria from plan.filters to a parsed LeadItem.
     Returns True if lead passes all criteria, False otherwise.
     """
+    # 0. Non-Business Pin & Gov/Edu Filter
+    if is_non_business_pin(lead):
+        return False
+
     filters = plan.filters
 
     # 1. Website Requirement Filter
@@ -171,9 +215,7 @@ def export_leads_to_csv(leads: List[LeadItem], filepath: str) -> None:
         "source_query",
     ]
 
-    has_seo = any(bool(getattr(lead, "seo_report", None)) for lead in leads)
-    if has_seo:
-        fieldnames.extend(["seo_health_score", "lead_pitch_priority", "icebreaker_hook"])
+    # SEO columns removed
 
     with open(filepath, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
@@ -205,22 +247,6 @@ def export_leads_to_csv(leads: List[LeadItem], filepath: str) -> None:
                 "google_maps_url": lead.google_maps_url or "",
                 "source_query": lead.source_query or "",
             }
-            if has_seo:
-                seo_rep = getattr(lead, "seo_report", None)
-                if isinstance(seo_rep, dict):
-                    h_score = seo_rep.get("seo_health_score")
-                    row["seo_health_score"] = f"{h_score}/100" if h_score is not None else "N/A"
-                    row["lead_pitch_priority"] = seo_rep.get("lead_pitch_priority", "")
-                    row["icebreaker_hook"] = seo_rep.get("icebreaker_hook", "")
-                elif hasattr(seo_rep, "seo_health_score"):
-                    h_score = seo_rep.seo_health_score
-                    row["seo_health_score"] = f"{h_score}/100" if h_score is not None else "N/A"
-                    row["lead_pitch_priority"] = getattr(seo_rep, "lead_pitch_priority", "")
-                    row["icebreaker_hook"] = getattr(seo_rep, "icebreaker_hook", "")
-                else:
-                    row["seo_health_score"] = "N/A"
-                    row["lead_pitch_priority"] = ""
-                    row["icebreaker_hook"] = ""
             writer.writerow(row)
 
 
@@ -519,6 +545,10 @@ def run_pipeline(
             if lead.place_id not in seen_place_ids:
                 seen_place_ids.add(lead.place_id)
 
+                # Skip non-business pins early (landmarks, city centers, .gov, .edu)
+                if is_non_business_pin(lead):
+                    continue
+
                 # Pre-filter by phone if listing already exists with equal or more reviews
                 p_key = normalize_phone_key(lead.phone)
                 if p_key and p_key in phone_to_lead_idx:
@@ -528,7 +558,23 @@ def run_pipeline(
 
                 # Domain Deduplication: If lead has own website, check if domain was already seen
                 if lead.website_status == "Has Own Website" and lead.website_url:
-                    from backend.seo_audit.auditor import extract_root_domain
+                    try:
+                        from backend.seo_audit.auditor import extract_root_domain
+                    except Exception:
+                        from urllib.parse import urlsplit
+                        def extract_root_domain(url):
+                            if not url:
+                                return ""
+                            clean = url.strip().lower()
+                            if not clean.startswith(("http://", "https://")):
+                                clean = "https://" + clean
+                            try:
+                                domain = urlsplit(clean).netloc.replace("www.", "").strip()
+                                if ":" in domain:
+                                    domain = domain.split(":")[0]
+                                return domain
+                            except Exception:
+                                return ""
                     root_dom = extract_root_domain(lead.website_url)
                     if root_dom:
                         if root_dom in seen_root_domains:
@@ -756,23 +802,7 @@ def run_pipeline(
 
         try:
             from backend.excel_exporter import generate_leads_excel
-            from backend.seo_audit.xlsx_appender import append_seo_columns_to_excel
             excel_bytes = generate_leads_excel(filtered_leads, title="Verified Leads", include_enrichment=plan.enrichment.enabled)
-            has_seo = any(bool(getattr(l, "seo_report", None)) for l in filtered_leads)
-            if has_seo or getattr(plan.enrichment, "audit_seo", False):
-                seo_reports = {}
-                for l in filtered_leads:
-                    rep = getattr(l, "seo_report", None)
-                    if rep:
-                        try:
-                            from backend.seo_audit.models import SEOReport
-                            if isinstance(rep, dict):
-                                seo_reports[l.place_id] = SEOReport(**rep)
-                            elif isinstance(rep, SEOReport):
-                                seo_reports[l.place_id] = rep
-                        except Exception:
-                            pass
-                excel_bytes = append_seo_columns_to_excel(excel_bytes, seo_reports)
             with open(xlsx_path, "wb") as xf:
                 xf.write(excel_bytes)
         except Exception as xerr:

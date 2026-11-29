@@ -958,27 +958,6 @@ def enrich_single_lead(
         lead.website_status = "Directory / Franchise Subpage"
         lead.emails = []
         lead.social_links = SocialLinks()
-        if audit_seo_opt:
-            try:
-                from backend.seo_audit.models import AuditInput
-                from backend.seo_audit.auditor import build_no_website_report
-                resolved_target_city = lead.neighborhood or default_target_city or ""
-                audit_input = AuditInput(
-                    url=clean_url,
-                    business_name=lead.name,
-                    category=lead.category or "",
-                    city=resolved_target_city,
-                    target_city=resolved_target_city,
-                    phone=lead.phone or "",
-                    address=lead.address or "",
-                    rating=lead.rating,
-                    reviews_count=lead.reviews_count,
-                    place_id=lead.place_id,
-                )
-                rep = build_no_website_report(audit_input)
-                lead.seo_report = rep.model_dump()
-            except Exception:
-                pass
         return lead
 
     if stop_event and stop_event.is_set():
@@ -994,52 +973,12 @@ def enrich_single_lead(
             return lead
 
         if not html_home:
-            # If site was unreachable, record failure in SEO audit if requested
-            if audit_seo_opt:
-                try:
-                    from backend.seo_audit.models import AuditInput
-                    from backend.seo_audit.auditor import audit_single_business
-                    audit_input = AuditInput(
-                        url=clean_url,
-                        business_name=lead.name,
-                        category=lead.category or "",
-                        city=lead.neighborhood or "",
-                        phone=lead.phone or "",
-                        address=lead.address or "",
-                    )
-                    report = audit_single_business(audit_input, cached_html="", elapsed_seconds=elapsed_seconds)
-                    lead.seo_report = report.model_dump()
-                except Exception:
-                    pass
             return lead
 
         soup_home = BeautifulSoup(html_home, "lxml")
 
         if stop_event and stop_event.is_set():
             return lead
-
-        # In-Flight Local SEO Audit on cached Homepage HTML with actual elapsed timing
-        if audit_seo_opt:
-            try:
-                from backend.seo_audit.models import AuditInput
-                from backend.seo_audit.auditor import audit_single_business
-                resolved_target_city = lead.neighborhood or default_target_city or ""
-                audit_input = AuditInput(
-                    url=clean_url,
-                    business_name=lead.name,
-                    category=lead.category or "",
-                    city=resolved_target_city,
-                    target_city=resolved_target_city,
-                    phone=lead.phone or "",
-                    address=lead.address or "",
-                    rating=lead.rating,
-                    reviews_count=lead.reviews_count,
-                    place_id=lead.place_id,
-                )
-                report = audit_single_business(audit_input, cached_html=html_home, elapsed_seconds=elapsed_seconds)
-                lead.seo_report = report.model_dump()
-            except Exception:
-                pass
 
         if stop_event and stop_event.is_set():
             return lead

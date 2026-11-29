@@ -40,8 +40,6 @@ from backend import temp_store
 from backend import security
 from backend import supabase_db
 from backend.excel_exporter import generate_leads_excel
-from backend.seo_audit.routes import router as seo_router
-from backend.seo_audit.xlsx_appender import append_seo_columns_to_excel
 
 
 
@@ -65,9 +63,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# On-Demand Local SEO Audit Routes
-app.include_router(seo_router, prefix="/api")
 
 # Frontend Static Assets & Root Route
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -314,7 +309,7 @@ async def get_client_quota(
     if user:
         profile = supabase_db.get_user_profile(user["id"]) or {}
         plan = profile.get("plan") or {}
-        daily_limit = plan.get("daily_leads_limit") or plan.get("leads_per_day", 1000)
+        daily_limit = 1000000
         daily_usage = supabase_db.get_daily_usage(user["id"])
         used = daily_usage.get("leads_scraped", 0)
         return {
@@ -332,7 +327,7 @@ async def get_client_quota(
     anon_usage = await temp_store.get_anonymous_usage(session_owner)
     current_scraped = anon_usage["total_leads_scraped"]
     jobs_count = anon_usage["jobs_count"]
-    is_reached = (current_scraped >= ANONYMOUS_LEAD_LIMIT) or (jobs_count >= ANONYMOUS_JOB_LIMIT)
+    is_reached = False
     return {
         "is_authenticated": False,
         "session_owner": session_owner,
@@ -394,97 +389,17 @@ async def start_scraping_job(
                 detail="Please verify your email address before launching scraping jobs.",
             )
 
-        # Server-Side Usage Limits (Free plan: 1,000 leads/day, 3 jobs/day, 300 leads/job)
-        req_target = payload.target_leads or 100
-        limit_check = supabase_db.check_user_limits(
-            user_id=user_id,
-            requested_target_leads=req_target,
-            requires_enrichment=payload.scrape_website,
-        )
-        if not limit_check["allowed"]:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "status": "plan_limit_reached",
-                    "message": limit_check["reason"],
-                    "plan": limit_check.get("plan"),
-                    "usage": limit_check.get("usage"),
-                },
-            )
-        effective_limit_for_job = limit_check["effective_target"]
+        # Run restrictions removed: allow requested target for all users
+        effective_limit_for_job = payload.target_leads or 1000000
     else:
         session_owner = security.get_client_identifier(request)
         is_authenticated = False
         client_ip = session_owner.replace("anon_ip_", "").replace("_", ".")
         user_email = f"Guest ({client_ip})"
 
-    # Check anonymous quota (100 leads and 1 job limit)
+    # Run restrictions removed: no guest quota enforcement
     if not is_authenticated:
-        anon_usage = await temp_store.get_anonymous_usage(session_owner)
-        current_scraped = anon_usage["total_leads_scraped"]
-        jobs_count = anon_usage["jobs_count"]
-
-        # If guest has exceeded free quota, log the search attempt so admin sees what they tried to search!
-        if jobs_count >= ANONYMOUS_JOB_LIMIT or current_scraped >= ANONYMOUS_LEAD_LIMIT:
-            reason = (
-                "Guest job limit reached (1 job max)"
-                if jobs_count >= ANONYMOUS_JOB_LIMIT
-                else f"Guest trial limit ({ANONYMOUS_LEAD_LIMIT} leads) reached"
-            )
-            blocked_job_id = f"job_guest_blocked_{uuid.uuid4().hex[:8]}"
-            await temp_store.create_job(
-                job_id=blocked_job_id,
-                session_owner=session_owner,
-                is_authenticated=False,
-                user_email=user_email,
-                prompt=payload.prompt,
-                target_leads=payload.target_leads or 100,
-                scrape_website=payload.scrape_website,
-            )
-            await temp_store.update_job(
-                blocked_job_id,
-                status="blocked_limit",
-                current_area="Blocked: Guest Trial Limit Exceeded (Login Required)",
-                error_message=f"{reason}. Sign in to continue searching.",
-                duration_seconds=0.1,
-            )
-            await temp_store.add_job_log(
-                blocked_job_id,
-                f"Guest search blocked: {reason} for IP {client_ip}. Prompt: '{payload.prompt}'",
-                "WARN",
-            )
-
-            if jobs_count >= ANONYMOUS_JOB_LIMIT:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={
-                        "status": "limit_reached_login_required",
-                        "code": "GUEST_JOB_LIMIT_EXCEEDED",
-                        "message": "You have already completed your 1 free guest scraping session. Sign in to unlock 1,000 leads/day, 3 jobs/day, and 300 leads/job!",
-                        "current_quota": current_scraped,
-                        "jobs_count": jobs_count,
-                    },
-                )
-
-            if current_scraped >= ANONYMOUS_LEAD_LIMIT:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={
-                        "status": "limit_reached_login_required",
-                        "code": "GUEST_LEAD_LIMIT_EXCEEDED",
-                        "message": f"Guest trial limit of {ANONYMOUS_LEAD_LIMIT} leads reached. Sign in to unlock 1,000 leads/day, 3 jobs/day, and 300 leads/job!",
-                        "current_quota": current_scraped,
-                        "jobs_count": jobs_count,
-                    },
-                )
-
-        # Cap requested target leads to remaining anonymous budget (max 100)
-        remaining_leads = max(1, ANONYMOUS_LEAD_LIMIT - current_scraped)
-        requested = payload.target_leads or 100
-        effective_limit_for_job = min(requested, remaining_leads, ANONYMOUS_LEAD_LIMIT)
-
-        # Record anonymous job start count
-        await temp_store.record_anonymous_job_start(session_owner)
+        effective_limit_for_job = payload.target_leads or 1000000
 
     # Concurrency Lock: 1 active job per user/IP
     can_start = await job_manager.can_start(session_owner)
@@ -509,11 +424,9 @@ async def start_scraping_job(
         if target_to_use and target_to_use > 0:
             action_plan.target_leads = target_to_use
 
-        # Auto-detect SEO audit intent from prompt, LLM plan, or UI toggle
-        prompt_lower = payload.prompt.lower()
-        has_seo_intent = any(w in prompt_lower for w in ("seo", "audit", "local seo", "page seo", "site audit"))
-        should_audit_seo = bool(payload.audit_seo or has_seo_intent or getattr(action_plan.enrichment, "audit_seo", False))
-        should_scrape_web = bool(payload.scrape_website or should_audit_seo or action_plan.enrichment.enabled)
+        # SEO feature removed: never run SEO audits; website scraping is driven only by explicit website scraping/enrichment
+        should_audit_seo = False
+        should_scrape_web = bool(payload.scrape_website or action_plan.enrichment.enabled)
 
         if not should_scrape_web:
             action_plan.enrichment.enabled = False
@@ -527,7 +440,7 @@ async def start_scraping_job(
             action_plan.enrichment.extract_emails = True
             action_plan.enrichment.extract_socials = True
             action_plan.enrichment.detect_cms = True
-            action_plan.enrichment.audit_seo = should_audit_seo
+            action_plan.enrichment.audit_seo = False
             action_plan.filters.must_have_email = bool(payload.must_have_email)
     except Exception as plan_err:
         raise HTTPException(
@@ -814,25 +727,9 @@ async def download_scraped_leads(
     )
     include_enrichment = is_job_enrichment or has_data_enrichment
 
-    is_job_seo = bool(job and job.get("audit_seo"))
-    has_seo = include_seo or is_job_seo or any(bool(getattr(l, "seo_report", None)) for l in leads)
-
+    # SEO feature removed: never append SEO columns to downloads
     if format == "xlsx":
         excel_bytes = generate_leads_excel(leads, title=f"Job {job_id}", include_enrichment=include_enrichment)
-        seo_reports = {}
-        for l in leads:
-            rep = getattr(l, "seo_report", None)
-            if rep:
-                try:
-                    from backend.seo_audit.models import SEOReport
-                    if isinstance(rep, dict):
-                        seo_reports[l.place_id] = SEOReport(**rep)
-                    elif isinstance(rep, SEOReport):
-                        seo_reports[l.place_id] = rep
-                except Exception:
-                    pass
-        if include_seo or is_job_seo or len(seo_reports) > 0:
-            excel_bytes = append_seo_columns_to_excel(excel_bytes, seo_reports)
         return Response(
             content=excel_bytes,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -854,8 +751,7 @@ async def download_scraped_leads(
     ]
     if include_enrichment:
         fieldnames.extend(["facebook", "instagram", "linkedin", "whatsapp", "emails", "cms_tech"])
-    if has_seo:
-        fieldnames.extend(["seo_health_score", "lead_pitch_priority", "icebreaker_hook"])
+    # SEO columns removed
     fieldnames.extend([
         "rating", "reviews_count", "price_range", "is_unclaimed_business",
         "neighborhood", "address", "latitude", "longitude", "order_link",
@@ -897,22 +793,6 @@ async def download_scraped_leads(
                 "emails": "; ".join(lead.emails) if lead.emails else "",
                 "cms_tech": lead.cms_tech or "",
             })
-        if has_seo:
-            rep = getattr(lead, "seo_report", None)
-            if isinstance(rep, dict):
-                h_score = rep.get("seo_health_score")
-                row["seo_health_score"] = f"{h_score}/100" if h_score is not None else "N/A"
-                row["lead_pitch_priority"] = rep.get("lead_pitch_priority", "")
-                row["icebreaker_hook"] = rep.get("icebreaker_hook", "")
-            elif rep is not None:
-                h_score = getattr(rep, "seo_health_score", None)
-                row["seo_health_score"] = f"{h_score}/100" if h_score is not None else "N/A"
-                row["lead_pitch_priority"] = getattr(rep, "lead_pitch_priority", "")
-                row["icebreaker_hook"] = getattr(rep, "icebreaker_hook", "")
-            else:
-                row["seo_health_score"] = "N/A"
-                row["lead_pitch_priority"] = ""
-                row["icebreaker_hook"] = ""
         writer.writerow(row)
 
     csv_content = output.getvalue()

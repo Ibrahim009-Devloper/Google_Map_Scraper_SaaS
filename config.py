@@ -24,8 +24,8 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 # Database & Quota Settings
 TEMP_DB_PATH = DATA_DIR / "temp_cache.db"
-ANONYMOUS_LEAD_LIMIT = int(os.getenv("ANONYMOUS_LEAD_LIMIT", "100"))
-ANONYMOUS_JOB_LIMIT = int(os.getenv("ANONYMOUS_JOB_LIMIT", "1"))
+ANONYMOUS_LEAD_LIMIT = int(os.getenv("ANONYMOUS_LEAD_LIMIT", "1000000"))
+ANONYMOUS_JOB_LIMIT = int(os.getenv("ANONYMOUS_JOB_LIMIT", "1000000"))
 
 # LLM Configuration
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()

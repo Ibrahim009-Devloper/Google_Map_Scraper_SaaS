@@ -88,6 +88,19 @@ def generate_icebreaker_hook(
         city_clean = city.strip()
         city_phrase = f"in {city_clean}" if city_clean else ""
 
+    # Fix Duplicate City Copy: If cleaned business name already contains the city/neighborhood name, do NOT append 'in {city}'
+    biz_has_city = False
+    if city_clean and len(city_clean) >= 3 and city_clean.lower() in biz_clean.lower():
+        biz_has_city = True
+    elif hasattr(business, "get_candidate_cities"):
+        for cand in business.get_candidate_cities():
+            if cand and len(cand) >= 3 and cand.lower() in biz_clean.lower():
+                biz_has_city = True
+                break
+
+    if biz_has_city:
+        city_phrase = ""
+
     city_phrase_spaced = f" {city_phrase}" if city_phrase else ""
 
     # Rating Guardrail: only mention ratings if rating >= 4.5 and reviews_count >= 10

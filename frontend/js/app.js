@@ -242,21 +242,7 @@ async function fetchCurrentQuota() {
     const res = await fetch("/api/quota", { headers });
     if (res.ok) {
       const q = await res.json();
-      if (q.is_authenticated) {
-        const used = q.total_leads_scraped ?? currentUserProfile?.daily_usage?.leads_scraped ?? 0;
-        const limit = q.limit ?? currentUserProfile?.plan?.daily_leads_limit ?? 1000;
-        const planName = q.plan_name ?? currentUserProfile?.plan?.name ?? "Verified Account";
-        quotaText.innerHTML = `${used.toLocaleString()} / ${limit.toLocaleString()} <span class="text-tertiary font-semibold">(${planName})</span>`;
-      } else {
-        const jobsCount = q.jobs_count || 0;
-        const jobLimit = q.job_limit || 1;
-        const leadLimit = q.limit || 100;
-        quotaText.innerHTML = `${q.total_leads_scraped.toLocaleString()} / ${leadLimit.toLocaleString()} (${jobsCount}/${jobLimit} Job)`;
-        if (q.is_limit_reached) {
-          quotaText.innerHTML = `${q.total_leads_scraped.toLocaleString()} / ${leadLimit.toLocaleString()} <span class="text-rose-600 font-bold">(Trial Ended - Login Required)</span>`;
-          appendTerminalLog(`[GUEST/LIMIT] 1-time guest trial limit (${leadLimit} leads / ${jobLimit} job) reached. Login to unlock 1,000 leads/day.`);
-        }
-      }
+      quotaText.innerHTML = `${(q.total_leads_scraped || 0).toLocaleString()} / Unlimited`;
     }
   } catch (err) {
     console.warn("Could not fetch quota:", err);
@@ -815,8 +801,6 @@ async function startScrapingJob() {
   const scrapeWebsite = scrapeWebsitesToggle ? scrapeWebsitesToggle.checked : false;
   const mustHaveEmailToggle = document.getElementById("mustHaveEmailToggle");
   const mustHaveEmail = scrapeWebsite && mustHaveEmailToggle ? mustHaveEmailToggle.checked : false;
-  const pageSeoAuditToggle = document.getElementById("pageSeoAuditToggle");
-  const auditSeo = pageSeoAuditToggle ? pageSeoAuditToggle.checked : false;
 
   progressTargetText.innerText = `of ${targetQuota} target entities`;
 
@@ -831,7 +815,7 @@ async function startScrapingJob() {
   renderEmptyState("Initializing AI Geo-Planner & reverse protobuf query...");
 
   appendTerminalLog(`[AI/PLAN] Dispatching user prompt to Geo-Planner: "${prompt.slice(0, 60)}..."`);
-  appendTerminalLog(`[CONFIG] Target: ${targetQuota} leads | Website Scraping: ${scrapeWebsite ? "ENABLED" : "DISABLED"} | Page SEO: ${auditSeo ? "ENABLED" : "DISABLED"}`);
+  appendTerminalLog(`[CONFIG] Target: ${targetQuota} leads | Website Scraping: ${scrapeWebsite ? "ENABLED" : "DISABLED"}`);
 
   try {
     const headers = { "Content-Type": "application/json" };
@@ -848,7 +832,6 @@ async function startScrapingJob() {
         target_leads: targetQuota,
         scrape_website: scrapeWebsite,
         must_have_email: mustHaveEmail,
-        audit_seo: auditSeo,
       }),
     });
 
@@ -860,19 +843,6 @@ async function startScrapingJob() {
       appendTerminalLog(`[ERR] Failed to start scraping: ${errMsg}`);
       setScrapingState(false);
 
-      // Trigger Login popup if guest limit reached
-      const statusType = data.detail?.status || data.detail?.code;
-      if (statusType === "limit_reached_login_required" || statusType === "GUEST_JOB_LIMIT_EXCEEDED" || statusType === "GUEST_LEAD_LIMIT_EXCEEDED") {
-        setTimeout(() => {
-          openAuthModal();
-          const alertBox = document.getElementById("authAlertBox");
-          if (alertBox) {
-            alertBox.className = "p-3 rounded-lg text-xs font-body leading-relaxed bg-amber-50 text-amber-900 border border-amber-300";
-            alertBox.innerHTML = `<strong>Guest Trial Completed:</strong> ${escapeHtml(errMsg)}<br><span class="font-semibold text-primary mt-1 block">Please sign in with Google or create an account to unlock 1,000 Leads/Day, 3 Jobs/Day, and 300 Leads/Job.</span>`;
-            alertBox.classList.remove("hidden");
-          }
-        }, 300);
-      }
       return;
     }
 
@@ -981,7 +951,7 @@ function initSSEStream(jobId, targetQuota) {
 
       // Update Status and Quota
       if (!authToken) {
-        quotaText.innerText = `${allLeads.length} / 100 (1 Job)`;
+        quotaText.innerText = `${allLeads.length} / Unlimited`;
       }
 
       // Check if job finished
@@ -1210,91 +1180,28 @@ function renderLeadsFeed() {
     const initials = getInitials(lead.name);
     const colorClass = getInitialColor(lead.name);
 
-    // Format website link & on-demand Page SEO & Agency White-Label button
+    // Format website link (SEO/agency audit options removed)
     let websiteBadge = "";
     if (lead.website_status === "Has Own Website" && lead.website_url) {
       const domain = cleanDomain(lead.website_url);
-      const healthScore = lead.seo_report && typeof lead.seo_report.seo_health_score === "number"
-        ? lead.seo_report.seo_health_score
-        : (lead.seo_report && typeof lead.seo_report.opportunity_score === "number" ? 100 - lead.seo_report.opportunity_score : null);
-      const hasAudited = Boolean(healthScore !== null);
-      let badgeClass = "bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300";
-      if (typeof healthScore === "number") {
-        if (healthScore >= 80) badgeClass = "bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border-emerald-300";
-        else if (healthScore < 50) badgeClass = "bg-rose-100 hover:bg-rose-200 text-rose-900 border-rose-300";
-      }
-      const scoreLabel = healthScore !== null ? `Health: ${healthScore}/100` : "Page SEO";
-      const seoBadgeHtml = hasAudited
-        ? `<button type="button" onclick="event.stopPropagation(); triggerPageSeoAudit('${lead.place_id}')" class="px-2 py-0.5 rounded text-[10px] font-bold font-label ${badgeClass} border flex items-center gap-1 shadow-2xs transition-all cursor-pointer" title="View Agency-Grade Local SEO Audit & Outreach Hook">
-             <span class="material-symbols-outlined text-[12px]">troubleshoot</span>
-             <span>${scoreLabel}</span>
-           </button>`
-        : `<button type="button" onclick="event.stopPropagation(); triggerPageSeoAudit('${lead.place_id}')" class="px-2 py-0.5 rounded text-[10px] font-semibold font-label bg-surface-container hover:bg-amber-50 text-secondary hover:text-amber-900 border border-surface-container-high hover:border-amber-300 flex items-center gap-1 shadow-2xs transition-all cursor-pointer" title="Run on-demand Local SEO Audit for this website">
-             <span class="material-symbols-outlined text-[12px] text-amber-600">troubleshoot</span>
-             <span>Page SEO</span>
-           </button>`;
-
-      const agencyAuditBtn = `<button type="button" onclick="event.stopPropagation(); openAgencyAuditModal('${lead.place_id}')" class="px-2 py-0.5 rounded text-[10px] font-bold font-label bg-primary hover:bg-primary-container text-on-primary flex items-center gap-1 shadow-2xs transition-all cursor-pointer" title="Open Agency White-Label Audit Studio & PDF Builder">
-        <span class="material-symbols-outlined text-[12px]">picture_as_pdf</span>
-        <span>Agency Audit &amp; PDF</span>
-      </button>`;
-
-      // Quick summary pills for PageSpeed and Competitors
-      let extraPillsHtml = "";
-      const psScore = (lead.pagespeed_score !== undefined && lead.pagespeed_score !== null)
-        ? lead.pagespeed_score
-        : (lead.pagespeed && (lead.pagespeed.mobile_score || lead.pagespeed.score));
-      if (psScore !== undefined && psScore !== null) {
-        let psBadgeColor = "bg-blue-50 text-blue-700 border-blue-200";
-        if (psScore >= 80) psBadgeColor = "bg-emerald-50 text-emerald-800 border-emerald-200";
-        else if (psScore < 50) psBadgeColor = "bg-rose-50 text-rose-800 border-rose-200";
-        extraPillsHtml += `
-          <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold font-label ${psBadgeColor} border flex items-center gap-0.5" title="Mobile PageSpeed: ${psScore}/100">
-            <span class="material-symbols-outlined text-[11px]">speed</span>
-            PageSpeed: ${psScore}
-          </span>
-        `;
-      }
-
-      const compGaps = lead.competitor_gaps || (lead.competitors && lead.competitors.length > 0 ? lead.competitors : null);
-      if (compGaps && compGaps.length > 0) {
-        extraPillsHtml += `
-          <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold font-label bg-purple-50 text-purple-800 border border-purple-200 flex items-center gap-0.5" title="Local Competitor Gap Research Available">
-            <span class="material-symbols-outlined text-[11px]">compare_arrows</span>
-            Top 3 Competitor Gaps
-          </span>
-        `;
-      }
-
       websiteBadge = `
         <div class="flex items-center gap-1.5 flex-wrap">
           <a href="${lead.website_url}" target="_blank" onclick="event.stopPropagation()" class="text-xs font-label text-primary hover:underline flex items-center gap-0.5">
             ${domain}
             <span class="material-symbols-outlined text-[12px]">north_east</span>
           </a>
-          ${seoBadgeHtml}
-          ${agencyAuditBtn}
-          ${extraPillsHtml}
         </div>
       `;
     } else if (lead.website_status === "Social Link Only") {
       websiteBadge = `
         <div class="flex items-center gap-1.5 flex-wrap">
           <span class="px-2 py-0.5 rounded text-[10px] font-label font-semibold bg-tertiary-fixed text-on-tertiary-fixed">Social Link Only</span>
-          <button type="button" onclick="event.stopPropagation(); openAgencyAuditModal('${lead.place_id}')" class="px-2 py-0.5 rounded text-[10px] font-semibold font-label bg-surface-container hover:bg-primary-fixed text-secondary hover:text-on-primary-fixed border border-surface-container-high flex items-center gap-1 transition-all cursor-pointer" title="Build Local SEO Audit & Agency Pitch">
-            <span class="material-symbols-outlined text-[11px]">picture_as_pdf</span>
-            <span>Agency Pitch</span>
-          </button>
         </div>
       `;
     } else {
       websiteBadge = `
         <div class="flex items-center gap-1.5 flex-wrap">
           <span class="px-2 py-0.5 rounded text-[10px] font-label font-semibold bg-surface-container text-secondary">No Website</span>
-          <button type="button" onclick="event.stopPropagation(); openAgencyAuditModal('${lead.place_id}')" class="px-2 py-0.5 rounded text-[10px] font-semibold font-label bg-surface-container hover:bg-primary-fixed text-secondary hover:text-on-primary-fixed border border-surface-container-high flex items-center gap-1 transition-all cursor-pointer" title="Build Local Pack & GBP Audit Pitch">
-            <span class="material-symbols-outlined text-[11px]">picture_as_pdf</span>
-            <span>Agency Pitch</span>
-          </button>
         </div>
       `;
     }
@@ -1393,9 +1300,7 @@ function downloadExport(format) {
   const targetJobId = currentJobId || "current";
   appendTerminalLog(`[EXPORT] Preparing ${format.toUpperCase()} archive download for ${allLeads.length} leads...`);
 
-  const pageSeoAuditToggle = document.getElementById("pageSeoAuditToggle");
-  const hasSeo = (pageSeoAuditToggle && pageSeoAuditToggle.checked) || allLeads.some(l => l.seo_report);
-  const downloadUrl = `/api/scrape/download/${targetJobId}?format=${format}${hasSeo ? '&include_seo=true' : ''}`;
+  const downloadUrl = `/api/scrape/download/${targetJobId}?format=${format}`;
   const link = document.createElement("a");
   link.href = downloadUrl;
   link.setAttribute("download", `leads_${targetJobId}.${format}`);
@@ -3231,37 +3136,6 @@ function openLeadModal(lead) {
       <p class="font-body text-on-surface bg-surface-container-low p-2 rounded-lg">${webStr}</p>
     </div>
 
-    ${(lead.website_status === "Has Own Website" && lead.website_url) ? `
-      <div class="flex items-center justify-between p-3 rounded-xl ${(lead.seo_report && lead.seo_report.opportunity_score !== undefined && lead.seo_report.opportunity_score !== null) ? 'bg-amber-500/10 border border-amber-500/20' : 'bg-surface-container border border-surface-container-high'} text-xs">
-        <div class="flex items-center gap-2">
-          <span class="material-symbols-outlined text-[20px] text-amber-600">troubleshoot</span>
-          <div>
-            <span class="font-semibold text-on-surface block">Local SEO Audit Report</span>
-            <span class="text-secondary text-[11px]">${(lead.seo_report && lead.seo_report.opportunity_score !== undefined && lead.seo_report.opportunity_score !== null) ? `Opportunity Score: ${lead.seo_report.opportunity_score}/100 • 11 Signals Audited` : 'Audit 11 on-page signals (Speed, Mobile, Schema, NAP, Meta)'}</span>
-          </div>
-        </div>
-        <div class="flex items-center gap-2">
-          <button type="button" onclick="closeLeadModal(); triggerPageSeoAudit('${lead.place_id}')" class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 font-semibold text-white text-xs flex items-center gap-1 shadow-xs transition-all">
-            <span>${(lead.seo_report && lead.seo_report.opportunity_score !== undefined && lead.seo_report.opportunity_score !== null) ? `View Report (${lead.seo_report.opportunity_score}/100)` : 'Run SEO Audit'}</span>
-            <span class="material-symbols-outlined text-[14px]">arrow_forward</span>
-          </button>
-          <button type="button" onclick="closeLeadModal(); openAgencyAuditModal('${lead.place_id}')" class="px-3 py-1.5 rounded-lg bg-primary hover:bg-primary/90 font-semibold text-white text-xs flex items-center gap-1.5 shadow-xs transition-all">
-            <span class="material-symbols-outlined text-[14px]">picture_as_pdf</span>
-            <span>Agency Audit &amp; PDF</span>
-          </button>
-        </div>
-      </div>
-    ` : `
-      <div class="flex items-center justify-between p-3 rounded-xl bg-surface-container/60 border border-surface-container-high text-xs opacity-80">
-        <div class="flex items-center gap-2">
-          <span class="material-symbols-outlined text-[20px] text-secondary">domain_disabled</span>
-          <div>
-            <span class="font-semibold text-on-surface block">Local SEO Status</span>
-            <span class="text-secondary text-[11px]">${lead.website_status === 'Social Link Only' ? 'Social profile only (Local SEO Pitch: Build brand website)' : 'No website listed on Google Maps (Local SEO Pitch: Web development)'}</span>
-          </div>
-        </div>
-      </div>
-    `}
 
     <div class="flex items-center justify-between text-xs pt-2 border-t border-surface-container-high/30">
       <span class="text-secondary">Place ID: <code class="text-primary font-mono text-[10px]">${lead.place_id}</code></span>

@@ -20,7 +20,7 @@
       theme: {
         extend: {
           colors: {
-            "primary": "#094cb2",
+            "primary": "#1E40AF",
             "primary-container": "#3366cc",
             "primary-fixed": "#d9e2ff",
             "primary-fixed-dim": "#b1c5ff",
@@ -80,16 +80,19 @@
             "full": "0.75rem"
           },
           fontFamily: {
-            headline: ["Noto Serif", "serif"],
-            display: ["Noto Serif", "serif"],
-            body: ["Inter", "sans-serif"],
-            label: ["Public Sans", "sans-serif"]
+            headline: ["Fira Code", "monospace"],
+            display: ["Fira Code", "monospace"],
+            body: ["Fira Sans", "sans-serif"],
+            label: ["Fira Sans", "sans-serif"]
           }
         }
       }
     };
   </script>
   
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/css/style.css" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>" />
 </head>
@@ -358,14 +361,7 @@
                   </span>
                 </label>
 
-                <!-- Page SEO Audit Toggle Chip (Default Off) -->
-                <label id="pageSeoAuditWrapper" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high transition-colors text-xs font-label text-on-surface cursor-pointer select-none border border-transparent hover:border-surface-container-highest" title="Audit 11 on-page Local SEO signals (Speed, Mobile, Schema, NAP, Meta, H1) and compute Opportunity Score (0-100) for websites.">
-                  <input type="checkbox" id="pageSeoAuditToggle" class="w-3.5 h-3.5 text-primary rounded border-outline-variant focus:ring-primary focus:ring-1 cursor-pointer">
-                  <span class="flex items-center gap-1 font-medium">
-                    <span class="material-symbols-outlined text-[15px] text-amber-600">troubleshoot</span>
-                    <span>Page SEO (11 Checks &amp; Score)</span>
-                  </span>
-                </label>
+                <!-- Page SEO Audit feature removed -->
               </div>
 
               <!-- Start / Stop Action Buttons -->
