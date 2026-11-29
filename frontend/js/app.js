@@ -237,6 +237,21 @@ document.querySelectorAll(".downloadBtn").forEach(btn => {
 if (els.prevPage) els.prevPage.addEventListener("click", () => { if (currentPage > 1) { currentPage--; renderPage(); } });
 if (els.nextPage) els.nextPage.addEventListener("click", () => { const totalPages = Math.max(1, Math.ceil(allLeads.length / PAGE_SIZE)); if (currentPage < totalPages) { currentPage++; renderPage(); } });
 
+const examplePrompts = [
+  "Roofing contractors in Little Rock 50 leads",
+  "Dentists in Miami with websites",
+  "Software companies in Dhaka without websites",
+  "Cafes in London with email",
+  "Plumbers in Chicago 100 leads"
+];
+let exampleIndex = 0;
+setInterval(() => {
+  if (els.prompt && !els.prompt.value) {
+    exampleIndex = (exampleIndex + 1) % examplePrompts.length;
+    els.prompt.setAttribute("placeholder", examplePrompts[exampleIndex]);
+  }
+}, 3000);
+
 checkHealth();
 fetchQuota();
 log("Dashboard ready. Enter a prompt and start scraping.");
