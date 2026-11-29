@@ -45,6 +45,10 @@
     body { font-family: "Fira Sans", sans-serif; background: radial-gradient(circle at top, #eef2ff 0%, #f8fafc 45%, #f1f5f9 100%); }
     .glass { background: rgba(255,255,255,0.72); backdrop-filter: blur(14px); }
     .lead-row:hover { transform: translateY(-1px); }
+    @keyframes fadeInUp { from { opacity: 0; transform: translateY(12px);} to { opacity: 1; transform: translateY(0);} }
+    .animate-fade-in { animation: fadeInUp 0.5s ease-out; }
+    textarea:focus { animation: pulseGlow 1.8s ease-in-out infinite; }
+    @keyframes pulseGlow { 0%,100% { box-shadow: 0 0 0 0 rgba(59,130,246,0.25);} 50% { box-shadow: 0 0 0 8px rgba(59,130,246,0.08);} }
   </style>
 </head>
 <body class="min-h-screen text-slate-800">
@@ -69,10 +73,11 @@
   <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
     <!-- Config Panel -->
     <section class="lg:col-span-4 space-y-4">
-      <div class="glass rounded-2xl shadow-card border border-blue-100 p-5 space-y-4">
+      <div class="glass rounded-2xl shadow-card border border-blue-100 p-5 space-y-4 animate-fade-in">
         <div>
-          <label class="block text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">Search Prompt</label>
-          <textarea id="promptInput" rows="4" class="w-full rounded-xl border border-blue-100 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="e.g. Roofing contractors in Little Rock 50 leads"></textarea>
+          <h2 class="font-headline text-lg font-bold text-blue-900 mb-1">Describe your lead search</h2>
+          <p class="text-xs text-slate-500 mb-3">Write naturally. Example: "Roofing contractors in Little Rock 50 leads"</p>
+          <textarea id="promptInput" rows="6" class="w-full rounded-2xl border-2 border-blue-200 bg-white/90 px-4 py-3 text-base focus:outline-none focus:ring-4 focus:ring-blue-200 focus:border-blue-500 transition-all shadow-inner" placeholder="Type your search request here..."></textarea>
         </div>
 
         <div class="grid grid-cols-2 gap-3">
@@ -107,8 +112,8 @@
         </div>
 
         <div class="grid grid-cols-2 gap-3">
-          <button id="startBtn" class="rounded-xl bg-gradient-to-r from-blue-700 to-blue-500 text-white font-semibold py-3 shadow-soft hover:opacity-95 transition">Start Scraping</button>
-          <button id="stopBtn" class="rounded-xl bg-red-50 text-red-700 border border-red-200 font-semibold py-3 hover:bg-red-100 transition" disabled>Stop</button>
+          <button id="startBtn" class="rounded-2xl bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-600 text-white font-bold py-3.5 shadow-soft hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 transition-all">Start Scraping</button>
+          <button id="stopBtn" class="rounded-2xl bg-gradient-to-r from-rose-500 to-red-600 text-white font-bold py-3.5 shadow-soft hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 transition-all disabled:opacity-40 disabled:cursor-not-allowed" disabled>Stop</button>
         </div>
 
         <div class="rounded-xl bg-slate-900 text-slate-100 p-3">
@@ -127,9 +132,9 @@
       <div class="glass rounded-2xl shadow-card border border-blue-100 p-5">
         <h2 class="font-headline text-sm font-bold text-blue-900 mb-3">Downloads</h2>
         <div class="grid grid-cols-3 gap-2">
-          <button data-format="csv" class="downloadBtn rounded-lg border border-blue-100 bg-white py-2 text-xs font-semibold hover:bg-blue-50 transition">CSV</button>
-          <button data-format="json" class="downloadBtn rounded-lg border border-blue-100 bg-white py-2 text-xs font-semibold hover:bg-blue-50 transition">JSON</button>
-          <button data-format="xlsx" class="downloadBtn rounded-lg border border-blue-100 bg-white py-2 text-xs font-semibold hover:bg-blue-50 transition">XLSX</button>
+          <button data-format="csv" class="downloadBtn rounded-xl border border-blue-200 bg-gradient-to-b from-white to-blue-50 py-2.5 text-xs font-bold text-blue-800 hover:shadow-md hover:-translate-y-0.5 transition-all">CSV</button>
+          <button data-format="json" class="downloadBtn rounded-xl border border-blue-200 bg-gradient-to-b from-white to-blue-50 py-2.5 text-xs font-bold text-blue-800 hover:shadow-md hover:-translate-y-0.5 transition-all">JSON</button>
+          <button data-format="xlsx" class="downloadBtn rounded-xl border border-blue-200 bg-gradient-to-b from-white to-blue-50 py-2.5 text-xs font-bold text-blue-800 hover:shadow-md hover:-translate-y-0.5 transition-all">XLSX</button>
         </div>
       </div>
     </section>
