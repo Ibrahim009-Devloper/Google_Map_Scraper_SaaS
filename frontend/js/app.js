@@ -123,7 +123,7 @@ async function fetchQuota() {
     const res = await fetch("/api/quota");
     if (res.ok) {
       const q = await res.json();
-      els.quota.textContent = `${(q.total_leads_scraped || 0).toLocaleString()} / Unlimited`;
+      els.quota.textContent = "200 lead free";
     }
   } catch {}
 }
