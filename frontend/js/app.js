@@ -341,9 +341,14 @@ if (signInBtn) signInBtn.addEventListener("click", openLoginModal);
 
 async function updateAuthStatus() {
   const banner = document.getElementById("authBanner");
+  const signInBtn = document.getElementById("signInBtn");
+  const quotaBadge = document.getElementById("quotaBadge");
   if (!authToken) {
     if (banner) banner.classList.add("hidden");
+    if (signInBtn) { signInBtn.textContent = "Sign In"; signInBtn.onclick = openLoginModal; }
+    if (quotaBadge) quotaBadge.textContent = "200 lead free";
     els.start.disabled = false;
+    isApproved = false;
     return;
   }
   try {
@@ -360,6 +365,11 @@ async function updateAuthStatus() {
         banner.className = "w-full px-4 sm:px-6 py-2 text-xs font-semibold bg-amber-50 text-amber-800";
       }
     }
+    if (signInBtn) {
+      signInBtn.textContent = "Logout";
+      signInBtn.onclick = () => { localStorage.removeItem("authToken"); authToken = null; currentUser = null; updateAuthStatus(); };
+    }
+    if (quotaBadge) quotaBadge.textContent = isApproved ? "Unlimited" : "Pending approval";
     els.start.disabled = !isApproved;
   } catch {}
 }
