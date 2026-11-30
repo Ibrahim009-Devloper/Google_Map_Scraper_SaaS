@@ -33,6 +33,7 @@ let allLeads = [];
 let authToken = localStorage.getItem("authToken") || null;
 let currentUser = null;
 let loginMode = "login"; // or "register"
+let isApproved = false;
 const PAGE_SIZE = 7;
 let currentPage = 1;
 
@@ -327,20 +328,8 @@ if (loginSubmit) {
       currentUser = data.user;
       localStorage.setItem("authToken", authToken);
       try { await fetch("/api/request-approval", { method: "POST", headers: { "Authorization": `Bearer ${authToken}` } }); } catch {}
-      let approved = false;
-      try {
-        const st = await fetch("/api/approval-status", { headers: { "Authorization": `Bearer ${authToken}` } });
-        const sd = await st.json();
-        approved = !!sd.approved;
-      } catch {}
-      if (approved) {
-        if (msg) msg.textContent = "Login successful. Approved. You can scrape.";
-        alert("Login successful. Approved. You can scrape.");
-      } else {
-        if (msg) msg.textContent = "Login successful. Waiting for admin approval.";
-        alert("Login successful. Waiting for admin approval.");
-      }
       closeLoginModal();
+      await updateAuthStatus();
     } catch (err) {
       if (msg) msg.textContent = err.message;
     }
@@ -350,6 +339,34 @@ if (loginSubmit) {
 const signInBtn = document.getElementById("signInBtn");
 if (signInBtn) signInBtn.addEventListener("click", openLoginModal);
 
+async function updateAuthStatus() {
+  const banner = document.getElementById("authBanner");
+  if (!authToken) {
+    if (banner) banner.classList.add("hidden");
+    els.start.disabled = false;
+    return;
+  }
+  try {
+    const res = await fetch("/api/approval-status", { headers: { "Authorization": `Bearer ${authToken}` } });
+    const data = await res.json();
+    isApproved = !!data.approved;
+    if (banner) {
+      banner.classList.remove("hidden");
+      if (isApproved) {
+        banner.textContent = "Approved. You can scrape leads.";
+        banner.className = "w-full px-4 sm:px-6 py-2 text-xs font-semibold bg-emerald-50 text-emerald-700";
+      } else {
+        banner.textContent = "Waiting for admin approval. Scraping disabled until approved.";
+        banner.className = "w-full px-4 sm:px-6 py-2 text-xs font-semibold bg-amber-50 text-amber-800";
+      }
+    }
+    els.start.disabled = !isApproved;
+  } catch {}
+}
+
+setInterval(() => { if (authToken && !isApproved) updateAuthStatus(); }, 5000);
+
 checkHealth();
 fetchQuota();
+updateAuthStatus();
 log("Dashboard ready. Enter a prompt and start scraping.");

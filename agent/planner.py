@@ -559,6 +559,8 @@ def detect_and_preserve_core_keyword(user_prompt: str, generated_keywords: List[
         core_kw = "Plumber"
     elif any(w in p_lower for w in ["wealth management", "wealth manager", "financial advisory", "asset management"]):
         core_kw = "Wealth Management"
+    elif any(w in p_lower for w in ["spiritual", "spirituality", "life coach", "mindset coach"]):
+        core_kw = "Spiritual coach"
 
     # If not matched in known categories, try extracting directly from prompt
     if not core_kw:
