@@ -64,23 +64,46 @@ def get_client_identifier(request: Request) -> str:
     return f"anon_ip_{clean_ip}"
 
 
-# Simple local auth store (works without Supabase)
-LOCAL_USERS: dict = {}
+# Persistent local auth store (works without Supabase)
+import os, json, hashlib, uuid
+
+_USERS_FILE = os.path.join(os.path.dirname(__file__), "..", "data", "users.json")
+
+def _load_users() -> dict:
+    try:
+        with open(_USERS_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+def _save_users(users: dict):
+    os.makedirs(os.path.dirname(_USERS_FILE), exist_ok=True)
+    with open(_USERS_FILE, "w", encoding="utf-8") as f:
+        json.dump(users, f, ensure_ascii=False, indent=2)
+
+LOCAL_USERS: dict = _load_users()
 LOCAL_TOKENS: dict = {}
+
+def _hash_password(password: str) -> str:
+    return hashlib.sha256(("salt_" + password).encode("utf-8")).hexdigest()
 
 def register_local_user(name: str, email: str, password: str) -> bool:
     email = (email or "").strip().lower()
-    if email in LOCAL_USERS:
+    users = _load_users()
+    if email in users:
         return False
-    LOCAL_USERS[email] = {"name": name or email, "email": email, "password": password}
+    users[email] = {"name": name or email, "email": email, "password_hash": _hash_password(password), "approved": False}
+    _save_users(users)
+    LOCAL_USERS.clear()
+    LOCAL_USERS.update(users)
     return True
 
 def login_local_user(email: str, password: str) -> Optional[str]:
     email = (email or "").strip().lower()
-    u = LOCAL_USERS.get(email)
-    if not u or u.get("password") != password:
+    users = _load_users()
+    u = users.get(email)
+    if not u or u.get("password_hash") != _hash_password(password):
         return None
-    import uuid
     token = "loc_" + uuid.uuid4().hex
     LOCAL_TOKENS[token] = email
     return token
@@ -89,8 +112,35 @@ def get_local_user(token: str) -> Optional[Dict[str, Any]]:
     email = LOCAL_TOKENS.get(token)
     if not email:
         return None
-    u = LOCAL_USERS.get(email, {})
+    users = _load_users()
+    u = users.get(email, {})
     return {"user_uid": email, "email": email, "full_name": u.get("name", email), "role": "user", "provider": "local", "id": email}
+
+def is_user_approved(email: str) -> bool:
+    email = (email or "").strip().lower()
+    users = _load_users()
+    u = users.get(email)
+    if u:
+        return bool(u.get("approved", False))
+    return email in APPROVED_USERS
+
+def request_user_approval(email: str):
+    email = (email or "").strip().lower()
+    users = _load_users()
+    if email in users:
+        users[email]["approved"] = users[email].get("approved", False)
+        _save_users(users)
+    if email not in APPROVED_USERS:
+        PENDING_USERS.add(email)
+
+def approve_user(email: str):
+    email = (email or "").strip().lower()
+    users = _load_users()
+    if email in users:
+        users[email]["approved"] = True
+        _save_users(users)
+    PENDING_USERS.discard(email)
+    APPROVED_USERS.add(email)
 
 def verify_auth_token(token: str, supabase_client: Optional[Any] = None) -> Dict[str, Any]:
     """
