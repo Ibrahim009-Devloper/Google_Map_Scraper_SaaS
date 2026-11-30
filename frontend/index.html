@@ -11,23 +11,24 @@
       theme: {
         extend: {
           colors: {
-            primary: "#1E40AF",
+            primary: "#2563EB",
             "primary-container": "#3B82F6",
             "on-primary": "#FFFFFF",
             secondary: "#3B82F6",
-            accent: "#D97706",
+            accent: "#EA580C",
             background: "#F8FAFC",
-            foreground: "#1E3A8A",
+            foreground: "#1E293B",
             card: "#FFFFFF",
-            muted: "#E9EEF6",
+            muted: "#E9EFF8",
             "muted-foreground": "#475569",
-            border: "#DBEAFE",
+            border: "#E2E8F0",
             destructive: "#DC2626"
           },
           fontFamily: {
-            headline: ["Fira Code", "monospace"],
-            body: ["Fira Sans", "sans-serif"],
-            label: ["Fira Sans", "sans-serif"]
+            headline: ["Plus Jakarta Sans", "ui-sans-serif", "system-ui", "sans-serif"],
+            body: ["Plus Jakarta Sans", "ui-sans-serif", "system-ui", "sans-serif"],
+            label: ["Plus Jakarta Sans", "ui-sans-serif", "system-ui", "sans-serif"],
+            mono: ["Fira Code", "ui-monospace", "monospace"]
           },
           boxShadow: {
             soft: "0 10px 30px -12px rgba(30,64,175,0.25)",
@@ -39,16 +40,25 @@
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Fira+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/css/style.css" />
   <style>
-    body { font-family: "Fira Sans", sans-serif; background: radial-gradient(circle at top, #eef2ff 0%, #f8fafc 45%, #f1f5f9 100%); }
+    body { font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif; background: radial-gradient(circle at top, #eef2ff 0%, #f8fafc 45%, #f1f5f9 100%); }
     .glass { background: rgba(255,255,255,0.72); backdrop-filter: blur(14px); }
     .lead-row:hover { transform: translateY(-1px); }
     @keyframes fadeInUp { from { opacity: 0; transform: translateY(12px);} to { opacity: 1; transform: translateY(0);} }
     .animate-fade-in { animation: fadeInUp 0.5s ease-out; }
     textarea:focus { animation: pulseGlow 1.8s ease-in-out infinite; }
     @keyframes pulseGlow { 0%,100% { box-shadow: 0 0 0 0 rgba(59,130,246,0.25);} 50% { box-shadow: 0 0 0 8px rgba(59,130,246,0.08);} }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spinner { animation: spin 0.8s linear infinite; }
+    @keyframes toastIn { from { opacity: 0; transform: translateY(10px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    .toast-in { animation: toastIn 0.25s ease-out; }
+    .field-error { border-color: #f87171 !important; }
+    .field-error:focus { box-shadow: 0 0 0 4px rgba(248,113,113,0.18) !important; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+    }
   </style>
 </head>
 <body class="min-h-screen text-slate-800">
@@ -63,10 +73,21 @@
 
         </div>
       </div>
-      <div class="flex items-center gap-3">
-        <button id="signInBtn" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-900 text-white hover:bg-slate-700 transition">Sign In</button>
-        <span id="healthBadge" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Checking...</span>
+      <div class="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
+        <span id="healthBadge" class="hidden sm:inline-flex px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Checking...</span>
         <span id="quotaBadge" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">200 lead free</span>
+        <div id="authControls" class="flex items-center gap-2">
+          <button id="signInBtn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-700 transition-colors duration-200 cursor-pointer">Sign In</button>
+          <button id="signUpBtn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 shadow-sm transition-colors duration-200 cursor-pointer">Create Account</button>
+          <div id="userChip" class="hidden items-center gap-2.5 pl-1.5 pr-3 py-1.5 rounded-xl bg-white border border-slate-200">
+            <span id="userAvatar" class="w-8 h-8 rounded-lg bg-blue-600 text-white text-xs font-bold flex items-center justify-center">U</span>
+            <span class="leading-tight max-w-[150px]">
+              <span id="userName" class="block text-xs font-semibold text-slate-800 truncate">User</span>
+              <span id="userEmail" class="block text-[11px] text-slate-500 truncate">user@example.com</span>
+            </span>
+          </div>
+          <button id="logoutBtn" type="button" class="hidden px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:text-rose-600 hover:border-rose-200 transition-colors duration-200 cursor-pointer">Sign Out</button>
+        </div>
       </div>
     </div>
     <div id="authBanner" class="hidden w-full px-4 sm:px-6 py-2 text-xs font-semibold"></div>
@@ -117,6 +138,9 @@
           <button id="startBtn" class="rounded-2xl bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-600 text-white font-bold py-3.5 shadow-soft hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 transition-all">Start Scraping</button>
           <button id="stopBtn" class="rounded-2xl bg-gradient-to-r from-rose-500 to-red-600 text-white font-bold py-3.5 shadow-soft hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 transition-all disabled:opacity-40 disabled:cursor-not-allowed" disabled>Stop</button>
         </div>
+        <p id="guestAccessNote" class="text-center text-xs leading-relaxed text-slate-500">
+          <span class="font-semibold text-emerald-700">No sign-in needed</span> for up to 200 free leads. Sign in only when you need more.
+        </p>
 
         <div class="rounded-xl bg-slate-900 text-slate-100 p-3">
           <div class="flex items-center justify-between mb-2">
@@ -196,25 +220,71 @@
     </section>
   </main>
 
-  <!-- Login Modal -->
-  <div id="loginModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-    <div class="w-full max-w-md glass rounded-2xl shadow-card border border-blue-100 p-6 space-y-4">
-      <div class="flex items-center justify-between">
-        <h2 id="loginTitle" class="font-headline text-lg font-bold text-blue-900">Sign In</h2>
-        <button onclick="closeLoginModal()" class="text-slate-500 hover:text-blue-700">✕</button>
+  <!-- Auth Modal -->
+  <div id="loginModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="loginTitle" aria-hidden="true">
+    <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden animate-fade-in">
+      <div class="px-6 pt-6 pb-4 border-b border-slate-100 flex items-start justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 shrink-0 rounded-xl bg-gradient-to-br from-blue-700 to-blue-500 text-white flex items-center justify-center font-bold shadow-soft">LP</div>
+          <div>
+            <h2 id="loginTitle" class="text-lg font-bold text-slate-900">Welcome back</h2>
+            <p id="loginSubtitle" class="text-xs text-slate-500 mt-0.5">Sign in to continue to your dashboard</p>
+          </div>
+        </div>
+        <button id="loginCloseBtn" type="button" aria-label="Close sign in dialog" class="w-9 h-9 shrink-0 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors duration-200 cursor-pointer flex items-center justify-center">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
       </div>
-      <p class="text-xs text-slate-500">Required for more than 200 leads. Admin approval may be required.</p>
-      <input id="loginName" type="text" placeholder="Full Name (for new account)" class="w-full rounded-xl border border-blue-100 bg-white px-3 py-2.5 text-sm hidden" />
-      <input id="loginEmail" type="email" placeholder="Email" class="w-full rounded-xl border border-blue-100 bg-white px-3 py-2.5 text-sm" />
-      <input id="loginPassword" type="password" placeholder="Password" class="w-full rounded-xl border border-blue-100 bg-white px-3 py-2.5 text-sm" />
-      <button id="loginSubmit" class="w-full rounded-xl bg-gradient-to-r from-blue-700 to-blue-500 text-white font-bold py-3">Sign In</button>
-      <p class="text-xs text-center text-slate-500">
-        <span id="loginToggleText">No account?</span>
-        <button id="loginToggleBtn" type="button" class="text-blue-700 font-semibold hover:underline">Create one</button>
-      </p>
-      <div id="loginMsg" class="text-xs text-slate-500"></div>
+
+      <form id="authForm" class="px-6 py-5 space-y-4" novalidate>
+        <div id="loginMsg" class="hidden rounded-xl px-3.5 py-3 text-xs font-medium leading-relaxed" role="alert" aria-live="polite"></div>
+
+        <div id="loginNameField" class="hidden">
+          <label for="loginName" class="block text-xs font-semibold text-slate-700 mb-1.5">Full name</label>
+          <input id="loginName" name="name" type="text" autocomplete="name" placeholder="Your full name"
+                 class="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-500 transition" />
+          <p id="loginNameError" class="hidden text-xs text-rose-600 mt-1.5"></p>
+        </div>
+
+        <div>
+          <label for="loginEmail" class="block text-xs font-semibold text-slate-700 mb-1.5">Email address</label>
+          <input id="loginEmail" name="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="you@company.com" required
+                 class="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-500 transition" />
+          <p id="loginEmailError" class="hidden text-xs text-rose-600 mt-1.5"></p>
+        </div>
+
+        <div>
+          <label for="loginPassword" class="block text-xs font-semibold text-slate-700 mb-1.5">Password</label>
+          <div class="relative">
+            <input id="loginPassword" name="password" type="password" autocomplete="current-password" placeholder="At least 6 characters" required
+                   class="w-full rounded-xl border border-slate-200 bg-white pl-3.5 pr-11 py-2.5 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-500 transition" />
+            <button id="togglePasswordBtn" type="button" aria-label="Show password" class="absolute inset-y-0 right-0 w-11 flex items-center justify-center text-slate-400 hover:text-slate-700 cursor-pointer">
+              <svg id="eyeOpenIcon" xmlns="http://www.w3.org/2000/svg" class="w-4.5 h-4.5" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+              <svg id="eyeClosedIcon" xmlns="http://www.w3.org/2000/svg" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 3 18 18"/><path d="M10.6 5.1A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a17.4 17.4 0 0 1-3.1 4.1M6.6 6.6A17.6 17.6 0 0 0 2 12s3.5 7 10 7c1.4 0 2.7-.3 3.9-.8"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+            </button>
+          </div>
+          <p id="loginPasswordError" class="hidden text-xs text-rose-600 mt-1.5"></p>
+        </div>
+
+        <button id="loginSubmit" type="submit" class="w-full rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-bold py-3 shadow-soft transition-colors duration-200 cursor-pointer flex items-center justify-center gap-2">
+          <svg id="loginSpinner" class="hidden spinner" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.56"/></svg>
+          <span id="loginSubmitLabel">Sign In</span>
+        </button>
+
+        <p class="text-xs text-center text-slate-500">
+          <span id="loginToggleText">No account?</span>
+          <button id="loginToggleBtn" type="button" class="text-blue-700 font-semibold hover:underline cursor-pointer">Create one</button>
+        </p>
+      </form>
+
+      <div class="px-6 py-3.5 bg-slate-50 border-t border-slate-100 text-[11px] leading-relaxed text-slate-500 flex items-start gap-2">
+        <svg xmlns="http://www.w3.org/2000/svg" class="shrink-0 mt-0.5 text-slate-400" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3Z"/></svg>
+        <span>New accounts need admin approval. Your session stays saved on this device, so an approved account signs in with the same email and password.</span>
+      </div>
     </div>
   </div>
+
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-[70] flex flex-col items-end gap-2 pointer-events-none" aria-live="polite"></div>
 
   <script src="/static/js/app.js"></script>
 </body>

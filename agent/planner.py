@@ -531,7 +531,7 @@ def detect_and_preserve_core_keyword(user_prompt: str, generated_keywords: List[
     core_kw: Optional[str] = None
 
     # Detect user's core business category from natural language
-    if any(w in p_lower for w in ["restaurant", "restaurants", "রেস্টুরেন্ট", "খাবার", "food", "dining", "diner"]):
+    if any(w in p_lower for w in ["restaurant", "restaurants", "resturent", "restaurent", "resturant", "restorant", "রেস্টুরেন্ট", "খাবার", "food", "dining", "diner"]):
         core_kw = "Restaurant"
     elif any(w in p_lower for w in ["software", "tech", "it company", "it companies", "আইটি", "software company"]):
         core_kw = "Software company"

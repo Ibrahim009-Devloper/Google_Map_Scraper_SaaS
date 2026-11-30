@@ -3,7 +3,11 @@ let adminToken = localStorage.getItem("adminToken") || null;
 const els = {
   user: document.getElementById("adminUser"),
   pass: document.getElementById("adminPass"),
+  form: document.getElementById("adminLoginForm"),
   loginBtn: document.getElementById("adminLoginBtn"),
+  loginLabel: document.getElementById("adminLoginLabel"),
+  loginSpinner: document.getElementById("adminLoginSpinner"),
+  logoutBtn: document.getElementById("adminLogoutBtn"),
   msg: document.getElementById("adminLoginMsg"),
   loginCard: document.getElementById("adminLoginCard"),
   dashboard: document.getElementById("adminDashboard"),
@@ -12,6 +16,7 @@ const els = {
   usersTable: document.getElementById("usersTable"),
   jobsTable: document.getElementById("jobsTable"),
   jobLeads: document.getElementById("jobLeads"),
+  jobLeadCount: document.getElementById("jobLeadCount"),
   userCount: document.getElementById("userCount"),
   jobCount: document.getElementById("jobCount"),
   leadCount: document.getElementById("leadCount"),
@@ -29,12 +34,34 @@ function esc(value) {
   }[m]));
 }
 
+function showLoginError(message) {
+  if (!els.msg) return;
+  if (!message) {
+    els.msg.classList.add("hidden");
+    els.msg.textContent = "";
+    return;
+  }
+  els.msg.textContent = message;
+  els.msg.classList.remove("hidden");
+}
+
+function setAdminLoading(loading) {
+  if (els.loginBtn) {
+    els.loginBtn.disabled = loading;
+    els.loginBtn.setAttribute("aria-busy", loading ? "true" : "false");
+  }
+  if (els.loginSpinner) els.loginSpinner.classList.toggle("hidden", !loading);
+  if (els.loginLabel) els.loginLabel.textContent = loading ? "Signing in…" : "Sign In";
+}
+
 function logoutAdmin() {
   adminToken = null;
   localStorage.removeItem("adminToken");
   if (els.dashboard) els.dashboard.classList.add("hidden");
   if (els.loginCard) els.loginCard.classList.remove("hidden");
   if (els.status) els.status.textContent = "Not logged in";
+  if (els.logoutBtn) els.logoutBtn.classList.add("hidden");
+  showLoginError("");
 }
 
 async function adminFetch(path, options = {}) {
@@ -53,15 +80,16 @@ async function adminLogin() {
   const res = await fetch("/api/admin/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username: els.user.value, password: els.pass.value })
+    body: JSON.stringify({ username: els.user.value.trim(), password: els.pass.value })
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || "Login failed");
   adminToken = data.access_token;
   localStorage.setItem("adminToken", adminToken);
   els.status.textContent = "Logged in";
   els.loginCard.classList.add("hidden");
   els.dashboard.classList.remove("hidden");
+  if (els.logoutBtn) els.logoutBtn.classList.remove("hidden");
   await loadAll();
 }
 
@@ -150,7 +178,6 @@ async function loadUsers() {
   if (!res.ok) return;
   const data = await res.json();
   const users = data.users || [];
-  if (els.userCount) els.userCount.textContent = users.length;
   els.usersTable.innerHTML = users.map(u => `
     <tr>
       <td class="px-3 py-2 font-mono text-xs text-slate-500">${esc(u.id)}</td>
@@ -192,7 +219,6 @@ async function loadJobs() {
   if (!res.ok) return;
   const data = await res.json();
   const jobs = data.jobs || [];
-  if (els.jobCount) els.jobCount.textContent = jobs.length;
   els.jobsTable.innerHTML = jobs.map(j => `
     <tr>
       <td class="px-3 py-2 text-xs">${esc(j.user_email || "Guest")}</td>
@@ -219,7 +245,7 @@ async function viewJobLeads(jobId) {
   }
   const data = await res.json();
   const leads = data.leads || [];
-  if (els.leadCount) els.leadCount.textContent = leads.length;
+  if (els.jobLeadCount) els.jobLeadCount.textContent = `${leads.length} leads`;
   els.jobLeads.innerHTML = leads.map(l => `
     <div class="py-1.5 border-b border-blue-50 grid grid-cols-1 md:grid-cols-3 gap-1">
       <span class="font-semibold text-slate-800">${esc(l.name || "")}</span>
@@ -233,24 +259,36 @@ async function loadAll() {
   try {
     await Promise.all([loadStorage(), loadOverview(), loadPending(), loadUsers(), loadJobs()]);
   } catch (err) {
-    if (els.msg) els.msg.textContent = err.message;
+    showLoginError(err.message);
   }
 }
 
-if (els.loginBtn) {
-  els.loginBtn.addEventListener("click", async () => {
+if (els.form) {
+  els.form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (els.loginBtn && els.loginBtn.disabled) return;
+    showLoginError("");
+    if (!els.user.value.trim() || !els.pass.value) {
+      showLoginError("Enter your admin email and password.");
+      return;
+    }
+    setAdminLoading(true);
     try {
-      els.msg.textContent = "";
       await adminLogin();
     } catch (err) {
-      els.msg.textContent = err.message;
+      showLoginError(err.message || "Login failed. Check your connection and try again.");
+    } finally {
+      setAdminLoading(false);
     }
   });
 }
+
+if (els.logoutBtn) els.logoutBtn.addEventListener("click", logoutAdmin);
 
 if (adminToken) {
   els.loginCard.classList.add("hidden");
   els.dashboard.classList.remove("hidden");
   els.status.textContent = "Logged in";
+  if (els.logoutBtn) els.logoutBtn.classList.remove("hidden");
   loadAll();
 }
