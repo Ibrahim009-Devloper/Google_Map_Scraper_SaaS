@@ -778,15 +778,8 @@ def run_pipeline(
             duration_seconds=elapsed_duration,
         )
 
-    # Step 3: Supabase Cloud Sync (Logged-in verified users only)
-    if is_authenticated and session_owner and session_owner.startswith("usr_") and filtered_leads:
-        try:
-            from backend.supabase_db import save_leads_to_supabase
-            pipeline_log(f"[Supabase] Syncing {len(filtered_leads)} leads to cloud for verified user {session_owner}...", "INFO")
-            save_leads_to_supabase(user_uid=session_owner, job_id=job_id or "job_direct", leads=filtered_leads)
-            pipeline_log("[Supabase] Cloud sync completed successfully.", "SUCCESS")
-        except Exception as sb_err:
-            pipeline_log(f"[Warning] Supabase auto-sync error: {sb_err}", "WARN")
+    # Cloud sync is handled by the API layer (`backend.cloud_store`) after the
+    # job finishes, so the pipeline stays independent of network storage.
 
     # Step 4: Export to JSON & CSV (if requested)
     json_path = None

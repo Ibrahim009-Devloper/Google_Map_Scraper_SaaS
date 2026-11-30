@@ -1,15 +1,22 @@
 """
-Security, Google OAuth2 JWT Token Verification, Temp-Mail Blocker,
-and Client Fingerprint Tracker for FastAPI Backend.
+Security helpers: local session auth, Google OAuth verification, Supabase Auth
+fallback, admin sessions, and brute-force protection.
 """
 
-import hashlib
-from typing import Optional, Dict, Any
-from fastapi import Request, Header, HTTPException, status
-from google.oauth2 import id_token
-from google.auth.transport import requests as google_requests
+from __future__ import annotations
 
-from config import GOOGLE_CLIENT_ID, PRIMARY_ADMIN_EMAIL, ANONYMOUS_LEAD_LIMIT
+import hashlib
+import hmac
+import threading
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import Header, HTTPException, Request, status
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token
+
+from config import ANONYMOUS_LEAD_LIMIT, GOOGLE_CLIENT_ID, PRIMARY_ADMIN_EMAIL
+from backend import user_store
 
 # Whitelist of verified administrators. Defaults exclusively to PRIMARY_ADMIN_EMAIL.
 ADMIN_EMAILS = {PRIMARY_ADMIN_EMAIL}
@@ -59,74 +66,87 @@ def get_client_identifier(request: Request) -> str:
     device_fp = request.headers.get("x-device-fingerprint", "").strip()
     if device_fp:
         return f"anon_{device_fp}"
-    
+
     clean_ip = client_ip.replace(":", "_").replace(".", "_")
     return f"anon_ip_{clean_ip}"
 
 
-# Local auth store backed by SQLite (works without Supabase)
-import uuid
-from backend import user_store
-
-LOCAL_TOKENS: dict = {}
+# ---------------------------------------------------------------------------
+# Local user auth (persisted in Supabase + SQLite)
+# ---------------------------------------------------------------------------
 
 def register_local_user(name: str, email: str, password: str) -> bool:
-    uid = user_store.create_user(name, email, password)
-    return uid is not None
+    return user_store.create_user(name, email, password) is not None
+
 
 def login_local_user(email: str, password: str) -> Optional[str]:
-    u = user_store.verify_user(email, password)
-    if not u:
+    user = user_store.verify_user(email, password)
+    if not user:
         return None
-    token = "loc_" + uuid.uuid4().hex
-    LOCAL_TOKENS[token] = email.strip().lower()
-    return token
+    return user_store.create_session(user["email"], role="user")
+
 
 def get_local_user(token: str) -> Optional[Dict[str, Any]]:
-    email = LOCAL_TOKENS.get(token)
+    email = user_store.get_session_subject(token, role="user")
     if not email:
         return None
-    u = user_store.get_user(email)
-    if not u:
+    user = user_store.get_user(email)
+    if not user:
         return None
-    return {"user_uid": email, "email": email, "full_name": u.get("name", email), "role": "user", "provider": "local", "id": str(u.get("id"))}
+    return {
+        "id": user["id"],
+        "user_uid": generate_user_uid(email),
+        "email": email,
+        "full_name": user.get("name") or email.split("@")[0],
+        "role": "admin" if email in ADMIN_EMAILS else "user",
+        "plan_id": "custom",
+        "provider": "local",
+        "is_verified": True,
+        "email_verified": True,
+        "approved": bool(user.get("approved")),
+        "daily_limit": int(user.get("daily_limit") or 200),
+    }
+
 
 def is_user_approved(email: str) -> bool:
     return user_store.is_approved(email)
 
-def request_user_approval(email: str):
-    if email and not user_store.is_approved(email):
-        PENDING_USERS.add(email.strip().lower())
 
-def approve_user(email: str):
-    user_store.approve_user(email)
-    PENDING_USERS.discard(email.strip().lower())
-    APPROVED_USERS.add(email.strip().lower())
+def request_user_approval(email: str) -> None:
+    user_store.request_approval(email)
 
-def list_local_users():
+
+def approve_user(email: str, daily_limit: Optional[int] = None) -> Optional[Dict[str, Any]]:
+    return user_store.approve_user(email, daily_limit=daily_limit)
+
+
+def list_local_users() -> List[Dict[str, Any]]:
     return user_store.list_users()
 
-def set_user_limit(email: str, limit: int):
-    user_store.set_limit(email, limit)
+
+def list_pending_users() -> List[Dict[str, Any]]:
+    return user_store.list_pending_users()
+
+
+def set_user_limit(email: str, limit: int) -> Optional[Dict[str, Any]]:
+    return user_store.set_limit(email, limit)
+
 
 def get_user_limit(email: str) -> int:
     return user_store.get_limit(email)
+
+
+# ---------------------------------------------------------------------------
+# Token verification
+# ---------------------------------------------------------------------------
 
 def verify_auth_token(token: str, supabase_client: Optional[Any] = None) -> Dict[str, Any]:
     """
     Verifies an authentication Bearer token.
     Supports:
-    1. Supabase Auth JWT Access Token (supabase.auth.get_user(token))
-    2. Google OAuth ID Token (google.oauth2.id_token.verify_oauth2_token)
-    
-    Returns a dict with:
-    {
-        "user_uid": str,
-        "email": str,
-        "full_name": str,
-        "is_verified": bool,
-        "provider": str
-    }
+    1. Local session tokens (loc_...)
+    2. Supabase Auth JWT access tokens
+    3. Google OAuth ID tokens
     """
     if not token or not token.strip():
         raise HTTPException(
@@ -146,11 +166,16 @@ def verify_auth_token(token: str, supabase_client: Optional[Any] = None) -> Dict
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Local auth token support
-    if clean_token in LOCAL_TOKENS:
-        u = get_local_user(clean_token)
-        if u:
-            return u
+    # 1. Local session token
+    if clean_token.startswith("loc_"):
+        local_user = get_local_user(clean_token)
+        if local_user:
+            return local_user
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session expired. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
     user_id: Optional[str] = None
     verified_email: Optional[str] = None
@@ -161,7 +186,7 @@ def verify_auth_token(token: str, supabase_client: Optional[Any] = None) -> Dict
     email_verified: bool = False
     plan_details: Optional[Dict[str, Any]] = None
 
-    # Strategy 1: Verify via Supabase Auth Access Token
+    # 2. Supabase Auth access token
     if supabase_client is not None:
         try:
             user_resp = supabase_client.auth.get_user(clean_token)
@@ -174,107 +199,87 @@ def verify_auth_token(token: str, supabase_client: Optional[Any] = None) -> Dict
                 provider = sb_user.app_metadata.get("provider", "supabase")
                 email_verified = sb_user.email_confirmed_at is not None
         except Exception as sb_err:
-            print(f"[AUTH DIAGNOSTIC] Supabase get_user failed for token ({clean_token[:15]}...): {type(sb_err).__name__}: {sb_err}")
+            print(f"[AUTH] Supabase get_user failed: {type(sb_err).__name__}: {sb_err}")
 
-    # Strategy 2: Verify via Google ID Token
+    # 3. Google ID token
     if not verified_email:
         try:
             req = google_requests.Request()
             audience = GOOGLE_CLIENT_ID if GOOGLE_CLIENT_ID else None
             id_info = id_token.verify_oauth2_token(clean_token, req, audience=audience)
-            
-            # Check issuer
             issuer = id_info.get("iss", "")
             if issuer not in ("accounts.google.com", "https://accounts.google.com"):
-                raise ValueError("Untrusted Google Token issuer.")
-
+                raise ValueError("Untrusted Google token issuer.")
             if not id_info.get("email_verified", False):
                 raise ValueError("Google account email is not verified.")
-
             verified_email = id_info.get("email")
             full_name = id_info.get("name") or id_info.get("given_name", "")
             provider = "google"
             email_verified = True
-        except Exception as g_err:
+        except Exception:
             pass
 
     if not verified_email:
-        print(f"[AUTH DIAGNOSTIC] verify_auth_token REJECTED token: {clean_token[:25]} (len={len(clean_token)})")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired authentication token. Please sign in with Supabase Auth or Google.",
+            detail="Invalid or expired authentication token. Please sign in again.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Anti-Abuse: Block disposable temporary email services
     if is_disposable_email(verified_email):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Disposable temporary emails are strictly prohibited. Please sign in with your official account.",
         )
 
+    verified_email = verified_email.strip().lower()
     user_uid = user_id if user_id else generate_user_uid(verified_email)
+    is_admin_email = verified_email in ADMIN_EMAILS
 
-    is_admin_email = verified_email.lower().strip() in ADMIN_EMAILS
+    # Mirror external accounts so admin approval still applies to them.
+    local_user = user_store.ensure_external_user(
+        verified_email,
+        name=full_name,
+        external_id=user_id or "",
+    )
 
-    # Strategy 3: Load Role & Plan from Supabase profiles table
+    # Load role / plan from Supabase profiles when available.
     if supabase_client is not None:
         try:
             query = supabase_client.table("profiles").select("*, plans(*)")
             if user_id:
                 query = query.eq("id", user_id)
             else:
-                query = query.eq("email", verified_email.lower().strip())
-            
+                query = query.eq("email", verified_email)
             prof_resp = query.limit(1).execute()
-            if prof_resp.data and len(prof_resp.data) > 0:
+            if prof_resp.data:
                 prof = prof_resp.data[0]
                 user_id = str(prof["id"])
                 user_uid = user_id
                 role = prof.get("role", "user")
-                if is_admin_email and role != "admin":
-                    role = "admin"
-                    # Synchronize admin role back to profile in background
-                    try:
-                        supabase_client.table("profiles").update({"role": "admin"}).eq("id", user_id).execute()
-                    except Exception:
-                        pass
-                elif not is_admin_email and role == "admin":
-                    # Self-healing security demotion: Non-whitelisted accounts can NEVER be admin
-                    role = "user"
-                    try:
-                        supabase_client.table("profiles").update({"role": "user"}).eq("id", user_id).execute()
-                    except Exception:
-                        pass
                 plan_id = prof.get("plan_id", "free")
                 email_verified = prof.get("email_verified", email_verified)
                 plan_details = prof.get("plans")
-            elif user_id:
-                # Upsert profile record
-                role = "admin" if is_admin_email else "user"
-                new_profile = {
-                    "id": user_id,
-                    "email": verified_email.lower().strip(),
-                    "full_name": full_name or verified_email.split("@")[0],
-                    "role": role,
-                    "plan_id": "free",
-                    "email_verified": email_verified,
-                }
-                supabase_client.table("profiles").upsert(new_profile).execute()
+                if is_admin_email and role != "admin":
+                    role = "admin"
+                elif not is_admin_email and role == "admin":
+                    role = "user"
         except Exception as prof_err:
-            print(f"[Security] Profile synchronization note: {prof_err}")
+            print(f"[Security] Profile lookup note: {prof_err}")
 
     return {
-        "id": user_id or user_uid,
+        "id": user_id or (local_user or {}).get("id") or user_uid,
         "user_uid": user_uid,
-        "email": verified_email.lower().strip(),
-        "full_name": full_name or verified_email.split("@")[0],
+        "email": verified_email,
+        "full_name": full_name or (local_user or {}).get("name") or verified_email.split("@")[0],
         "is_verified": email_verified,
         "email_verified": email_verified,
-        "role": role,
+        "role": "admin" if is_admin_email else role,
         "plan_id": plan_id,
         "plan": plan_details,
         "provider": provider,
+        "approved": bool((local_user or {}).get("approved")),
+        "daily_limit": int((local_user or {}).get("daily_limit") or 200),
     }
 
 
@@ -282,10 +287,7 @@ def get_current_user_optional(
     authorization: Optional[str] = Header(None),
     supabase_client: Optional[Any] = None,
 ) -> Optional[Dict[str, Any]]:
-    """
-    FastAPI dependency for endpoints that accept both anonymous and logged-in users.
-    Returns user dict if valid Bearer token provided, else None.
-    """
+    """FastAPI dependency for endpoints that accept both anonymous and logged-in users."""
     if not authorization:
         return None
     try:
@@ -298,11 +300,8 @@ def get_current_user_required(
     authorization: Optional[str] = Header(None),
     supabase_client: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """
-    FastAPI dependency that enforces an authenticated user with Supabase Auth.
-    """
+    """FastAPI dependency that enforces an authenticated user."""
     if not authorization:
-        print("[AUTH DIAGNOSTIC] get_current_user_required: Authorization header is None or missing!")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing Authorization header. Sign in required.",
@@ -311,32 +310,50 @@ def get_current_user_required(
     return verify_auth_token(authorization, supabase_client=supabase_client)
 
 
-# In-memory admin tokens (username/password based)
-ADMIN_TOKENS: set = set()
+# ---------------------------------------------------------------------------
+# Admin sessions + brute-force protection
+# ---------------------------------------------------------------------------
 
-# In-memory user approval state
-PENDING_USERS: set = set()
-APPROVED_USERS: set = set()
+_admin_attempts: Dict[str, List[float]] = {}
+_admin_attempts_lock = threading.Lock()
+_ADMIN_MAX_ATTEMPTS = 5
+_ADMIN_WINDOW_SECONDS = 15 * 60
 
-def request_user_approval(email: str):
-    email = (email or "").strip().lower()
-    if email and email not in APPROVED_USERS:
-        PENDING_USERS.add(email)
 
-def approve_user(email: str):
-    email = (email or "").strip().lower()
-    PENDING_USERS.discard(email)
-    APPROVED_USERS.add(email)
+def admin_login_allowed(ip: str) -> Tuple[bool, int]:
+    now = time.time()
+    with _admin_attempts_lock:
+        attempts = [
+            t for t in _admin_attempts.get(ip, []) if (now - t) < _ADMIN_WINDOW_SECONDS
+        ]
+        _admin_attempts[ip] = attempts
+        if len(attempts) >= _ADMIN_MAX_ATTEMPTS:
+            retry_after = int(_ADMIN_WINDOW_SECONDS - (now - attempts[0]))
+            return False, max(1, retry_after)
+    return True, 0
 
-def is_user_approved(email: str) -> bool:
-    email = (email or "").strip().lower()
-    return email in APPROVED_USERS
+
+def record_admin_login_failure(ip: str) -> None:
+    with _admin_attempts_lock:
+        _admin_attempts.setdefault(ip, []).append(time.time())
+
+
+def clear_admin_login_failures(ip: str) -> None:
+    with _admin_attempts_lock:
+        _admin_attempts.pop(ip, None)
+
+
+def constant_time_equals(left: str, right: str) -> bool:
+    return hmac.compare_digest((left or "").encode("utf-8"), (right or "").encode("utf-8"))
+
 
 def issue_admin_token() -> str:
-    import uuid
-    token = "adm_" + uuid.uuid4().hex
-    ADMIN_TOKENS.add(token)
-    return token
+    return user_store.create_session("admin", role="admin", days=7)
+
+
+def is_admin_token(token: str) -> bool:
+    return user_store.get_session_subject(token, role="admin") == "admin"
+
 
 def require_admin_user(
     authorization: Optional[str] = Header(None),
@@ -344,16 +361,17 @@ def require_admin_user(
 ) -> Dict[str, Any]:
     """
     FastAPI dependency that enforces an Admin user role.
-    Supports both Supabase admin users and local admin username/password tokens.
+    Supports both local admin username/password sessions and Supabase admin users.
     """
     if authorization and authorization.startswith("Bearer "):
         token = authorization.split(" ", 1)[1].strip()
-        if token in ADMIN_TOKENS:
+        if token.startswith("adm_") and is_admin_token(token):
             return {"id": "admin", "email": "admin", "role": "admin"}
+
     user = get_current_user_required(authorization, supabase_client=supabase_client)
     user_role = user.get("role")
     user_email = (user.get("email") or "").strip().lower()
-    
+
     # Strict Double-Lock: Role MUST be "admin" AND email MUST be in ADMIN_EMAILS
     if user_role != "admin" or user_email not in ADMIN_EMAILS:
         print(f"[SECURITY ALERT] Unauthorized admin access attempt blocked: email='{user_email}', role='{user_role}'")
@@ -362,4 +380,3 @@ def require_admin_user(
             detail="Forbidden: Admin access strictly prohibited. Only verified system owners are authorized.",
         )
     return user
-

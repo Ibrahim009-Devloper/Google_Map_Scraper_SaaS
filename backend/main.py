@@ -14,6 +14,7 @@ Implements 8 core endpoints:
 import io
 import csv
 import json
+import re
 import uuid
 import time
 import datetime
@@ -38,6 +39,8 @@ from agent.planner import generate_plan
 from agent.pipeline import run_pipeline
 from backend import temp_store
 from backend import security
+from backend import user_store
+from backend import cloud_store
 import os
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "ibrahim009.developer@gmail.com")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")  # Must be set in environment; never hardcode
@@ -83,68 +86,110 @@ if FRONTEND_DIR.exists():
 
 @app.get("/health", tags=["Health"])
 def health_check():
-    return {"status": "active", "service": "LeadPluse Harvester Pro"}
+    return {
+        "status": "active",
+        "service": "LeadPulse Harvester Pro",
+        "supabase_connected": user_store.cloud_available(),
+        "storage": user_store.storage_status().get("mode"),
+        "anonymous_lead_limit": ANONYMOUS_LEAD_LIMIT,
+    }
+
+
+def _public_user(user: Dict[str, Any]) -> Dict[str, Any]:
+    """Removes secrets before returning a user to the admin browser."""
+    return {k: v for k, v in (user or {}).items() if k != "password_hash"}
 
 
 @app.post("/api/admin/login", tags=["Admin"])
-async def admin_login(payload: dict):
+async def admin_login(payload: dict, request: Request):
     if not ADMIN_PASSWORD:
         raise HTTPException(status_code=503, detail="Admin password not configured")
-    username = (payload or {}).get("username")
-    password = (payload or {}).get("password")
-    if username == ADMIN_USERNAME and password == ADMIN_PASSWORD:
-        token = security.issue_admin_token()
-        return {"access_token": token}
-    raise HTTPException(status_code=401, detail="Invalid admin credentials")
+
+    client_ip = request.client.host if request.client else "unknown"
+    allowed, retry_after = security.admin_login_allowed(client_ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many failed attempts. Try again in {retry_after} seconds.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    username = str((payload or {}).get("username") or "")
+    password = str((payload or {}).get("password") or "")
+    username_ok = security.constant_time_equals(username.strip().lower(), ADMIN_USERNAME.strip().lower())
+    password_ok = security.constant_time_equals(password, ADMIN_PASSWORD)
+
+    if not (username_ok and password_ok):
+        security.record_admin_login_failure(client_ip)
+        raise HTTPException(status_code=401, detail="Invalid admin credentials")
+
+    security.clear_admin_login_failures(client_ip)
+    token = security.issue_admin_token()
+    return {"access_token": token, "token_type": "bearer", "expires_in_days": 7}
 
 
 @app.post("/api/request-approval", tags=["Auth"])
 async def request_approval(authorization: Optional[str] = Header(None)):
-    sb_client = None
-    try:
-        sb_client = supabase_db.get_supabase_client()
-    except Exception:
-        pass
-    user = security.get_current_user_optional(authorization, supabase_client=sb_client)
-    email = None
-    if user:
-        email = user.get("email")
-    else:
-        # allow anonymous registration by email in body? fallback
-        email = None
+    user = security.get_current_user_optional(authorization)
+    if not user:
+        raise HTTPException(status_code=401, detail="Sign in required")
+    email = (user.get("email") or "").strip().lower()
     if not email:
         raise HTTPException(status_code=400, detail="Email required")
+
     security.request_user_approval(email)
-    return {"status": "pending", "message": "Waiting for admin approval."}
+    approved = security.is_user_approved(email)
+    return {
+        "status": "approved" if approved else "pending",
+        "approved": approved,
+        "email": email,
+        "message": "Approved. You can scrape." if approved else "Waiting for admin approval.",
+    }
 
 
 @app.get("/api/approval-status", tags=["Auth"])
 async def approval_status(authorization: Optional[str] = Header(None)):
-    sb_client = None
-    try:
-        sb_client = supabase_db.get_supabase_client()
-    except Exception:
-        pass
-    user = security.get_current_user_optional(authorization, supabase_client=sb_client)
+    user = security.get_current_user_optional(authorization)
     if not user:
-        return {"approved": False}
-    return {"approved": security.is_user_approved(user.get("email"))}
+        return {"approved": False, "authenticated": False}
+    email = (user.get("email") or "").strip().lower()
+    approved = security.is_user_approved(email)
+    limit = security.get_user_limit(email)
+    usage = temp_store.get_owner_usage_today_sync(user.get("user_uid") or "")
+    return {
+        "authenticated": True,
+        "approved": approved,
+        "email": email,
+        "name": user.get("full_name") or "",
+        "limit": limit,
+        "used": usage["total_leads_scraped"],
+        "jobs_today": usage["jobs_count"],
+        "storage": user_store.storage_status().get("mode"),
+    }
 
 
 @app.get("/api/admin/pending-users", tags=["Admin"])
 async def admin_pending_users(authorization: Optional[str] = Header(None)):
     security.require_admin_user(authorization)
-    return {"pending": sorted(security.PENDING_USERS)}
+    pending = security.list_pending_users()
+    return {
+        "count": len(pending),
+        "pending": [u["email"] for u in pending],
+        "users": [_public_user(u) for u in pending],
+    }
 
 
 @app.post("/api/admin/approve", tags=["Admin"])
 async def admin_approve(payload: dict, authorization: Optional[str] = Header(None)):
     security.require_admin_user(authorization)
-    email = (payload or {}).get("email")
+    email = ((payload or {}).get("email") or "").strip().lower()
     if not email:
         raise HTTPException(status_code=400, detail="email required")
-    security.approve_user(email)
-    return {"status": "approved", "email": email}
+    requested_limit = (payload or {}).get("daily_limit")
+    updated = security.approve_user(email, daily_limit=requested_limit)
+    if not updated:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"status": "approved", "email": email, "user": _public_user(updated)}
 
 
 # ============================================================================
@@ -209,6 +254,8 @@ job_manager = JobManager()
 @app.on_event("startup")
 async def on_startup():
     """Initializes SQLite database with WAL mode and runs cleanup of stale data."""
+    user_store.init_db()
+    user_store.cleanup_sessions()
     await temp_store.init_db()
     temp_store.cleanup_old_temp_data_sync(hours=24)
 
@@ -264,28 +311,27 @@ class ReviewSubmitRequest(BaseModel):
 # API Endpoints
 # ============================================================================
 
-@app.get("/health", tags=["Health"])
-async def health_check():
-    """Health check endpoint verifying backend and Supabase connectivity."""
-    return {
-        "status": "healthy",
-        "supabase_connected": supabase_db.is_supabase_connected(),
-        "anonymous_lead_limit": ANONYMOUS_LEAD_LIMIT,
-    }
-
-
 @app.post("/api/auth/register", tags=["Auth"])
 async def register_new_user(payload: RegisterRequest):
     clean_email = payload.email.strip().lower()
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$", clean_email):
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
     if security.is_disposable_email(clean_email):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Temporary / disposable email domains are not permitted."
+            detail="Temporary / disposable email domains are not permitted.",
         )
+    if len(payload.password or "") < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
     ok = security.register_local_user(payload.name.strip(), clean_email, payload.password)
     if not ok:
-        raise HTTPException(status_code=409, detail="Email already registered.")
-    return {"status": "success", "message": "Account created.", "email": clean_email}
+        raise HTTPException(status_code=409, detail="Email already registered. Please sign in.")
+    return {
+        "status": "success",
+        "message": "Account created. Waiting for admin approval.",
+        "email": clean_email,
+        "storage": user_store.storage_status().get("mode"),
+    }
 
 
 @app.post("/api/auth/login", tags=["Auth"])
@@ -294,10 +340,18 @@ async def login_user(payload: LoginRequest):
     token = security.login_local_user(clean_email, payload.password)
     if not token:
         raise HTTPException(status_code=401, detail="Invalid email or password.")
+    user = security.get_local_user(token) or {}
     return {
         "status": "success",
         "access_token": token,
-        "user": {"id": clean_email, "email": clean_email, "user_metadata": {"full_name": clean_email}},
+        "token_type": "bearer",
+        "user": {
+            "id": user.get("id") or clean_email,
+            "email": clean_email,
+            "name": user.get("full_name") or clean_email.split("@")[0],
+            "approved": bool(user.get("approved")),
+            "daily_limit": int(user.get("daily_limit") or 200),
+        },
     }
 
 
@@ -307,43 +361,43 @@ async def get_client_quota(
     authorization: Optional[str] = Header(None),
 ):
     """Returns the caller's current quota usage (anonymous IP or authenticated user)."""
-    sb_client = None
-    try:
-        sb_client = supabase_db.get_supabase_client()
-    except Exception:
-        pass
-
-    user = security.get_current_user_optional(authorization, supabase_client=sb_client)
+    user = security.get_current_user_optional(authorization)
     if user:
-        profile = supabase_db.get_user_profile(user["id"]) or {}
-        plan = profile.get("plan") or {}
-        daily_limit = 1000000
-        daily_usage = supabase_db.get_daily_usage(user["id"])
-        used = daily_usage.get("leads_scraped", 0)
+        email = (user.get("email") or "").strip().lower()
+        limit = security.get_user_limit(email)
+        usage = temp_store.get_owner_usage_today_sync(user.get("user_uid") or "")
+        used = usage["total_leads_scraped"]
         return {
             "is_authenticated": True,
             "session_owner": user["user_uid"],
-            "email": user["email"],
+            "email": email,
+            "approved": security.is_user_approved(email),
             "total_leads_scraped": used,
-            "limit": daily_limit,
-            "plan_name": plan.get("name", "Pro Harvester Plan"),
-            "plan_id": plan.get("id", profile.get("plan_id", "pro")),
-            "is_limit_reached": (used >= daily_limit),
+            "used": used,
+            "limit": limit,
+            "remaining": max(0, limit - used),
+            "jobs_today": usage["jobs_count"],
+            "plan_name": "Admin approved",
+            "plan_id": "custom",
+            "is_limit_reached": used >= limit,
+            "storage": user_store.storage_status().get("mode"),
         }
 
     session_owner = security.get_client_identifier(request)
     anon_usage = await temp_store.get_anonymous_usage(session_owner)
     current_scraped = anon_usage["total_leads_scraped"]
     jobs_count = anon_usage["jobs_count"]
-    is_reached = False
+    remaining = max(0, ANONYMOUS_LEAD_LIMIT - current_scraped)
     return {
         "is_authenticated": False,
         "session_owner": session_owner,
         "total_leads_scraped": current_scraped,
+        "used": current_scraped,
         "jobs_count": jobs_count,
         "limit": ANONYMOUS_LEAD_LIMIT,
+        "remaining": remaining,
         "job_limit": ANONYMOUS_JOB_LIMIT,
-        "is_limit_reached": is_reached,
+        "is_limit_reached": remaining <= 0,
     }
 
 
@@ -375,14 +429,11 @@ async def start_scraping_job(
     4. Analyzes query via LLM Geo-Planner and launches background worker.
     """
     sb_client = None
-    try:
-        sb_client = supabase_db.get_supabase_client()
-    except Exception:
-        pass
-
-    user = security.get_current_user_optional(authorization, supabase_client=sb_client)
+    user = security.get_current_user_optional(authorization)
     effective_limit_for_job = None
     user_id = None
+    user_limit = None
+    used_today = 0
 
     if user:
         session_owner = user["user_uid"]
@@ -408,27 +459,53 @@ async def start_scraping_job(
                 detail="Please verify your email address before launching scraping jobs.",
             )
 
-        # Run restrictions removed: allow requested target for all users
-        effective_limit_for_job = payload.target_leads or 1000000
+        # Daily quota comes from the admin panel (per user).
+        user_limit = security.get_user_limit(user_email)
+        usage = temp_store.get_owner_usage_today_sync(session_owner)
+        used_today = usage["total_leads_scraped"]
+        remaining_today = max(0, user_limit - used_today)
+        if remaining_today <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "status": "limit_reached",
+                    "code": "LIMIT_REACHED",
+                    "message": f"Daily limit reached ({used_today}/{user_limit}). Ask the admin to increase your limit.",
+                },
+            )
+        requested = payload.target_leads or remaining_today
+        effective_limit_for_job = min(requested, remaining_today)
     else:
         session_owner = security.get_client_identifier(request)
         is_authenticated = False
         client_ip = session_owner.replace("anon_ip_", "").replace("_", ".")
         user_email = f"Guest ({client_ip})"
 
-    # Guest limit: 200 leads. More than 200 requires login + admin approval.
+    # Guest limit: 200 leads total. More than 200 requires login + admin approval.
     if not is_authenticated:
+        anon_usage = await temp_store.get_anonymous_usage(session_owner)
+        remaining_free = max(0, ANONYMOUS_LEAD_LIMIT - anon_usage["total_leads_scraped"])
         requested = payload.target_leads or 100
-        if requested > 200:
+        if remaining_free <= 0 or requested > ANONYMOUS_LEAD_LIMIT:
+            if remaining_free <= 0:
+                message = (
+                    f"Free limit reached ({anon_usage['total_leads_scraped']}/{ANONYMOUS_LEAD_LIMIT}). "
+                    "Sign in and get admin approval to continue."
+                )
+            else:
+                message = (
+                    f"{requested} leads requires an account (only {remaining_free} free leads left). "
+                    "Sign in and get admin approval to continue."
+                )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={
                     "status": "login_required",
                     "code": "LOGIN_REQUIRED",
-                    "message": "More than 200 leads requires sign in. Admin approval may be required.",
+                    "message": message,
                 },
             )
-        effective_limit_for_job = min(requested, 200)
+        effective_limit_for_job = min(requested, remaining_free)
 
     # Concurrency Lock: 1 active job per user/IP
     can_start = await job_manager.can_start(session_owner)
@@ -497,15 +574,15 @@ async def start_scraping_job(
     await temp_store.add_job_log(job_id, f"Configuration: Target={action_plan.target_leads or 100} leads | Enrichment={action_plan.enrichment.enabled}", "CONFIG")
     await temp_store.add_job_log(job_id, f"AI Geo-Planner mapped {len(action_plan.sub_locations)} sub-locations & {len(action_plan.keywords)} keywords.", "PLAN")
 
-    # Audit in Supabase public.jobs table if authenticated
-    if is_authenticated and user_id:
-        supabase_db.create_job_record(
-            job_id=job_id,
-            user_id=user_id,
-            prompt=payload.prompt,
-            target_leads=action_plan.target_leads or 100,
-            enrichment_enabled=action_plan.enrichment.enabled,
-        )
+    # Mirror the job to Supabase when a valid project is configured.
+    await asyncio.to_thread(
+        cloud_store.sync_job_start,
+        job_id,
+        user_email,
+        payload.prompt,
+        action_plan.target_leads or 100,
+        should_scrape_web,
+    )
 
     # Step 2: Background Task Worker
     async def _run_scraper_task():
@@ -529,38 +606,16 @@ async def start_scraping_job(
                 export_files=True,
             )
 
-            # Record usage and update job in Supabase
-            if is_authenticated and user_id:
-                final_leads = result.get("leads", [])
-                final_count = len(final_leads)
-                enrichment_count = sum(
-                    1 for l in final_leads
-                    if (l.emails or (l.social_links and (l.social_links.facebook or l.social_links.instagram)))
-                )
-                final_status = result.get("status", "completed")
-
-                supabase_db.update_job_record(
-                    job_id=job_id,
-                    status=final_status,
-                    leads_scraped=final_count,
-                    current_area="Job Completed",
-                )
-                supabase_db.record_usage(
-                    user_id=user_id,
-                    leads_count=final_count,
-                    jobs_count=1,
-                    enrichment_calls=enrichment_count,
-                )
-                if final_leads:
-                    try:
-                        supabase_db.save_leads_to_supabase(
-                            user_uid=user_id,
-                            job_id=job_id,
-                            leads=final_leads,
-                        )
-                    except Exception as sync_err:
-                        print(f"[Supabase Cloud Sync Warning] Job {job_id}: {sync_err}", flush=True)
-                        await temp_store.add_job_log(job_id, f"Supabase cloud sync note: {sync_err}", "WARN")
+            # Mirror final job + leads to Supabase when available.
+            final_leads = result.get("leads", [])
+            final_status = result.get("status", "completed")
+            await asyncio.to_thread(
+                cloud_store.sync_job_finish,
+                job_id,
+                user_email,
+                final_status,
+                final_leads,
+            )
         except Exception as exc:
             import traceback
             tb_str = traceback.format_exc()
@@ -576,13 +631,14 @@ async def start_scraping_job(
                 error_message=str(exc)[:1000],
                 duration_seconds=dur_sec,
             )
-            if is_authenticated and user_id:
-                supabase_db.update_job_record(
-                    job_id=job_id,
-                    status="failed",
-                    leads_scraped=0,
-                    error_message=str(exc)[:1000],
-                )
+            await asyncio.to_thread(
+                cloud_store.sync_job_update,
+                job_id,
+                "failed",
+                0,
+                f"Error: {str(exc)[:100]}",
+                str(exc)[:1000],
+            )
         finally:
             await job_manager.release(job_id, session_owner)
 
@@ -714,6 +770,13 @@ async def stop_scraping_job(
         duration_seconds=dur_sec,
     )
     await temp_store.add_job_log(job_id, f"Scraper stopped by user after {dur_sec}s runtime.", "WARN")
+    await asyncio.to_thread(
+        cloud_store.sync_job_update,
+        job_id,
+        "stopped",
+        int(job.get("leads_count") or 0),
+        "Stopped by user",
+    )
 
     return {
         "status": "stopped",
@@ -842,7 +905,7 @@ async def sync_anonymous_session(
     Triggered when an anonymous user finishes scraping (e.g. at 1,000 limit) and signs in with Google.
     """
     sb_client = supabase_db.get_supabase_client()
-    user = security.get_current_user_required(authorization, supabase_client=sb_client)
+    user = security.get_current_user_required(authorization)
 
     result = supabase_db.sync_temp_session_to_supabase(
         user_uid=user["user_uid"],
@@ -867,7 +930,7 @@ async def get_my_saved_leads(
     Retrieves all previously saved leads from Supabase Cloud for the authenticated user.
     """
     sb_client = supabase_db.get_supabase_client()
-    user = security.get_current_user_required(authorization, supabase_client=sb_client)
+    user = security.get_current_user_required(authorization)
 
     leads = supabase_db.get_user_saved_leads(
         user_uid=user["user_uid"],
@@ -898,7 +961,7 @@ async def submit_product_review(
     user_name = payload.name.strip() if payload.name and payload.name.strip() else "Anonymous User"
     try:
         sb_client = supabase_db.get_supabase_client()
-        user = security.get_current_user_optional(authorization, supabase_client=sb_client)
+        user = security.get_current_user_optional(authorization)
         if user:
             user_email = user.get("email")
             if user_name == "Anonymous User":
@@ -955,39 +1018,33 @@ async def get_auth_config():
 async def get_my_dashboard_profile(
     authorization: Optional[str] = Header(None),
 ):
-    """
-    Returns authenticated user profile, active plan limits, and today's usage.
-    """
-    sb_client = supabase_db.get_supabase_client()
-    user = security.get_current_user_required(authorization, supabase_client=sb_client)
-    user_id = user["id"]
-    profile = supabase_db.get_user_profile(user_id) or user
-    usage = supabase_db.get_daily_usage(user_id)
-
-    plan = profile.get("plan") or {
-        "id": "free",
-        "name": "Free Test Plan",
-        "leads_per_day": 1000,
-        "jobs_per_day": 3,
-        "leads_per_job": 300,
-        "website_enrichment_enabled": True,
-    }
-
-    # Normalize plan fields for frontend compatibility
-    plan["daily_leads_limit"] = plan.get("leads_per_day", 1000)
-    plan["daily_jobs_limit"] = plan.get("jobs_per_day", 3)
-    plan["max_leads_per_job"] = plan.get("leads_per_job", 300)
-    plan["price_bdt"] = float(plan.get("price_bdt", 0.0))
-    user_email = (user.get("email") or profile.get("email") or "").strip().lower()
-    is_admin = (user.get("role") == "admin" or profile.get("role") == "admin") and (user_email in security.ADMIN_EMAILS)
-
+    """Returns the authenticated user's profile, approval state, and quota."""
+    user = security.get_current_user_required(authorization)
+    email = (user.get("email") or "").strip().lower()
+    limit = security.get_user_limit(email)
+    usage = temp_store.get_owner_usage_today_sync(user.get("user_uid") or "")
+    approved = security.is_user_approved(email)
     return {
         "user": user,
-        "profile": profile,
-        "plan": plan,
+        "profile": {
+            "id": user.get("id"),
+            "email": email,
+            "full_name": user.get("full_name"),
+            "approved": approved,
+            "daily_limit": limit,
+        },
+        "plan": {
+            "id": "custom",
+            "name": "Admin approved" if approved else "Pending approval",
+            "leads_per_day": limit,
+            "daily_leads_limit": limit,
+            "leads_per_job": limit,
+            "max_leads_per_job": limit,
+        },
         "usage_today": usage,
         "daily_usage": usage,
-        "is_admin": is_admin,
+        "is_admin": email in security.ADMIN_EMAILS,
+        "storage": user_store.storage_status().get("mode"),
     }
 
 
@@ -996,12 +1053,14 @@ async def get_my_jobs_history(
     authorization: Optional[str] = Header(None),
     limit: int = Query(30, ge=1, le=100),
 ):
-    """
-    Returns past scraping jobs, status, error reasons, and lead counts for the current user.
-    """
-    sb_client = supabase_db.get_supabase_client()
-    user = security.get_current_user_required(authorization, supabase_client=sb_client)
-    jobs = supabase_db.get_user_jobs(user["id"], limit=limit)
+    """Returns the current user's recent scraping jobs from the local buffer."""
+    user = security.get_current_user_required(authorization)
+    owner = user.get("user_uid") or ""
+    jobs = [
+        j
+        for j in temp_store.get_all_recent_jobs_sync(limit=500)
+        if str(j.get("session_owner") or "") == owner
+    ][:limit]
     return {
         "user_id": user["id"],
         "count": len(jobs),
@@ -1013,13 +1072,26 @@ async def get_my_jobs_history(
 async def get_admin_overview_metrics(
     authorization: Optional[str] = Header(None),
 ):
-    """
-    Returns global platform metrics (Total Users, Jobs Today, Total Leads, Revenue).
-    Admin authorization required.
-    """
-    sb_client = supabase_db.get_supabase_client()
-    security.require_admin_user(authorization, supabase_client=sb_client)
-    return supabase_db.get_admin_overview()
+    """Returns platform metrics from the local mirror / Supabase app tables."""
+    security.require_admin_user(authorization)
+    users = security.list_local_users()
+    jobs = temp_store.get_all_recent_jobs_sync(limit=500)
+    today = datetime.date.today().isoformat()
+    jobs_today = sum(
+        1 for j in jobs if str(j.get("created_at") or "").startswith(today)
+    )
+    total_leads = sum(int(j.get("leads_count") or 0) for j in jobs)
+    approved = sum(1 for u in users if u.get("approved"))
+    return {
+        "total_users": len(users),
+        "approved_users": approved,
+        "pending_users": len(users) - approved,
+        "total_jobs": len(jobs),
+        "jobs_today": jobs_today,
+        "total_leads_scraped": total_leads,
+        "total_revenue_bdt": 0.0,
+        "storage": user_store.storage_status(),
+    }
 
 
 @app.get("/api/admin/users", tags=["Admin Dashboard"])
@@ -1027,22 +1099,21 @@ async def get_admin_users_list(
     authorization: Optional[str] = Header(None),
     limit: int = Query(50, ge=1, le=200),
 ):
-    """
-    Lists users with their subscription plans and roles. Admin only.
-    """
-    sb_client = supabase_db.get_supabase_client()
-    security.require_admin_user(authorization, supabase_client=sb_client)
-    users = security.list_local_users()
-    return {"count": len(users), "users": users}
+    """Lists users with approval status and daily limits. Admin only."""
+    security.require_admin_user(authorization)
+    users = security.list_local_users()[:limit]
+    return {
+        "count": len(users),
+        "users": [_public_user(u) for u in users],
+        "storage": user_store.storage_status(),
+    }
 
 
 class AdminUserUpdateRequest(BaseModel):
-    plan_id: Optional[str] = None
-    role: Optional[str] = None
-    custom_leads_per_day: Optional[int] = None
-    custom_leads_per_job: Optional[int] = None
-    custom_jobs_per_day: Optional[int] = None
-    custom_plan_name: Optional[str] = None
+    email: Optional[str] = None
+    name: Optional[str] = None
+    approved: Optional[bool] = None
+    daily_limit: Optional[int] = Field(None, ge=1, le=1000000)
 
 
 @app.patch("/api/admin/users/{target_user_id}", tags=["Admin Dashboard"])
@@ -1051,22 +1122,28 @@ async def admin_update_user_plan_or_role(
     payload: AdminUserUpdateRequest,
     authorization: Optional[str] = Header(None),
 ):
-    """
-    Admin endpoint to change a user's subscription plan, role, or assign
-    a custom lead scraping quota (e.g. 20,000 or 500,000 leads).
-    """
-    sb_client = supabase_db.get_supabase_client()
-    security.require_admin_user(authorization, supabase_client=sb_client)
-    updated = supabase_db.update_user_plan_or_role(
-        target_user_id=target_user_id,
-        plan_id=payload.plan_id,
-        role=payload.role,
-        custom_leads_per_day=payload.custom_leads_per_day,
-        custom_leads_per_job=payload.custom_leads_per_job,
-        custom_jobs_per_day=payload.custom_jobs_per_day,
-        custom_plan_name=payload.custom_plan_name,
-    )
-    return {"status": "success", "user": updated}
+    """Admin endpoint to approve a user and set their daily lead limit."""
+    security.require_admin_user(authorization)
+
+    target = user_store.get_user_by_id(target_user_id)
+    email = (payload.email or (target or {}).get("email") or target_user_id).strip().lower()
+    if not email:
+        raise HTTPException(status_code=400, detail="User email required")
+
+    fields: Dict[str, Any] = {}
+    if payload.approved is not None:
+        fields["approved"] = payload.approved
+        if payload.approved:
+            fields["approval_requested"] = False
+    if payload.daily_limit is not None:
+        fields["daily_limit"] = payload.daily_limit
+    if payload.name:
+        fields["name"] = payload.name
+
+    updated = user_store.update_user(email, **fields)
+    if not updated:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"status": "success", "user": _public_user(updated)}
 
 
 @app.get("/api/admin/crm/metrics", tags=["Admin CRM"])
@@ -1079,7 +1156,7 @@ async def get_admin_crm_metrics(
     Admin authorization required.
     """
     sb_client = supabase_db.get_supabase_client()
-    security.require_admin_user(authorization, supabase_client=sb_client)
+    security.require_admin_user(authorization)
     return supabase_db.get_crm_metrics()
 
 
@@ -1092,15 +1169,39 @@ async def get_admin_all_jobs(
     user_type: Optional[str] = Query(None, description="Filter by user type: guest, user, or all"),
     limit: int = Query(50, ge=1, le=200),
 ):
-    """
-    Lists platform scraping jobs across both registered users and guest sessions.
-    Returns prompt query, execution duration, error reasons, and lead counts.
-    Admin only.
-    """
-    sb_client = supabase_db.get_supabase_client()
-    security.require_admin_user(authorization, supabase_client=sb_client)
-    jobs = temp_store.get_all_recent_jobs_sync(limit=limit)
+    """Lists platform scraping jobs across registered users and guests. Admin only."""
+    security.require_admin_user(authorization)
+    jobs = temp_store.get_all_recent_jobs_sync(limit=500)
+
+    if search:
+        needle = search.strip().lower()
+        jobs = [
+            j for j in jobs
+            if needle in str(j.get("prompt") or "").lower()
+            or needle in str(j.get("user_email") or "").lower()
+            or needle in str(j.get("job_id") or "").lower()
+        ]
+    if user_type == "guest":
+        jobs = [j for j in jobs if not j.get("is_authenticated")]
+    elif user_type == "user":
+        jobs = [j for j in jobs if j.get("is_authenticated")]
+    if errors_only:
+        jobs = [j for j in jobs if j.get("error_message") or j.get("status") == "failed"]
+    elif status and status != "all":
+        jobs = [j for j in jobs if j.get("status") == status]
+
+    jobs = jobs[:limit]
     return {"count": len(jobs), "jobs": jobs}
+
+
+@app.get("/api/admin/storage", tags=["Admin Dashboard"])
+async def get_admin_storage_status(
+    authorization: Optional[str] = Header(None),
+    force: bool = Query(False),
+):
+    """Shows whether Supabase is connected or the local mirror is in use."""
+    security.require_admin_user(authorization)
+    return user_store.storage_status(force=force)
 
 
 @app.get("/api/admin/jobs/{job_id}/logs", tags=["Admin CRM"])
@@ -1114,7 +1215,7 @@ async def get_admin_job_logs(
     Admin only.
     """
     sb_client = supabase_db.get_supabase_client()
-    security.require_admin_user(authorization, supabase_client=sb_client)
+    security.require_admin_user(authorization)
 
     logs = await temp_store.get_job_logs(job_id)
     job_info = await temp_store.get_job(job_id)
@@ -1177,7 +1278,7 @@ async def get_admin_job_leads(
     Admin only.
     """
     sb_client = supabase_db.get_supabase_client()
-    security.require_admin_user(authorization, supabase_client=sb_client)
+    security.require_admin_user(authorization)
 
     # 1. Check local SQLite cache
     leads = await temp_store.get_temp_leads(job_id)
@@ -1211,7 +1312,7 @@ async def get_admin_all_payments(
     Lists payment transaction ledger. Admin only.
     """
     sb_client = supabase_db.get_supabase_client()
-    security.require_admin_user(authorization, supabase_client=sb_client)
+    security.require_admin_user(authorization)
     payments = supabase_db.get_admin_payments(limit=limit)
     return {"count": len(payments), "payments": payments}
 
@@ -1225,7 +1326,7 @@ async def get_admin_all_reviews(
     Lists all user feedback, problem reports, and star ratings. Admin only.
     """
     sb_client = supabase_db.get_supabase_client()
-    security.require_admin_user(authorization, supabase_client=sb_client)
+    security.require_admin_user(authorization)
     reviews = supabase_db.get_admin_reviews(limit=limit)
     return {"count": len(reviews), "reviews": reviews}
 
@@ -1239,7 +1340,7 @@ async def delete_admin_review_item(
     Deletes a review/feedback entry from the database. Admin only.
     """
     sb_client = supabase_db.get_supabase_client()
-    security.require_admin_user(authorization, supabase_client=sb_client)
+    security.require_admin_user(authorization)
     success = supabase_db.delete_admin_review(review_id)
     if not success:
         raise HTTPException(status_code=400, detail="Failed to delete review record.")
@@ -1265,7 +1366,7 @@ async def create_payment_intent(
     Records a pending payment row before redirecting to provider gateway.
     """
     sb_client = supabase_db.get_supabase_client()
-    user = security.get_current_user_required(authorization, supabase_client=sb_client)
+    user = security.get_current_user_required(authorization)
     txn_id = f"txn_{uuid.uuid4().hex[:12]}"
     amount = 2500.0 if payload.plan_id == "pro" else 0.0
 

@@ -197,6 +197,27 @@ async def get_anonymous_usage(identifier: str) -> Dict[str, int]:
             return {"total_leads_scraped": 0, "jobs_count": 0}
 
 
+def get_owner_usage_today_sync(identifier: str) -> Dict[str, int]:
+    """Returns today's lead total and job count for an authenticated owner."""
+    with get_sync_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT COALESCE(SUM(leads_count), 0) AS leads,
+                   COUNT(*) AS jobs
+            FROM active_jobs
+            WHERE session_owner = ?
+              AND date(created_at) = date('now')
+            """,
+            (identifier,),
+        )
+        row = cursor.fetchone()
+        return {
+            "total_leads_scraped": int(row["leads"] or 0) if row else 0,
+            "jobs_count": int(row["jobs"] or 0) if row else 0,
+        }
+
+
 async def record_anonymous_job_start(identifier: str) -> None:
     """Increments jobs_count for an unauthenticated user upon starting a scrape job."""
     async with _async_db_lock:

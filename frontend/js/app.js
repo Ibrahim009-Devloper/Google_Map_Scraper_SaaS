@@ -48,7 +48,7 @@ function log(msg, level = "INFO") {
 }
 
 function setScrapingState(running) {
-  els.start.disabled = running;
+  els.start.disabled = running || (!!authToken && !isApproved);
   els.stop.disabled = !running;
   els.status.textContent = running ? "Running" : "Idle";
   els.kpiStatus.textContent = running ? "Running" : "Idle";
@@ -120,13 +120,29 @@ async function checkHealth() {
   }
 }
 
+function authHeaders(extra = {}) {
+  return authToken ? { ...extra, "Authorization": `Bearer ${authToken}` } : extra;
+}
+
 async function fetchQuota() {
   try {
-    const res = await fetch("/api/quota");
-    if (res.ok) {
-      const q = await res.json();
-      els.quota.textContent = "200 lead free";
+    const res = await fetch("/api/quota", { headers: authHeaders() });
+    if (!res.ok) return;
+    const q = await res.json();
+    const used = Number(q.used ?? q.total_leads_scraped ?? 0);
+    const limit = Number(q.limit || 200);
+    if (q.is_authenticated) {
+      if (!q.approved) {
+        els.quota.textContent = "Pending approval";
+      } else if (limit >= 1000000) {
+        els.quota.textContent = "Unlimited";
+      } else {
+        els.quota.textContent = `${used}/${limit} leads`;
+      }
+    } else {
+      els.quota.textContent = q.is_limit_reached ? "Free limit reached" : "200 lead free";
     }
+    els.quota.title = `Used ${used} of ${limit} leads today`;
   } catch {}
 }
 
@@ -153,7 +169,7 @@ async function startScraping() {
   try {
     const res = await fetch("/api/scrape/start", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(body)
     });
     const data = await res.json();
@@ -162,10 +178,25 @@ async function startScraping() {
       if (code === "LOGIN_REQUIRED" || code === "login_required") {
         openLoginModal();
         setScrapingState(false);
+        fetchQuota();
         return;
       }
       if (code === "PENDING_APPROVAL" || code === "pending_approval") {
         alert("Waiting for admin approval. You cannot scrape until approved.");
+        setScrapingState(false);
+        return;
+      }
+      if (code === "LIMIT_REACHED" || code === "limit_reached") {
+        alert(data.detail?.message || "Daily limit reached. Ask the admin to increase your limit.");
+        setScrapingState(false);
+        fetchQuota();
+        return;
+      }
+      if (res.status === 401) {
+        localStorage.removeItem("authToken");
+        authToken = null;
+        updateAuthStatus();
+        openLoginModal();
         setScrapingState(false);
         return;
       }
@@ -286,11 +317,15 @@ if (loginToggleBtn) {
       loginSubmit.textContent = "Create Account";
       loginToggleBtn.textContent = "Sign In";
       document.getElementById("loginToggleText").textContent = "Have an account?";
+      const title = document.getElementById("loginTitle");
+      if (title) title.textContent = "Create Account";
     } else {
       loginName.classList.add("hidden");
       loginSubmit.textContent = "Sign In";
       loginToggleBtn.textContent = "Create one";
       document.getElementById("loginToggleText").textContent = "No account?";
+      const title = document.getElementById("loginTitle");
+      if (title) title.textContent = "Sign In";
     }
   });
 }
@@ -345,20 +380,35 @@ async function updateAuthStatus() {
   const quotaBadge = document.getElementById("quotaBadge");
   if (!authToken) {
     if (banner) banner.classList.add("hidden");
-    if (signInBtn) { signInBtn.textContent = "Sign In"; signInBtn.onclick = openLoginModal; }
-    if (quotaBadge) quotaBadge.textContent = "200 lead free";
+    if (signInBtn) {
+      signInBtn.textContent = "Sign In";
+      signInBtn.onclick = openLoginModal;
+    }
     els.start.disabled = false;
     isApproved = false;
+    fetchQuota();
     return;
   }
   try {
-    const res = await fetch("/api/approval-status", { headers: { "Authorization": `Bearer ${authToken}` } });
+    const res = await fetch("/api/approval-status", { headers: authHeaders() });
+    if (res.status === 401) {
+      localStorage.removeItem("authToken");
+      authToken = null;
+      currentUser = null;
+      await updateAuthStatus();
+      return;
+    }
     const data = await res.json();
     isApproved = !!data.approved;
+    const used = Number(data.used || 0);
+    const limit = Number(data.limit || 200);
+
     if (banner) {
       banner.classList.remove("hidden");
       if (isApproved) {
-        banner.textContent = "Approved. You can scrape leads.";
+        banner.textContent = limit >= 1000000
+          ? "Approved. You can scrape unlimited leads."
+          : `Approved. You can scrape up to ${limit.toLocaleString()} leads per day.`;
         banner.className = "w-full px-4 sm:px-6 py-2 text-xs font-semibold bg-emerald-50 text-emerald-700";
       } else {
         banner.textContent = "Waiting for admin approval. Scraping disabled until approved.";
@@ -367,14 +417,27 @@ async function updateAuthStatus() {
     }
     if (signInBtn) {
       signInBtn.textContent = "Logout";
-      signInBtn.onclick = () => { localStorage.removeItem("authToken"); authToken = null; currentUser = null; updateAuthStatus(); };
+      signInBtn.onclick = () => {
+        localStorage.removeItem("authToken");
+        authToken = null;
+        currentUser = null;
+        updateAuthStatus();
+      };
     }
-    if (quotaBadge) quotaBadge.textContent = isApproved ? "Unlimited" : "Pending approval";
+    if (quotaBadge) {
+      if (!isApproved) quotaBadge.textContent = "Pending approval";
+      else if (limit >= 1000000) quotaBadge.textContent = "Unlimited";
+      else quotaBadge.textContent = `${used}/${limit} leads`;
+      quotaBadge.title = `Used ${used} of ${limit} leads today`;
+    }
     els.start.disabled = !isApproved;
   } catch {}
 }
 
-setInterval(() => { if (authToken && !isApproved) updateAuthStatus(); }, 5000);
+setInterval(() => {
+  if (authToken) updateAuthStatus();
+  else fetchQuota();
+}, 5000);
 
 checkHealth();
 fetchQuota();
