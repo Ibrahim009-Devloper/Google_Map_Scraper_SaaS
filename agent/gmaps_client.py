@@ -12,6 +12,7 @@ from urllib.parse import quote
 from curl_cffi import requests
 
 from config import DEFAULT_IMPERSONATE, DEFAULT_TIMEOUT, DEFAULT_MAX_PAGES_PER_SEARCH
+from proxy_manager import get_proxy_manager, redact_proxy_text
 from agent.schemas import LeadItem
 from agent.gmaps_parser import parse_gmaps_leads
 
@@ -31,6 +32,16 @@ def build_pb_parameter(lat: float, lon: float, offset: int = 0, radius: float = 
         f"!7i20!8i{offset}"
         f"!10b1!12m8!1m1!18b1!2m3!5m1!6e2!20e3!10b1!16b1"
     )
+
+
+def _wait_or_stop(seconds: float, stop_event: Optional[Any]) -> bool:
+    """Interruptible sleep. Returns True when the caller should cancel."""
+    if stop_event and stop_event.is_set():
+        return True
+    if stop_event:
+        return bool(stop_event.wait(timeout=seconds))
+    time.sleep(seconds)
+    return False
 
 
 def build_search_url(
@@ -64,7 +75,9 @@ def fetch_single_page(
 ) -> Optional[str]:
     """
     Fetches raw response text for a single offset page of Google Maps reverse API.
-    Uses curl_cffi with chrome124 TLS/JA3 impersonation.
+    Uses curl_cffi with chrome124 TLS/JA3 impersonation and rotates a Webshare
+    proxy on every attempt. A 429/403/503 or proxy network error immediately
+    quarantines that proxy so the next retry uses a different IP.
     Supports instant cancellation via stop_event.
     """
     if stop_event and stop_event.is_set():
@@ -94,40 +107,58 @@ def fetch_single_page(
         "X-Requested-With": "XMLHttpRequest",
     }
 
-    for attempt in range(1, retries + 1):
+    manager = get_proxy_manager()
+    for attempt in range(1, max(1, retries) + 1):
         if stop_event and stop_event.is_set():
             return None
+
+        endpoint, proxy_kwargs = manager.request_kwargs()
+        proxy_label = endpoint.label if endpoint else "direct"
+        if endpoint:
+            print(f"[Proxy] Attempt {attempt}/{retries} via {proxy_label}", flush=True)
+
         try:
             response = requests.get(
                 url,
                 impersonate=DEFAULT_IMPERSONATE,
                 headers=headers,
                 timeout=DEFAULT_TIMEOUT,
+                **proxy_kwargs,
             )
-            if response.status_code == 200:
-                return response.text
-            elif response.status_code in (429, 503):
-                # Exponential backoff with jitter on 429 Too Many Requests or 503 Service Unavailable
-                wait_time = (2 ** attempt) + random.uniform(0.5, 1.5)
-                print(f"[RateLimit/Server] HTTP {response.status_code} on attempt {attempt}/{retries}. Backing off for {wait_time:.1f}s...")
-                if stop_event and stop_event.wait(timeout=wait_time):
-                    return None
-                elif not stop_event:
-                    time.sleep(wait_time)
-            else:
-                print(f"[Warning] HTTP {response.status_code} on attempt {attempt} for offset {offset}")
-                wait_time = 1.0 + random.uniform(0.2, 0.8)
-                if stop_event and stop_event.wait(timeout=wait_time):
-                    return None
-                elif not stop_event:
-                    time.sleep(wait_time)
-        except Exception as e:
-            wait_time = (1.5 * attempt) + random.uniform(0.2, 0.8)
-            print(f"[Error] Network exception on attempt {attempt}/{retries}: {e}. Retrying in {wait_time:.1f}s...")
-            if stop_event and stop_event.wait(timeout=wait_time):
+        except Exception as exc:
+            manager.mark_failed(endpoint, "network/timeout error")
+            wait_time = 0.4 + (0.2 * attempt) + random.uniform(0.0, 0.3)
+            print(
+                f"[Error] Network exception on attempt {attempt}/{retries} via {proxy_label}: "
+                f"{redact_proxy_text(exc)}. Rotating proxy in {wait_time:.1f}s...",
+                flush=True,
+            )
+            if _wait_or_stop(wait_time, stop_event):
                 return None
-            elif not stop_event:
-                time.sleep(wait_time)
+            continue
+
+        status = getattr(response, "status_code", None)
+        if status == 200:
+            manager.mark_success(endpoint)
+            return response.text
+
+        if status in (429, 403, 503):
+            manager.mark_failed(endpoint, f"HTTP {status}")
+            wait_time = (0.5 if status == 429 else 1.0) + random.uniform(0.0, 0.4)
+            print(
+                f"[RateLimit/Server] HTTP {status} on attempt {attempt}/{retries} via {proxy_label}. "
+                f"Rotating proxy in {wait_time:.1f}s...",
+                flush=True,
+            )
+        else:
+            wait_time = 0.8 + random.uniform(0.0, 0.5)
+            print(
+                f"[Warning] HTTP {status} on attempt {attempt}/{retries} via {proxy_label} for offset {offset}",
+                flush=True,
+            )
+
+        if _wait_or_stop(wait_time, stop_event):
+            return None
 
     return None
 

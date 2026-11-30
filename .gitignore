@@ -1,6 +1,8 @@
 # Environment & Sensitive Keys
 .env
 *.env
+proxies.txt
+proxies*.txt
 
 # Python Cache & Bytecode
 __pycache__/

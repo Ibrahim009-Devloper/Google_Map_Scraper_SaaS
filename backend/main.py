@@ -20,6 +20,8 @@ import time
 import datetime
 import asyncio
 import threading
+import traceback
+import platform
 from typing import Optional, List, Dict, Any
 
 import aiosqlite
@@ -27,7 +29,7 @@ from fastapi import FastAPI, Request, Response, Header, HTTPException, Query, st
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import StreamingResponse, FileResponse
+from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
@@ -41,6 +43,7 @@ from backend import temp_store
 from backend import security
 from backend import user_store
 from backend import cloud_store
+from proxy_manager import get_proxy_manager
 import os
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "ibrahim009.developer@gmail.com")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")  # Must be set in environment; never hardcode
@@ -69,6 +72,55 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def diagnostic_request_middleware(request: Request, call_next):
+    """Records meaningful backend activity and failed HTTP calls for admin diagnostics."""
+    started = time.perf_counter()
+    path = request.url.path
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        temp_store.log_event_sync(
+            "ERROR",
+            "http",
+            f"{request.method} {path} crashed: {exc}",
+            metadata={"method": request.method, "path": path, "client": request.client.host if request.client else "unknown"},
+        )
+        raise
+    duration = time.perf_counter() - started
+    should_log = (
+        request.method in ("POST", "PATCH", "DELETE")
+        or path.startswith("/api/admin/")
+        or response.status_code >= 400
+    )
+    if should_log and path not in (
+        "/api/admin/system-logs",
+        "/api/admin/diagnostics",
+        "/api/admin/lead-audit",
+    ):
+        level = "ERROR" if response.status_code >= 500 else "WARN" if response.status_code >= 400 else "INFO"
+        temp_store.log_event_sync(
+            level,
+            "http",
+            f"{request.method} {path} -> {response.status_code} in {duration:.2f}s",
+            metadata={"method": request.method, "path": path, "status": response.status_code, "duration_ms": round(duration * 1000, 1)},
+        )
+    return response
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Keeps unhandled backend failures visible in the admin log console."""
+    temp_store.log_event_sync(
+        "ERROR",
+        "backend",
+        f"Unhandled exception on {request.method} {request.url.path}: {exc}",
+        metadata={"traceback": traceback.format_exc()[:2000]},
+    )
+    return JSONResponse(status_code=500, content={"detail": "Internal server error. Check admin system logs."})
+
 
 # Frontend Static Assets & Root Route
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -102,8 +154,20 @@ def _public_user(user: Dict[str, Any]) -> Dict[str, Any]:
 
 @app.post("/api/admin/login", tags=["Admin"])
 async def admin_login(payload: dict, request: Request):
+    # Admin credentials are environment-based. Supabase availability never
+    # blocks login; users are still served from the local mirror when cloud is down.
     if not ADMIN_PASSWORD:
-        raise HTTPException(status_code=503, detail="Admin password not configured")
+        temp_store.log_event_sync(
+            "WARN",
+            "auth",
+            "Admin login blocked: ADMIN_PASSWORD is not configured in this environment. "
+            "Admin auth uses env credentials, so Supabase availability is irrelevant here.",
+            metadata={"local_mirror_users": user_store.count_users()},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Admin credentials are not configured on this deployment.",
+        )
 
     client_ip = request.client.host if request.client else "unknown"
     allowed, retry_after = security.admin_login_allowed(client_ip)
@@ -121,10 +185,17 @@ async def admin_login(payload: dict, request: Request):
 
     if not (username_ok and password_ok):
         security.record_admin_login_failure(client_ip)
+        temp_store.log_event_sync(
+            "WARN",
+            "auth",
+            f"Admin login failed for username '{username.strip() or '(empty)'}' from {client_ip}.",
+            metadata={"client": client_ip, "username": username.strip()[:120]},
+        )
         raise HTTPException(status_code=401, detail="Invalid admin credentials")
 
     security.clear_admin_login_failures(client_ip)
     token = security.issue_admin_token()
+    temp_store.log_event_sync("SUCCESS", "auth", f"Admin login successful from {client_ip}.", metadata={"client": client_ip})
     return {"access_token": token, "token_type": "bearer", "expires_in_days": 7}
 
 
@@ -188,7 +259,14 @@ async def admin_approve(payload: dict, authorization: Optional[str] = Header(Non
     requested_limit = (payload or {}).get("daily_limit")
     updated = security.approve_user(email, daily_limit=requested_limit)
     if not updated:
+        temp_store.log_event_sync("WARN", "admin", f"Approve failed: user '{email}' not found.")
         raise HTTPException(status_code=404, detail="User not found")
+    temp_store.log_event_sync(
+        "SUCCESS",
+        "admin",
+        f"User '{email}' approved with daily limit {updated.get('daily_limit')}.",
+        metadata={"email": email, "daily_limit": updated.get("daily_limit")},
+    )
     return {"status": "approved", "email": email, "user": _public_user(updated)}
 
 
@@ -253,16 +331,52 @@ job_manager = JobManager()
 
 @app.on_event("startup")
 async def on_startup():
-    """Initializes SQLite database with WAL mode and runs cleanup of stale data."""
+    """Initializes storage and records the active source of truth for admin diagnostics."""
     user_store.init_db()
     user_store.cleanup_sessions()
     await temp_store.init_db()
     temp_store.cleanup_old_temp_data_sync(hours=24)
+    storage = user_store.storage_status()
+    proxies = get_proxy_manager()
+    temp_store.log_event_sync(
+        "INFO",
+        "startup",
+        f"Backend started on {platform.system()} {platform.release()} / Python {platform.python_version()}.",
+        metadata={"pid": os.getpid(), "port": os.getenv("PORT"), "render": bool(os.getenv("RENDER"))},
+    )
+    if proxies.count:
+        temp_store.log_event_sync(
+            "SUCCESS",
+            "proxy",
+            f"Webshare proxy pool active: {proxies.count} endpoints. Hosts: {', '.join(proxies.labels)}.",
+            metadata={"proxy_count": proxies.count},
+        )
+    else:
+        temp_store.log_event_sync(
+            "WARN",
+            "proxy",
+            "No Webshare proxies configured. Google Maps requests use the direct IP and may return HTTP 429.",
+        )
+    if storage.get("connected"):
+        temp_store.log_event_sync(
+            "SUCCESS",
+            "storage",
+            "Supabase/Postgres is the runtime source of truth. Jobs, leads, quota and logs persist across Render restarts.",
+            metadata={"mode": storage.get("mode")},
+        )
+    else:
+        temp_store.log_event_sync(
+            "WARN",
+            "storage",
+            f"Supabase unavailable; using local SQLite fallback at {TEMP_DB_PATH}. Data will not survive a Render redeploy.",
+            metadata={"path": str(TEMP_DB_PATH), "error": storage.get("error")},
+        )
 
 
 @app.on_event("shutdown")
 async def on_shutdown():
     """Ensures all active scraper background jobs halt immediately on server shutdown or Ctrl+C."""
+    temp_store.log_event_sync("WARN", "shutdown", "Backend shutdown requested; stopping active scraper jobs.")
     await job_manager.stop_all()
 
 
@@ -325,7 +439,9 @@ async def register_new_user(payload: RegisterRequest):
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
     ok = security.register_local_user(payload.name.strip(), clean_email, payload.password)
     if not ok:
+        temp_store.log_event_sync("WARN", "auth", f"Registration rejected: '{clean_email}' already exists.")
         raise HTTPException(status_code=409, detail="Email already registered. Please sign in.")
+    temp_store.log_event_sync("INFO", "auth", f"New account registered: '{clean_email}'. Awaiting approval.")
     return {
         "status": "success",
         "message": "Account created. Waiting for admin approval.",
@@ -339,8 +455,10 @@ async def login_user(payload: LoginRequest):
     clean_email = payload.email.strip().lower()
     token = security.login_local_user(clean_email, payload.password)
     if not token:
+        temp_store.log_event_sync("WARN", "auth", f"User login failed for '{clean_email}'.")
         raise HTTPException(status_code=401, detail="Invalid email or password.")
     user = security.get_local_user(token) or {}
+    temp_store.log_event_sync("INFO", "auth", f"User login successful: '{clean_email}'.")
     return {
         "status": "success",
         "access_token": token,
@@ -573,6 +691,13 @@ async def start_scraping_job(
     await temp_store.add_job_log(job_id, f"Search prompt: '{payload.prompt}'", "PLAN")
     await temp_store.add_job_log(job_id, f"Configuration: Target={action_plan.target_leads or 100} leads | Enrichment={action_plan.enrichment.enabled}", "CONFIG")
     await temp_store.add_job_log(job_id, f"AI Geo-Planner mapped {len(action_plan.sub_locations)} sub-locations & {len(action_plan.keywords)} keywords.", "PLAN")
+    temp_store.log_event_sync(
+        "INFO",
+        "scraper",
+        f"Scrape job {job_id} queued: '{payload.prompt[:120]}' | target={action_plan.target_leads or 100} | {'user' if is_authenticated else 'guest'}.",
+        job_id=job_id,
+        metadata={"job_id": job_id, "target": action_plan.target_leads, "authenticated": is_authenticated},
+    )
 
     # Mirror the job to Supabase when a valid project is configured.
     await asyncio.to_thread(
@@ -587,6 +712,7 @@ async def start_scraping_job(
     # Step 2: Background Task Worker
     async def _run_scraper_task():
         t_start = datetime.datetime.now(datetime.timezone.utc)
+        temp_store.log_event_sync("INFO", "scraper", f"Worker started for job {job_id}.", job_id=job_id)
         try:
             limit = action_plan.target_leads
             if not is_authenticated:
@@ -609,6 +735,14 @@ async def start_scraping_job(
             # Mirror final job + leads to Supabase when available.
             final_leads = result.get("leads", [])
             final_status = result.get("status", "completed")
+            final_level = "SUCCESS" if final_status == "completed" and final_leads else "WARN"
+            temp_store.log_event_sync(
+                final_level,
+                "scraper",
+                f"Worker finished job {job_id}: status={final_status}, leads_returned={len(final_leads)}, raw={result.get('total_raw', 0)}, qualified={result.get('total_filtered', 0)}.",
+                job_id=job_id,
+                metadata={"status": final_status, "leads": len(final_leads), "raw": result.get("total_raw", 0)},
+            )
             await asyncio.to_thread(
                 cloud_store.sync_job_finish,
                 job_id,
@@ -617,11 +751,18 @@ async def start_scraping_job(
                 final_leads,
             )
         except Exception as exc:
-            import traceback
             tb_str = traceback.format_exc()
             print(f"[Worker Error] Job {job_id} failed: {exc}", flush=True)
+            temp_store.log_event_sync(
+                "ERROR",
+                "scraper",
+                f"Worker crashed for job {job_id}: {exc}",
+                job_id=job_id,
+                metadata={"traceback": tb_str[:2000]},
+            )
             t_now = datetime.datetime.now(datetime.timezone.utc)
             dur_sec = max(0.0, round((t_now - t_start).total_seconds(), 1))
+            partial_leads = await temp_store.get_temp_leads_count(job_id)
             await temp_store.add_job_log(job_id, f"Scraper execution error: {str(exc)}", "ERROR")
             await temp_store.add_job_log(job_id, f"Traceback:\n{tb_str[:800]}", "ERROR")
             await temp_store.update_job(
@@ -630,12 +771,13 @@ async def start_scraping_job(
                 current_area=f"Error: {str(exc)[:100]}",
                 error_message=str(exc)[:1000],
                 duration_seconds=dur_sec,
+                leads_count=partial_leads,
             )
             await asyncio.to_thread(
                 cloud_store.sync_job_update,
                 job_id,
                 "failed",
-                0,
+                partial_leads,
                 f"Error: {str(exc)[:100]}",
                 str(exc)[:1000],
             )
@@ -745,7 +887,7 @@ async def stop_scraping_job(
 ):
     """
     Signals the running scraper to stop immediately.
-    All leads collected up to this moment are preserved in SQLite with zero data loss.
+    All leads collected up to this moment are preserved in the active runtime store with zero data loss.
     """
     job = await temp_store.get_job(job_id)
     if not job:
@@ -770,6 +912,13 @@ async def stop_scraping_job(
         duration_seconds=dur_sec,
     )
     await temp_store.add_job_log(job_id, f"Scraper stopped by user after {dur_sec}s runtime.", "WARN")
+    temp_store.log_event_sync(
+        "WARN",
+        "scraper",
+        f"Job {job_id} stopped by user after {dur_sec}s with {job.get('leads_count', 0)} leads preserved.",
+        job_id=job_id,
+        metadata={"leads": int(job.get("leads_count") or 0), "duration_seconds": dur_sec},
+    )
     await asyncio.to_thread(
         cloud_store.sync_job_update,
         job_id,
@@ -1142,7 +1291,14 @@ async def admin_update_user_plan_or_role(
 
     updated = user_store.update_user(email, **fields)
     if not updated:
+        temp_store.log_event_sync("WARN", "admin", f"User update failed: '{email}' not found.")
         raise HTTPException(status_code=404, detail="User not found")
+    temp_store.log_event_sync(
+        "INFO",
+        "admin",
+        f"User '{email}' updated: {', '.join(sorted(fields)) or 'no changes'}.",
+        metadata={"email": email, "fields": sorted(fields)},
+    )
     return {"status": "success", "user": _public_user(updated)}
 
 
@@ -1191,6 +1347,12 @@ async def get_admin_all_jobs(
         jobs = [j for j in jobs if j.get("status") == status]
 
     jobs = jobs[:limit]
+    audits = {j["job_id"]: j for j in temp_store.get_job_lead_audit_sync(limit=500)}
+    for job in jobs:
+        audit = audits.get(job.get("job_id"), {})
+        job["stored_leads"] = int(audit.get("stored_leads") or 0)
+        job["reported_leads"] = int(job.get("leads_count") or 0)
+        job["lead_match"] = job["stored_leads"] == job["reported_leads"]
     return {"count": len(jobs), "jobs": jobs}
 
 
@@ -1202,6 +1364,89 @@ async def get_admin_storage_status(
     """Shows whether Supabase is connected or the local mirror is in use."""
     security.require_admin_user(authorization)
     return user_store.storage_status(force=force)
+
+
+@app.get("/api/admin/system-logs", tags=["Admin Diagnostics"])
+async def get_admin_system_logs(
+    authorization: Optional[str] = Header(None),
+    level: str = Query("ALL", description="ALL, INFO, SUCCESS, WARN, ERROR, PLAN, CONFIG"),
+    source: str = Query("all", description="all, scraper, backend, auth, admin, http, storage, startup"),
+    job_id: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    limit: int = Query(200, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    since_id: Optional[int] = Query(None, ge=0),
+):
+    """Admin log console: combined backend events, HTTP failures and scraper job events."""
+    security.require_admin_user(authorization)
+    data = temp_store.get_all_logs_sync(
+        limit=limit,
+        offset=offset,
+        level=level,
+        source=source,
+        job_id=job_id,
+        search=search,
+        since_id=since_id,
+    )
+    data["level_counts"] = temp_store.get_log_level_counts_sync()
+    return data
+
+
+@app.get("/api/admin/diagnostics", tags=["Admin Diagnostics"])
+async def get_admin_diagnostics(
+    authorization: Optional[str] = Header(None),
+    force: bool = Query(False),
+):
+    """Shows storage health, local SQLite state and proxy pool status (no secrets)."""
+    security.require_admin_user(authorization)
+    diagnostics = temp_store.get_sqlite_diagnostics_sync()
+    storage = user_store.storage_status(force=force)
+    proxies = get_proxy_manager()
+    diagnostics.update(
+        {
+            "storage": storage,
+            "recent_jobs": temp_store.get_job_lead_audit_sync(limit=20),
+            "runtime": {
+                "platform": platform.platform(),
+                "python_version": platform.python_version(),
+                "pid": os.getpid(),
+                "cwd": os.getcwd(),
+                "port_configured": bool(os.getenv("PORT")),
+                "render_detected": bool(os.getenv("RENDER")),
+            },
+            "env_flags": {
+                "admin_password_configured": bool(ADMIN_PASSWORD),
+                "groq_api_key_configured": bool(os.getenv("GROQ_API_KEY")),
+                "gemini_api_key_configured": bool(os.getenv("GEMINI_API_KEY")),
+                "supabase_url_configured": bool(os.getenv("SUPABASE_URL")),
+                "supabase_key_configured": bool(os.getenv("SUPABASE_KEY")),
+                "supabase_anon_key_configured": bool(os.getenv("SUPABASE_ANON_KEY")),
+                "webshare_proxies_configured": proxies.count > 0,
+            },
+            "proxy_pool": {
+                "configured": proxies.count > 0,
+                "count": proxies.count,
+                "hosts": proxies.labels,
+            },
+        }
+    )
+    return diagnostics
+
+
+@app.get("/api/admin/lead-audit", tags=["Admin Diagnostics"])
+async def get_admin_lead_audit(
+    authorization: Optional[str] = Header(None),
+    limit: int = Query(30, ge=1, le=100),
+):
+    """Verifies scraper lead generation by comparing reported counts with stored rows."""
+    security.require_admin_user(authorization)
+    jobs = temp_store.get_job_lead_audit_sync(limit=limit)
+    return {
+        "count": len(jobs),
+        "mismatches": sum(1 for j in jobs if not j.get("lead_match")),
+        "jobs_with_leads": sum(1 for j in jobs if int(j.get("stored_leads") or 0) > 0),
+        "jobs": jobs,
+    }
 
 
 @app.get("/api/admin/jobs/{job_id}/logs", tags=["Admin CRM"])

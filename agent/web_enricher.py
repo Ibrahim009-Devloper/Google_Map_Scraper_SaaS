@@ -29,6 +29,7 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests
 
 from config import DEFAULT_IMPERSONATE, WEB_TIMEOUT, MAX_CONCURRENT_ENRICHMENT, MAX_ENRICHMENT_WORKERS
+from proxy_manager import get_proxy_manager, redact_proxy_text
 from agent.schemas import LeadItem, SocialLinks
 from agent.cleaner import clean_phone_number, clean_website_url, clean_social_url, clean_social_links
 
@@ -862,19 +863,44 @@ def fetch_html(url: str, timeout: float = 3.5) -> Optional[str]:
 
     clean_url = clean_website_url(url) or url
 
-    # 1. Primary: curl_cffi with native chrome124 browser profile (no conflicting manual headers)
-    try:
-        response = requests.get(
-            clean_url,
-            impersonate=DEFAULT_IMPERSONATE,
-            timeout=timeout,
-            verify=False,
-            allow_redirects=True,
-        )
-        if response.status_code == 200 and response.text:
+    # 1. Primary: curl_cffi with native chrome124 browser profile (no conflicting manual headers).
+    # Rotate Webshare proxies here too so Render's datacenter IP is not repeatedly blocked.
+    proxy_manager = get_proxy_manager()
+    attempts = 3 if proxy_manager.count else 1
+    for attempt in range(attempts):
+        endpoint, proxy_kwargs = proxy_manager.request_kwargs()
+        try:
+            response = requests.get(
+                clean_url,
+                impersonate=DEFAULT_IMPERSONATE,
+                timeout=timeout,
+                verify=False,
+                allow_redirects=True,
+                **proxy_kwargs,
+            )
+        except Exception as exc:
+            if endpoint:
+                proxy_manager.mark_failed(endpoint, "network/timeout error")
+                print(
+                    f"[Proxy] Web fetch via {endpoint.label} failed on attempt {attempt + 1}/{attempts}: "
+                    f"{redact_proxy_text(exc)}",
+                    flush=True,
+                )
+            continue
+
+        status = getattr(response, "status_code", None)
+        if status == 200 and response.text:
+            proxy_manager.mark_success(endpoint)
             return response.text
-    except Exception:
-        pass
+        if status in (429, 403, 503):
+            if endpoint:
+                proxy_manager.mark_failed(endpoint, f"HTTP {status}")
+                print(
+                    f"[Proxy] Web fetch HTTP {status} via {endpoint.label}; rotating on next attempt.",
+                    flush=True,
+                )
+            continue
+        break
 
     # 2. Secondary fallback: Python urllib with legacy server connect & Chrome UA (bypasses HTTP/2 stream resets)
     try:
@@ -905,19 +931,26 @@ def fetch_html(url: str, timeout: float = 3.5) -> Optional[str]:
 
     # 4. HTTP scheme fallback if HTTPS had TLS error
     if clean_url.startswith("https://"):
+        http_url = clean_url.replace("https://", "http://", 1)
+        fallback_endpoint, fallback_proxy_kwargs = proxy_manager.request_kwargs()
         try:
-            http_url = clean_url.replace("https://", "http://", 1)
             response = requests.get(
                 http_url,
                 impersonate=DEFAULT_IMPERSONATE,
                 timeout=2.0,
                 verify=False,
                 allow_redirects=True,
+                **fallback_proxy_kwargs,
             )
             if response.status_code == 200 and response.text:
+                proxy_manager.mark_success(fallback_endpoint)
                 return response.text
-        except Exception:
-            pass
+            if response.status_code in (429, 403) and fallback_endpoint:
+                proxy_manager.mark_failed(fallback_endpoint, f"HTTP {response.status_code}")
+        except Exception as exc:
+            if fallback_endpoint:
+                proxy_manager.mark_failed(fallback_endpoint, "network/timeout error")
+                print(f"[Proxy] HTTP fallback via {fallback_endpoint.label} failed: {redact_proxy_text(exc)}", flush=True)
 
     return None
 

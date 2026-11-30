@@ -27,6 +27,11 @@ TEMP_DB_PATH = DATA_DIR / "temp_cache.db"
 ANONYMOUS_LEAD_LIMIT = int(os.getenv("ANONYMOUS_LEAD_LIMIT", "200"))
 ANONYMOUS_JOB_LIMIT = int(os.getenv("ANONYMOUS_JOB_LIMIT", "1000000"))
 
+# Outbound proxy pool (Webshare). Never log these values; proxy_manager only
+# exposes host:port labels. A local proxies.txt is used when the env var is empty.
+WEBSHARE_PROXIES = os.getenv("WEBSHARE_PROXIES", "").strip()
+PROXY_FILE_PATH = BASE_DIR / "proxies.txt"
+
 # LLM Configuration
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()

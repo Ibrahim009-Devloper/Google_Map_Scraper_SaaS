@@ -6,10 +6,13 @@ and quota tracking for unauthenticated users.
 
 import os
 import json
+import hashlib
 import sqlite3
 import datetime
 import threading
 import asyncio
+import tempfile
+from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple, Union
 
 import aiosqlite
@@ -20,6 +23,159 @@ from agent.schemas import LeadItem
 # Concurrency Locks to serialize batch writes across concurrent threads and coroutines
 _sync_db_lock = threading.Lock()
 _async_db_lock = asyncio.Lock()
+
+
+# ============================================================================
+# Supabase / Postgres-first runtime store.
+# Render has no persistent disk, so cloud rows are the source of truth whenever
+# Supabase is configured. SQLite remains a local fallback for development only.
+# ============================================================================
+
+def _cloud_client():
+    """Returns an authenticated Supabase client, or None when cloud is unavailable."""
+    try:
+        from backend import user_store
+        if user_store.cloud_available():
+            return user_store.cloud_client()
+    except Exception as exc:
+        print(f"[TempStore] cloud client unavailable: {exc}", flush=True)
+    return None
+
+
+def _iso_now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def _safe_metadata(metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Makes metadata safe for a Supabase jsonb column (never stores secrets by design)."""
+    if not metadata:
+        return {}
+    try:
+        return json.loads(json.dumps(metadata, ensure_ascii=False, default=str))
+    except Exception:
+        return {"value": str(metadata)[:500]}
+
+
+def _write_local_system_log(
+    level: str,
+    source: str,
+    message: str,
+    job_id: Optional[str] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Direct local-only log write used for storage errors (no recursion into cloud)."""
+    try:
+        with _sync_db_lock:
+            with get_sync_connection() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO system_logs (timestamp, level, source, message, job_id, metadata)
+                    VALUES (CURRENT_TIMESTAMP, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        str(level or "INFO").upper(),
+                        str(source or "backend"),
+                        str(message)[:4000],
+                        job_id,
+                        json.dumps(_safe_metadata(metadata), ensure_ascii=False),
+                    ),
+                )
+                conn.commit()
+    except Exception:
+        pass
+
+
+def _cloud_error(action: str, exc: Exception) -> None:
+    """Reports a Supabase runtime failure without hiding it behind a silent fallback."""
+    message = f"Supabase {action} failed: {exc}"
+    print(f"[TempStore][Supabase] {message}", flush=True)
+    _write_local_system_log("ERROR", "storage", message, metadata={"action": action})
+
+
+def _cloud_job_to_local(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Maps an app_jobs cloud row to the active_jobs shape used by the app."""
+    return {
+        "job_id": row.get("job_id"),
+        "session_owner": row.get("session_owner") or "",
+        "is_authenticated": 1 if row.get("is_authenticated") else 0,
+        "user_email": row.get("user_email"),
+        "prompt": row.get("prompt") or "",
+        "scrape_website": 1 if row.get("scrape_website") else 0,
+        "audit_seo": 1 if row.get("audit_seo") else 0,
+        "status": row.get("status") or "running",
+        "current_area": row.get("current_area") or "Initializing AI Planner...",
+        "leads_count": int(row.get("leads_scraped") or 0),
+        "target_leads": int(row.get("target_leads") or 100),
+        "duration_seconds": float(row.get("duration_seconds") or 0.0),
+        "error_message": row.get("error_message"),
+        "started_at": str(row.get("started_at") or ""),
+        "completed_at": str(row.get("completed_at") or ""),
+        "created_at": str(row.get("created_at") or ""),
+        "updated_at": str(row.get("updated_at") or ""),
+    }
+
+
+def _parse_cloud_json(value: Any) -> Any:
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except Exception:
+            return value
+    return value
+
+
+def _place_key(data: Dict[str, Any]) -> str:
+    place_id = str(data.get("place_id") or "").strip()
+    if place_id:
+        return place_id
+    raw = f"{data.get('name', '')}|{data.get('address', '')}|{data.get('phone', '')}"
+    return "gen_" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+
+
+def _lead_from_cloud(row: Dict[str, Any]) -> Optional[LeadItem]:
+    data = _parse_cloud_json(row.get("lead_json"))
+    if not isinstance(data, dict):
+        data = {}
+    if not data.get("place_id"):
+        data["place_id"] = row.get("place_id") or _place_key(data)
+    try:
+        return LeadItem.model_validate(data)
+    except Exception:
+        return None
+
+
+def _lead_to_cloud(job_id: str, lead: Union[LeadItem, Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if isinstance(lead, LeadItem):
+        data = lead.model_dump()
+    elif isinstance(lead, dict):
+        data = dict(lead)
+    else:
+        return None
+    place_id = _place_key(data)
+    socials = _parse_cloud_json(data.get("social_links")) or {}
+    if hasattr(socials, "model_dump"):
+        socials = socials.model_dump()
+    emails = data.get("emails") or []
+    if isinstance(emails, str):
+        emails = [emails]
+    return {
+        "job_id": job_id,
+        "place_id": place_id,
+        "name": data.get("name") or "",
+        "phone": data.get("phone"),
+        "website_url": data.get("website_url"),
+        "emails": emails,
+        "social_links": socials,
+        "address": data.get("address"),
+        "rating": data.get("rating"),
+        "lead_json": _safe_metadata(data),
+        "created_at": _iso_now(),
+    }
+
+
+def _chunked(items: List[Any], size: int = 100):
+    for i in range(0, len(items), size):
+        yield items[i : i + size]
 
 
 INIT_SQL = """
@@ -73,6 +229,21 @@ CREATE TABLE IF NOT EXISTS job_logs (
 CREATE INDEX IF NOT EXISTS idx_temp_leads_job_id ON temp_leads(job_id);
 CREATE INDEX IF NOT EXISTS idx_active_jobs_owner ON active_jobs(session_owner);
 CREATE INDEX IF NOT EXISTS idx_job_logs_job_id ON job_logs(job_id);
+
+-- Platform-wide diagnostic events (backend actions, errors, auth, storage, etc.)
+CREATE TABLE IF NOT EXISTS system_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
+    level TEXT NOT NULL DEFAULT 'INFO',
+    source TEXT NOT NULL DEFAULT 'backend',
+    message TEXT NOT NULL,
+    job_id TEXT,
+    metadata TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_system_logs_id ON system_logs(id DESC);
+CREATE INDEX IF NOT EXISTS idx_system_logs_level ON system_logs(level, id DESC);
+CREATE INDEX IF NOT EXISTS idx_system_logs_job ON system_logs(job_id);
 """
 
 
@@ -173,32 +344,69 @@ async def init_db() -> None:
 
 def get_anonymous_quota_sync(identifier: str) -> int:
     """Returns total leads scraped so far by an IP or device fingerprint."""
+    return get_anonymous_usage_sync(identifier)["total_leads_scraped"]
+
+
+def get_anonymous_usage_sync(identifier: str) -> Dict[str, int]:
+    """Sync: Reads anonymous quota from Supabase first, SQLite fallback second."""
+    client = _cloud_client()
+    if client:
+        try:
+            resp = (
+                client.table("anonymous_quotas")
+                .select("total_leads_scraped,jobs_count")
+                .eq("identifier", identifier)
+                .limit(1)
+                .execute()
+            )
+            row = (resp.data or [{}])[0]
+            return {
+                "total_leads_scraped": int(row.get("total_leads_scraped") or 0),
+                "jobs_count": int(row.get("jobs_count") or 0),
+            }
+        except Exception as exc:
+            _cloud_error("anonymous quota read", exc)
     with get_sync_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT total_leads_scraped FROM anonymous_quotas WHERE identifier = ?", (identifier,))
+        cursor.execute(
+            "SELECT total_leads_scraped, COALESCE(jobs_count, 0) AS jobs_count FROM anonymous_quotas WHERE identifier = ?",
+            (identifier,),
+        )
         row = cursor.fetchone()
-        return row["total_leads_scraped"] if row else 0
+        if row:
+            return {
+                "total_leads_scraped": int(row["total_leads_scraped"] or 0),
+                "jobs_count": int(row["jobs_count"] or 0),
+            }
+        return {"total_leads_scraped": 0, "jobs_count": 0}
 
 
 async def get_anonymous_usage(identifier: str) -> Dict[str, int]:
     """Async: Returns total leads scraped and jobs count for unauthenticated user."""
-    async with aiosqlite.connect(str(TEMP_DB_PATH)) as db:
-        db.row_factory = aiosqlite.Row
-        async with db.execute(
-            "SELECT total_leads_scraped, COALESCE(jobs_count, 0) as jobs_count FROM anonymous_quotas WHERE identifier = ?",
-            (identifier,),
-        ) as cursor:
-            row = await cursor.fetchone()
-            if row:
-                return {
-                    "total_leads_scraped": row["total_leads_scraped"] or 0,
-                    "jobs_count": row["jobs_count"] or 0,
-                }
-            return {"total_leads_scraped": 0, "jobs_count": 0}
+    return await asyncio.to_thread(get_anonymous_usage_sync, identifier)
 
 
 def get_owner_usage_today_sync(identifier: str) -> Dict[str, int]:
     """Returns today's lead total and job count for an authenticated owner."""
+    client = _cloud_client()
+    if client:
+        try:
+            today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+            resp = (
+                client.table("app_jobs")
+                .select("leads_scraped")
+                .eq("session_owner", identifier)
+                .gte("created_at", today)
+                .limit(2000)
+                .execute()
+            )
+            rows = resp.data or []
+            return {
+                "total_leads_scraped": sum(int(r.get("leads_scraped") or 0) for r in rows),
+                "jobs_count": len(rows),
+            }
+        except Exception as exc:
+            _cloud_error("owner usage read", exc)
     with get_sync_connection() as conn:
         cursor = conn.cursor()
         cursor.execute(
@@ -220,10 +428,29 @@ def get_owner_usage_today_sync(identifier: str) -> Dict[str, int]:
 
 async def record_anonymous_job_start(identifier: str) -> None:
     """Increments jobs_count for an unauthenticated user upon starting a scrape job."""
-    async with _async_db_lock:
-        async with aiosqlite.connect(str(TEMP_DB_PATH), timeout=30.0) as db:
-            await db.execute("PRAGMA busy_timeout=30000;")
-            await db.execute(
+    await asyncio.to_thread(_record_anonymous_job_start_sync, identifier)
+
+
+def _record_anonymous_job_start_sync(identifier: str) -> None:
+    client = _cloud_client()
+    if client:
+        try:
+            current = get_anonymous_usage_sync(identifier)
+            client.table("anonymous_quotas").upsert(
+                {
+                    "identifier": identifier,
+                    "total_leads_scraped": current["total_leads_scraped"],
+                    "jobs_count": current["jobs_count"] + 1,
+                    "updated_at": _iso_now(),
+                },
+                on_conflict="identifier",
+            ).execute()
+            return
+        except Exception as exc:
+            _cloud_error("anonymous job-start write", exc)
+    with _sync_db_lock:
+        with get_sync_connection() as conn:
+            conn.execute(
                 """
                 INSERT INTO anonymous_quotas (identifier, total_leads_scraped, jobs_count, updated_at)
                 VALUES (?, 0, 1, CURRENT_TIMESTAMP)
@@ -233,7 +460,7 @@ async def record_anonymous_job_start(identifier: str) -> None:
                 """,
                 (identifier,),
             )
-            await db.commit()
+            conn.commit()
 
 
 async def get_anonymous_quota(identifier: str) -> int:
@@ -246,6 +473,23 @@ def increment_anonymous_quota_sync(identifier: str, count: int) -> int:
     """Increments the scraped count for an identifier and returns new total."""
     if count <= 0:
         return get_anonymous_quota_sync(identifier)
+    client = _cloud_client()
+    if client:
+        try:
+            current = get_anonymous_usage_sync(identifier)
+            total = current["total_leads_scraped"] + count
+            client.table("anonymous_quotas").upsert(
+                {
+                    "identifier": identifier,
+                    "total_leads_scraped": total,
+                    "jobs_count": current["jobs_count"],
+                    "updated_at": _iso_now(),
+                },
+                on_conflict="identifier",
+            ).execute()
+            return total
+        except Exception as exc:
+            _cloud_error("anonymous quota increment", exc)
     with _sync_db_lock:
         with get_sync_connection() as conn:
             cursor = conn.cursor()
@@ -269,39 +513,31 @@ async def increment_anonymous_quota(identifier: str, count: int) -> int:
     """Async: Increments the scraped count for an identifier and returns new total."""
     if count <= 0:
         return await get_anonymous_quota(identifier)
-    async with _async_db_lock:
-        async with aiosqlite.connect(str(TEMP_DB_PATH), timeout=30.0) as db:
-            await db.execute("PRAGMA busy_timeout=30000;")
-            cursor = await db.execute(
-                """
-                INSERT INTO anonymous_quotas (identifier, total_leads_scraped, updated_at)
-                VALUES (?, ?, CURRENT_TIMESTAMP)
-                ON CONFLICT(identifier) DO UPDATE SET
-                    total_leads_scraped = total_leads_scraped + excluded.total_leads_scraped,
-                    updated_at = CURRENT_TIMESTAMP
-                RETURNING total_leads_scraped;
-                """,
-                (identifier, count),
-            )
-            row = await cursor.fetchone()
-            await db.commit()
-            return row[0] if row else count
+    return await asyncio.to_thread(increment_anonymous_quota_sync, identifier, count)
 
 
 async def reset_anonymous_quota(identifier: str) -> None:
     """Async: Resets anonymous quota for an identifier back to 0."""
-    async with _async_db_lock:
-        async with aiosqlite.connect(str(TEMP_DB_PATH), timeout=30.0) as db:
-            await db.execute("PRAGMA busy_timeout=30000;")
-            await db.execute(
-                "UPDATE anonymous_quotas SET total_leads_scraped = 0 WHERE identifier = ?",
-                (identifier,),
-            )
-            await db.commit()
+    await asyncio.to_thread(reset_anonymous_quota_sync, identifier)
 
 
 def reset_anonymous_quota_sync(identifier: str) -> None:
     """Sync: Resets anonymous quota for an identifier back to 0."""
+    client = _cloud_client()
+    if client:
+        try:
+            client.table("anonymous_quotas").upsert(
+                {
+                    "identifier": identifier,
+                    "total_leads_scraped": 0,
+                    "jobs_count": 0,
+                    "updated_at": _iso_now(),
+                },
+                on_conflict="identifier",
+            ).execute()
+            return
+        except Exception as exc:
+            _cloud_error("anonymous quota reset", exc)
     with _sync_db_lock:
         with get_sync_connection() as conn:
             conn.execute(
@@ -325,7 +561,51 @@ def create_job_sync(
     user_email: Optional[str] = None,
     target_leads: int = 100,
 ) -> Dict[str, Any]:
-    """Creates a new active scraping job record synchronously."""
+    """Creates a new active scraping job in Supabase (primary) or SQLite (fallback)."""
+    client = _cloud_client()
+    now = _iso_now()
+    job = {
+        "job_id": job_id,
+        "session_owner": session_owner,
+        "is_authenticated": is_authenticated,
+        "user_email": user_email,
+        "prompt": prompt,
+        "scrape_website": bool(scrape_website),
+        "audit_seo": bool(audit_seo),
+        "status": "running",
+        "current_area": "Initializing AI Planner...",
+        "leads_count": 0,
+        "target_leads": int(target_leads or 100),
+        "duration_seconds": 0.0,
+        "started_at": now,
+        "created_at": now,
+        "updated_at": now,
+    }
+    if client:
+        try:
+            client.table("app_jobs").upsert(
+                {
+                    "job_id": job_id,
+                    "session_owner": session_owner,
+                    "is_authenticated": bool(is_authenticated),
+                    "user_email": user_email,
+                    "prompt": prompt,
+                    "scrape_website": bool(scrape_website),
+                    "audit_seo": bool(audit_seo),
+                    "status": "running",
+                    "current_area": "Initializing AI Planner...",
+                    "leads_scraped": 0,
+                    "target_leads": int(target_leads or 100),
+                    "duration_seconds": 0.0,
+                    "started_at": now,
+                    "created_at": now,
+                    "updated_at": now,
+                },
+                on_conflict="job_id",
+            ).execute()
+            return job
+        except Exception as exc:
+            _cloud_error("job create", exc)
     with _sync_db_lock:
         with get_sync_connection() as conn:
             cursor = conn.cursor()
@@ -335,24 +615,15 @@ def create_job_sync(
                     job_id, session_owner, is_authenticated, user_email, prompt, scrape_website, audit_seo,
                     status, current_area, leads_count, target_leads, duration_seconds, started_at, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'running', 'Initializing AI Planner...', 0, ?, 0.0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'running', 'Initializing AI Planner...', 0, ?, 0.0, ?, ?)
                 """,
-                (job_id, session_owner, 1 if is_authenticated else 0, user_email, prompt, 1 if scrape_website else 0, 1 if audit_seo else 0, target_leads),
+                (
+                    job_id, session_owner, 1 if is_authenticated else 0, user_email, prompt,
+                    1 if scrape_website else 0, 1 if audit_seo else 0, target_leads, now, now,
+                ),
             )
             conn.commit()
-    return {
-        "job_id": job_id,
-        "session_owner": session_owner,
-        "is_authenticated": is_authenticated,
-        "user_email": user_email,
-        "prompt": prompt,
-        "scrape_website": 1 if scrape_website else 0,
-        "audit_seo": 1 if audit_seo else 0,
-        "status": "running",
-        "current_area": "Initializing AI Planner...",
-        "leads_count": 0,
-        "target_leads": target_leads,
-    }
+    return job
 
 
 async def create_job(
@@ -366,33 +637,17 @@ async def create_job(
     target_leads: int = 100,
 ) -> Dict[str, Any]:
     """Async: Creates a new active scraping job record."""
-    async with _async_db_lock:
-        async with aiosqlite.connect(str(TEMP_DB_PATH), timeout=30.0) as db:
-            await db.execute("PRAGMA busy_timeout=30000;")
-            await db.execute(
-                """
-                INSERT OR REPLACE INTO active_jobs (
-                    job_id, session_owner, is_authenticated, user_email, prompt, scrape_website, audit_seo,
-                    status, current_area, leads_count, target_leads, duration_seconds, started_at, created_at
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'running', 'Initializing AI Planner...', 0, ?, 0.0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-                """,
-                (job_id, session_owner, 1 if is_authenticated else 0, user_email, prompt, 1 if scrape_website else 0, 1 if audit_seo else 0, target_leads),
-            )
-            await db.commit()
-    return {
-        "job_id": job_id,
-        "session_owner": session_owner,
-        "is_authenticated": is_authenticated,
-        "user_email": user_email,
-        "prompt": prompt,
-        "scrape_website": 1 if scrape_website else 0,
-        "audit_seo": 1 if audit_seo else 0,
-        "status": "running",
-        "current_area": "Initializing AI Planner...",
-        "leads_count": 0,
-        "target_leads": target_leads,
-    }
+    return await asyncio.to_thread(
+        create_job_sync,
+        job_id,
+        session_owner,
+        is_authenticated,
+        prompt,
+        scrape_website,
+        audit_seo,
+        user_email,
+        target_leads,
+    )
 
 
 def update_job_sync(
@@ -406,6 +661,36 @@ def update_job_sync(
     completed_at: Optional[str] = None,
 ) -> None:
     """Updates job progress, status, duration, error, or current area synchronously."""
+    if status is None and current_area is None and leads_count is None and target_leads is None \
+            and duration_seconds is None and error_message is None and completed_at is None:
+        return
+
+    client = _cloud_client()
+    if client:
+        try:
+            payload: Dict[str, Any] = {"updated_at": _iso_now()}
+            terminal = status in ("completed", "stopped", "failed", "limit_reached")
+            if status is not None:
+                payload["status"] = status
+                if terminal and completed_at is None:
+                    payload["completed_at"] = _iso_now()
+            if completed_at is not None:
+                payload["completed_at"] = completed_at
+            if current_area is not None:
+                payload["current_area"] = current_area
+            if leads_count is not None:
+                payload["leads_scraped"] = int(leads_count)
+            if target_leads is not None:
+                payload["target_leads"] = int(target_leads)
+            if duration_seconds is not None:
+                payload["duration_seconds"] = float(duration_seconds)
+            if error_message is not None:
+                payload["error_message"] = str(error_message)[:1000]
+            client.table("app_jobs").update(payload).eq("job_id", job_id).execute()
+            return
+        except Exception as exc:
+            _cloud_error("job update", exc)
+
     updates = []
     params = []
     if status is not None:
@@ -431,7 +716,6 @@ def update_job_sync(
     if error_message is not None:
         updates.append("error_message = ?")
         params.append(str(error_message)[:1000])
-
     if not updates:
         return
 
@@ -454,52 +738,41 @@ async def update_job(
     completed_at: Optional[str] = None,
 ) -> None:
     """Async: Updates job progress, status, duration, error, or current area."""
-    updates = []
-    params = []
-    if status is not None:
-        updates.append("status = ?")
-        params.append(status)
-        if status in ("completed", "stopped", "failed", "limit_reached") and completed_at is None:
-            updates.append("completed_at = CURRENT_TIMESTAMP")
-    if completed_at is not None:
-        updates.append("completed_at = ?")
-        params.append(completed_at)
-    if current_area is not None:
-        updates.append("current_area = ?")
-        params.append(current_area)
-    if leads_count is not None:
-        updates.append("leads_count = ?")
-        params.append(leads_count)
-    if target_leads is not None:
-        updates.append("target_leads = ?")
-        params.append(target_leads)
-    if duration_seconds is not None:
-        updates.append("duration_seconds = ?")
-        params.append(duration_seconds)
-    if error_message is not None:
-        updates.append("error_message = ?")
-        params.append(str(error_message)[:1000])
-
-    if not updates:
-        return
-
-    params.append(job_id)
-    query = f"UPDATE active_jobs SET {', '.join(updates)} WHERE job_id = ?"
-    async with _async_db_lock:
-        async with aiosqlite.connect(str(TEMP_DB_PATH), timeout=30.0) as db:
-            await db.execute("PRAGMA busy_timeout=30000;")
-            await db.execute(query, params)
-            await db.commit()
+    await asyncio.to_thread(
+        update_job_sync,
+        job_id,
+        status,
+        current_area,
+        leads_count,
+        target_leads,
+        duration_seconds,
+        error_message,
+        completed_at,
+    )
 
 
 def add_job_log_sync(job_id: str, message: str, level: str = "INFO") -> None:
-    """Sync: Appends a diagnostic log entry to job_logs table."""
+    """Sync: Appends a diagnostic log entry to Supabase or the SQLite fallback."""
+    client = _cloud_client()
+    if client:
+        try:
+            client.table("job_logs").insert(
+                {
+                    "job_id": job_id,
+                    "level": str(level or "INFO").upper(),
+                    "message": str(message)[:4000],
+                    "timestamp": _iso_now(),
+                }
+            ).execute()
+            return
+        except Exception as exc:
+            _cloud_error("job log insert", exc)
     try:
         with _sync_db_lock:
             with get_sync_connection() as conn:
                 conn.execute(
                     "INSERT INTO job_logs (job_id, level, message, timestamp) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
-                    (job_id, level.upper(), message),
+                    (job_id, str(level or "INFO").upper(), str(message)[:4000]),
                 )
                 conn.commit()
     except Exception as e:
@@ -507,22 +780,26 @@ def add_job_log_sync(job_id: str, message: str, level: str = "INFO") -> None:
 
 
 async def add_job_log(job_id: str, message: str, level: str = "INFO") -> None:
-    """Async: Appends a diagnostic log entry to job_logs table."""
-    try:
-        async with _async_db_lock:
-            async with aiosqlite.connect(str(TEMP_DB_PATH), timeout=30.0) as db:
-                await db.execute("PRAGMA busy_timeout=30000;")
-                await db.execute(
-                    "INSERT INTO job_logs (job_id, level, message, timestamp) VALUES (?, ?, ?, CURRENT_TIMESTAMP)",
-                    (job_id, level.upper(), message),
-                )
-                await db.commit()
-    except Exception as e:
-        print(f"[TempStore] add_job_log error: {e}")
+    """Async: Appends a diagnostic log entry."""
+    await asyncio.to_thread(add_job_log_sync, job_id, message, level)
 
 
 def get_job_logs_sync(job_id: str) -> List[Dict[str, Any]]:
     """Sync: Retrieves all logs for a job in chronological order."""
+    client = _cloud_client()
+    if client:
+        try:
+            resp = (
+                client.table("job_logs")
+                .select("id,job_id,timestamp,level,message")
+                .eq("job_id", job_id)
+                .order("id", desc=False)
+                .limit(2000)
+                .execute()
+            )
+            return [dict(r) for r in (resp.data or [])]
+        except Exception as exc:
+            _cloud_error("job log read", exc)
     try:
         with get_sync_connection() as conn:
             cursor = conn.cursor()
@@ -530,8 +807,7 @@ def get_job_logs_sync(job_id: str) -> List[Dict[str, Any]]:
                 "SELECT id, job_id, timestamp, level, message FROM job_logs WHERE job_id = ? ORDER BY id ASC",
                 (job_id,),
             )
-            rows = cursor.fetchall()
-            return [dict(r) for r in rows]
+            return [dict(r) for r in cursor.fetchall()]
     except Exception as e:
         print(f"[TempStore] get_job_logs_sync error: {e}")
         return []
@@ -539,22 +815,390 @@ def get_job_logs_sync(job_id: str) -> List[Dict[str, Any]]:
 
 async def get_job_logs(job_id: str) -> List[Dict[str, Any]]:
     """Async: Retrieves all logs for a job in chronological order."""
+    return await asyncio.to_thread(get_job_logs_sync, job_id)
+
+
+def log_event_sync(
+    level: str,
+    source: str,
+    message: str,
+    job_id: Optional[str] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Appends a platform-wide diagnostic event to Supabase or the SQLite fallback."""
+    normal_level = str(level or "INFO").upper()
+    normal_source = str(source or "backend")
+    normal_message = str(message)[:4000]
+    client = _cloud_client()
+    if client:
+        try:
+            client.table("system_logs").insert(
+                {
+                    "timestamp": _iso_now(),
+                    "level": normal_level,
+                    "source": normal_source,
+                    "message": normal_message,
+                    "job_id": job_id,
+                    "metadata": _safe_metadata(metadata),
+                }
+            ).execute()
+            return
+        except Exception as exc:
+            _cloud_error("system log insert", exc)
+    _write_local_system_log(normal_level, normal_source, normal_message, job_id, metadata)
+
+
+async def log_event(
+    level: str,
+    source: str,
+    message: str,
+    job_id: Optional[str] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Async wrapper for platform-wide diagnostic events."""
+    await asyncio.to_thread(log_event_sync, level, source, message, job_id, metadata)
+
+
+def _all_log_rows_where(
+    level: Optional[str] = None,
+    source: Optional[str] = None,
+    job_id: Optional[str] = None,
+    search: Optional[str] = None,
+    since_id: Optional[int] = None,
+) -> Tuple[str, List[Any]]:
+    clauses: List[str] = []
+    params: List[Any] = []
+    if level and level.upper() != "ALL":
+        clauses.append("level = ?")
+        params.append(level.upper())
+    if source and source.lower() != "all":
+        clauses.append("source = ?")
+        params.append(source)
+    if job_id:
+        clauses.append("job_id = ?")
+        params.append(job_id)
+    if search:
+        like = f"%{search.strip()}%"
+        clauses.append("(message LIKE ? OR job_id LIKE ? OR source LIKE ?)")
+        params.extend([like, like, like])
+    if since_id:
+        clauses.append("row_id > ?")
+        params.append(since_id)
+    return (" WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+
+def _log_row_matches(
+    row: Dict[str, Any],
+    level: Optional[str],
+    source: Optional[str],
+    job_id: Optional[str],
+    search: Optional[str],
+    since_id: Optional[int],
+) -> bool:
+    if level and level.upper() != "ALL" and str(row.get("level") or "INFO").upper() != level.upper():
+        return False
+    if source and source.lower() != "all" and str(row.get("source") or "backend").lower() != source.lower():
+        return False
+    if job_id and str(row.get("job_id") or "") != job_id:
+        return False
+    if search:
+        needle = search.strip().lower()
+        haystack = " ".join(str(row.get(k) or "") for k in ("message", "job_id", "source")).lower()
+        if needle not in haystack:
+            return False
+    if since_id and int(row.get("row_id") or 0) <= since_id:
+        return False
+    return True
+
+
+def _cloud_log_rows(client, fetch_limit: int) -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    system_resp = (
+        client.table("system_logs")
+        .select("id,timestamp,level,source,message,job_id,metadata")
+        .order("id", desc=True)
+        .limit(fetch_limit)
+        .execute()
+    )
+    for row in system_resp.data or []:
+        meta = _parse_cloud_json(row.get("metadata"))
+        rows.append(
+            {
+                "row_id": int(row.get("id") or 0),
+                "timestamp": str(row.get("timestamp") or ""),
+                "level": str(row.get("level") or "INFO").upper(),
+                "source": str(row.get("source") or "backend"),
+                "message": str(row.get("message") or ""),
+                "job_id": row.get("job_id"),
+                "kind": "system",
+                "metadata": meta,
+            }
+        )
+
+    job_resp = (
+        client.table("job_logs")
+        .select("id,job_id,timestamp,level,message")
+        .order("id", desc=True)
+        .limit(fetch_limit)
+        .execute()
+    )
+    for row in job_resp.data or []:
+        rows.append(
+            {
+                "row_id": 1_000_000_000 + int(row.get("id") or 0),
+                "timestamp": str(row.get("timestamp") or ""),
+                "level": str(row.get("level") or "INFO").upper(),
+                "source": "scraper",
+                "message": str(row.get("message") or ""),
+                "job_id": row.get("job_id"),
+                "kind": "job",
+                "metadata": None,
+            }
+        )
+    return rows
+
+
+def get_all_logs_sync(
+    limit: int = 200,
+    offset: int = 0,
+    level: Optional[str] = None,
+    source: Optional[str] = None,
+    job_id: Optional[str] = None,
+    search: Optional[str] = None,
+    since_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Returns combined backend + scraper logs, newest first."""
+    client = _cloud_client()
+    if client:
+        try:
+            fetch_limit = min(max(limit + offset + 50, 500), 5000)
+            rows = _cloud_log_rows(client, fetch_limit)
+            filtered = [
+                r for r in rows
+                if _log_row_matches(r, level, source, job_id, search, since_id)
+            ]
+            filtered.sort(key=lambda r: (str(r.get("timestamp") or ""), int(r.get("row_id") or 0)), reverse=True)
+            return {"count": len(filtered), "logs": filtered[offset : offset + limit], "source": "supabase"}
+        except Exception as exc:
+            _cloud_error("log console read", exc)
+
+    union_sql = """
+        SELECT id AS row_id, timestamp, level, source, message, job_id, 'system' AS kind, metadata
+        FROM system_logs
+        UNION ALL
+        SELECT (1000000000 + id) AS row_id, timestamp, level, 'scraper' AS source,
+               message, job_id, 'job' AS kind, NULL AS metadata
+        FROM job_logs
+    """
+    where, params = _all_log_rows_where(level, source, job_id, search, since_id)
     try:
-        async with aiosqlite.connect(str(TEMP_DB_PATH)) as db:
-            db.row_factory = aiosqlite.Row
-            async with db.execute(
-                "SELECT id, job_id, timestamp, level, message FROM job_logs WHERE job_id = ? ORDER BY id ASC",
-                (job_id,),
-            ) as cursor:
-                rows = await cursor.fetchall()
-                return [dict(r) for r in rows]
+        with get_sync_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(f"SELECT COUNT(*) FROM ({union_sql}){where}", params)
+            total = int(cursor.fetchone()[0])
+            cursor.execute(
+                f"SELECT * FROM ({union_sql}){where} ORDER BY timestamp DESC, row_id DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            )
+            logs = []
+            for row in cursor.fetchall():
+                item = dict(row)
+                meta = item.pop("metadata", None)
+                item["metadata"] = _parse_cloud_json(meta) if meta else None
+                logs.append(item)
+            return {"count": total, "logs": logs, "source": "local_sqlite"}
     except Exception as e:
-        print(f"[TempStore] get_job_logs error: {e}")
+        print(f"[TempStore] get_all_logs_sync error: {e}")
+        return {"count": 0, "logs": [], "source": "local_sqlite"}
+
+
+def get_log_level_counts_sync() -> Dict[str, int]:
+    """Counts combined log rows per level for admin filter badges."""
+    client = _cloud_client()
+    if client:
+        try:
+            counts: Dict[str, int] = {}
+            for table in ("system_logs", "job_logs"):
+                resp = client.table(table).select("level").order("id", desc=True).limit(5000).execute()
+                for row in resp.data or []:
+                    key = str(row.get("level") or "INFO").upper()
+                    counts[key] = counts.get(key, 0) + 1
+            return counts
+        except Exception as exc:
+            _cloud_error("log level counts", exc)
+    union_sql = """
+        SELECT level FROM system_logs
+        UNION ALL
+        SELECT level FROM job_logs
+    """
+    try:
+        with get_sync_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(f"SELECT level, COUNT(*) FROM ({union_sql}) GROUP BY level")
+            return {str(row[0] or "INFO").upper(): int(row[1]) for row in cursor.fetchall()}
+    except Exception as e:
+        print(f"[TempStore] get_log_level_counts_sync error: {e}")
+        return {}
+
+
+def get_job_lead_audit_sync(limit: int = 30) -> List[Dict[str, Any]]:
+    """Compares job-reported lead totals with the number of rows actually stored."""
+    client = _cloud_client()
+    if client:
+        try:
+            resp = (
+                client.table("app_jobs")
+                .select(
+                    "job_id,prompt,status,target_leads,leads_scraped,created_at,completed_at,error_message"
+                )
+                .order("created_at", desc=True)
+                .limit(limit)
+                .execute()
+            )
+            jobs = resp.data or []
+            job_ids = [str(j.get("job_id") or "") for j in jobs if j.get("job_id")]
+            lead_counts: Dict[str, int] = {jid: 0 for jid in job_ids}
+            for chunk in _chunked(job_ids, 100):
+                lead_resp = client.table("app_leads").select("job_id").in_("job_id", chunk).limit(10000).execute()
+                for row in lead_resp.data or []:
+                    jid = str(row.get("job_id") or "")
+                    if jid in lead_counts:
+                        lead_counts[jid] += 1
+            result = []
+            for row in jobs:
+                jid = str(row.get("job_id") or "")
+                reported = int(row.get("leads_scraped") or 0)
+                stored = int(lead_counts.get(jid, 0))
+                result.append(
+                    {
+                        "job_id": jid,
+                        "prompt": row.get("prompt"),
+                        "status": row.get("status"),
+                        "target_leads": int(row.get("target_leads") or 0),
+                        "reported_leads": reported,
+                        "stored_leads": stored,
+                        "created_at": row.get("created_at"),
+                        "completed_at": row.get("completed_at"),
+                        "error_message": row.get("error_message"),
+                        "lead_match": reported == stored,
+                    }
+                )
+            return result
+        except Exception as exc:
+            _cloud_error("lead audit", exc)
+
+    try:
+        with get_sync_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT j.job_id, j.prompt, j.status, j.target_leads,
+                       j.leads_count AS reported_leads,
+                       (SELECT COUNT(*) FROM temp_leads WHERE job_id = j.job_id) AS stored_leads,
+                       j.created_at, j.completed_at, j.error_message
+                FROM active_jobs j
+                ORDER BY j.created_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            )
+            result = []
+            for row in cursor.fetchall():
+                item = dict(row)
+                reported = int(item.get("reported_leads") or 0)
+                stored = int(item.get("stored_leads") or 0)
+                item["lead_match"] = reported == stored
+                result.append(item)
+            return result
+    except Exception as e:
+        print(f"[TempStore] get_job_lead_audit_sync error: {e}")
         return []
 
 
+def get_sqlite_diagnostics_sync() -> Dict[str, Any]:
+    """Reports storage source of truth, Supabase table health and the local SQLite fallback."""
+    db_path = Path(TEMP_DB_PATH)
+    parent = db_path.parent
+    data: Dict[str, Any] = {
+        "path": str(db_path),
+        "parent": str(parent),
+        "exists": db_path.exists(),
+        "size_bytes": 0,
+        "wal_size_bytes": 0,
+        "shm_size_bytes": 0,
+        "writable": False,
+        "sqlite_version": sqlite3.sqlite_version,
+        "table_counts": {},
+        "error": None,
+        "runtime_store": "local_sqlite",
+        "cloud": {"available": False, "tables": {}, "error": None},
+    }
+    try:
+        if db_path.exists():
+            stat = db_path.stat()
+            data["size_bytes"] = int(stat.st_size)
+            data["last_modified_at"] = datetime.datetime.fromtimestamp(stat.st_mtime).isoformat()
+        wal = Path(str(db_path) + "-wal")
+        shm = Path(str(db_path) + "-shm")
+        data["wal_size_bytes"] = int(wal.stat().st_size) if wal.exists() else 0
+        data["shm_size_bytes"] = int(shm.stat().st_size) if shm.exists() else 0
+        parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=str(parent), prefix=".writetest_", delete=True) as probe:
+            probe.write(b"ok")
+            probe.flush()
+        data["writable"] = True
+        with get_sync_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+            tables = [r[0] for r in cursor.fetchall()]
+            for table in tables:
+                if table.startswith("sqlite_"):
+                    continue
+                try:
+                    cursor.execute(f"SELECT COUNT(*) FROM {table}")
+                    data["table_counts"][table] = int(cursor.fetchone()[0])
+                except Exception:
+                    continue
+            data["tables"] = tables
+    except Exception as e:
+        data["error"] = str(e)
+
+    client = _cloud_client()
+    if client:
+        data["runtime_store"] = "supabase"
+        data["cloud"]["available"] = True
+        cloud_errors = []
+        for table in ("app_jobs", "app_leads", "job_logs", "system_logs", "anonymous_quotas"):
+            try:
+                resp = client.table(table).select("*", count="exact").limit(1).execute()
+                data["cloud"]["tables"][table] = {
+                    "reachable": True,
+                    "count": int(getattr(resp, "count", 0) or 0),
+                }
+            except Exception as exc:
+                data["cloud"]["tables"][table] = {"reachable": False, "count": 0, "error": str(exc)[:300]}
+                cloud_errors.append(f"{table}: {exc}")
+        data["cloud"]["error"] = " | ".join(cloud_errors[:3]) or None
+    else:
+        data["cloud"]["error"] = "Supabase is not configured or unreachable; data is only in local SQLite."
+    return data
+
+
 def get_all_recent_jobs_sync(limit: int = 100) -> List[Dict[str, Any]]:
-    """Sync: Retrieves recent platform jobs from local SQLite cache."""
+    """Sync: Retrieves recent platform jobs from Supabase first, SQLite fallback second."""
+    client = _cloud_client()
+    if client:
+        try:
+            resp = (
+                client.table("app_jobs")
+                .select("*")
+                .order("created_at", desc=True)
+                .limit(limit)
+                .execute()
+            )
+            return [_cloud_job_to_local(dict(r)) for r in (resp.data or [])]
+        except Exception as exc:
+            _cloud_error("recent jobs read", exc)
     try:
         with get_sync_connection() as conn:
             cursor = conn.cursor()
@@ -569,8 +1213,7 @@ def get_all_recent_jobs_sync(limit: int = 100) -> List[Dict[str, Any]]:
                 """,
                 (limit,),
             )
-            rows = cursor.fetchall()
-            return [dict(r) for r in rows]
+            return [dict(r) for r in cursor.fetchall()]
     except Exception as e:
         print(f"[TempStore] get_all_recent_jobs_sync error: {e}")
         return []
@@ -578,6 +1221,21 @@ def get_all_recent_jobs_sync(limit: int = 100) -> List[Dict[str, Any]]:
 
 def get_job_sync(job_id: str) -> Optional[Dict[str, Any]]:
     """Retrieves active job record synchronously."""
+    client = _cloud_client()
+    if client:
+        try:
+            resp = (
+                client.table("app_jobs")
+                .select("*")
+                .eq("job_id", job_id)
+                .limit(1)
+                .execute()
+            )
+            if resp.data:
+                return _cloud_job_to_local(dict(resp.data[0]))
+            return None
+        except Exception as exc:
+            _cloud_error("job read", exc)
     with get_sync_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM active_jobs WHERE job_id = ?", (job_id,))
@@ -587,11 +1245,7 @@ def get_job_sync(job_id: str) -> Optional[Dict[str, Any]]:
 
 async def get_job(job_id: str) -> Optional[Dict[str, Any]]:
     """Async: Retrieves active job record."""
-    async with aiosqlite.connect(str(TEMP_DB_PATH)) as db:
-        db.row_factory = aiosqlite.Row
-        async with db.execute("SELECT * FROM active_jobs WHERE job_id = ?", (job_id,)) as cursor:
-            row = await cursor.fetchone()
-            return dict(row) if row else None
+    return await asyncio.to_thread(get_job_sync, job_id)
 
 
 # ============================================================================
@@ -600,109 +1254,88 @@ async def get_job(job_id: str) -> Optional[Dict[str, Any]]:
 
 def save_temp_leads_batch_sync(job_id: str, leads: List[Union[LeadItem, Dict[str, Any]]]) -> int:
     """
-    Saves a batch of leads to temp_leads table synchronously.
-    Uses INSERT OR IGNORE to guarantee deduplication on (job_id, place_id).
-    Updates leads_count on active_jobs.
-    Protected by _sync_db_lock to prevent database lock contention.
+    Saves a batch of leads to Supabase app_leads (primary) or local temp_leads.
+    Deduplicates on (job_id, place_id) and keeps app_jobs.leads_scraped in sync.
     Returns the number of newly added leads.
     """
     if not leads:
         return 0
 
-    records = []
+    records: List[Dict[str, Any]] = []
+    seen = set()
     for lead in leads:
-        if isinstance(lead, LeadItem):
-            pid = lead.place_id
-            lead_json = lead.model_dump_json()
-        elif isinstance(lead, dict):
-            pid = lead.get("place_id", "")
-            lead_json = json.dumps(lead, ensure_ascii=False)
-        else:
+        record = _lead_to_cloud(job_id, lead)
+        if not record or not record.get("place_id") or record["place_id"] in seen:
             continue
-        if pid:
-            records.append((job_id, pid, lead_json))
-
+        seen.add(record["place_id"])
+        records.append(record)
     if not records:
         return 0
 
+    client = _cloud_client()
+    if client:
+        try:
+            before_resp = client.table("app_leads").select("place_id").eq("job_id", job_id).limit(10000).execute()
+            count_before = len(before_resp.data or [])
+            for chunk in _chunked(records, 50):
+                client.table("app_leads").upsert(chunk, on_conflict="job_id,place_id").execute()
+            after_resp = client.table("app_leads").select("place_id").eq("job_id", job_id).limit(10000).execute()
+            count_after = len(after_resp.data or [])
+            client.table("app_jobs").update(
+                {"leads_scraped": count_after, "updated_at": _iso_now()}
+            ).eq("job_id", job_id).execute()
+            return max(0, count_after - count_before)
+        except Exception as exc:
+            _cloud_error("lead batch save", exc)
+
+    local_records = [
+        (job_id, r["place_id"], json.dumps(r["lead_json"], ensure_ascii=False))
+        for r in records
+    ]
     with _sync_db_lock:
         with get_sync_connection() as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT COUNT(*) FROM temp_leads WHERE job_id = ?", (job_id,))
             count_before = cursor.fetchone()[0]
-
             cursor.executemany(
                 """
                 INSERT INTO temp_leads (job_id, place_id, lead_json) VALUES (?, ?, ?)
                 ON CONFLICT(job_id, place_id) DO UPDATE SET lead_json = excluded.lead_json
                 """,
-                records,
+                local_records,
             )
-
             cursor.execute("SELECT COUNT(*) FROM temp_leads WHERE job_id = ?", (job_id,))
             count_after = cursor.fetchone()[0]
-
             cursor.execute("UPDATE active_jobs SET leads_count = ? WHERE job_id = ?", (count_after, job_id))
             conn.commit()
-
             return max(0, count_after - count_before)
 
 
 async def save_temp_leads_batch(job_id: str, leads: List[Union[LeadItem, Dict[str, Any]]]) -> int:
-    """
-    Async: Saves a batch of leads to temp_leads table.
-    Protected by _async_db_lock to prevent database lock contention.
-    Returns the number of newly added leads.
-    """
-    if not leads:
-        return 0
-
-    records = []
-    for lead in leads:
-        if isinstance(lead, LeadItem):
-            pid = lead.place_id
-            lead_json = lead.model_dump_json()
-        elif isinstance(lead, dict):
-            pid = lead.get("place_id", "")
-            lead_json = json.dumps(lead, ensure_ascii=False)
-        else:
-            continue
-        if pid:
-            records.append((job_id, pid, lead_json))
-
-    if not records:
-        return 0
-
-    async with _async_db_lock:
-        async with aiosqlite.connect(str(TEMP_DB_PATH), timeout=30.0) as db:
-            await db.execute("PRAGMA busy_timeout=30000;")
-            async with db.execute("SELECT COUNT(*) FROM temp_leads WHERE job_id = ?", (job_id,)) as c:
-                row = await c.fetchone()
-                count_before = row[0] if row else 0
-
-            await db.executemany(
-                """
-                INSERT INTO temp_leads (job_id, place_id, lead_json) VALUES (?, ?, ?)
-                ON CONFLICT(job_id, place_id) DO UPDATE SET lead_json = excluded.lead_json
-                """,
-                records,
-            )
-
-            async with db.execute("SELECT COUNT(*) FROM temp_leads WHERE job_id = ?", (job_id,)) as c:
-                row = await c.fetchone()
-                count_after = row[0] if row else 0
-
-            await db.execute("UPDATE active_jobs SET leads_count = ? WHERE job_id = ?", (count_after, job_id))
-            await db.commit()
-
-            return max(0, count_after - count_before)
+    """Async: Saves a batch of leads to the active runtime store."""
+    return await asyncio.to_thread(save_temp_leads_batch_sync, job_id, leads)
 
 
 def delete_temp_lead_sync(job_id: str, place_id: str) -> None:
-    """
-    Sync: Deletes a single lead from temp_leads (used when replacing a duplicate listing with a higher-review one).
-    Updates active_jobs leads_count.
-    """
+    """Sync: Deletes one lead and keeps the job lead count accurate."""
+    client = _cloud_client()
+    if client:
+        try:
+            (
+                client.table("app_leads")
+                .delete()
+                .eq("job_id", job_id)
+                .eq("place_id", place_id)
+                .execute()
+            )
+            remaining = client.table("app_leads").select("place_id", count="exact").eq("job_id", job_id).limit(1).execute()
+            new_count = int(getattr(remaining, "count", 0) or 0)
+            client.table("app_jobs").update(
+                {"leads_scraped": new_count, "updated_at": _iso_now()}
+            ).eq("job_id", job_id).execute()
+            return
+        except Exception as exc:
+            _cloud_error("lead delete", exc)
     with _sync_db_lock:
         with get_sync_connection() as conn:
             cursor = conn.cursor()
@@ -714,29 +1347,36 @@ def delete_temp_lead_sync(job_id: str, place_id: str) -> None:
 
 
 async def delete_temp_lead(job_id: str, place_id: str) -> None:
-    """
-    Async: Deletes a single lead from temp_leads (used when replacing a duplicate listing with a higher-review one).
-    Updates active_jobs leads_count.
-    """
-    async with _async_db_lock:
-        async with aiosqlite.connect(str(TEMP_DB_PATH), timeout=30.0) as db:
-            await db.execute("PRAGMA busy_timeout=30000;")
-            await db.execute("DELETE FROM temp_leads WHERE job_id = ? AND place_id = ?", (job_id, place_id))
-            async with db.execute("SELECT COUNT(*) FROM temp_leads WHERE job_id = ?", (job_id,)) as cursor:
-                row = await cursor.fetchone()
-                new_count = row[0] if row else 0
-            await db.execute("UPDATE active_jobs SET leads_count = ? WHERE job_id = ?", (new_count, job_id))
-            await db.commit()
+    """Async: Deletes one lead and keeps the job lead count accurate."""
+    await asyncio.to_thread(delete_temp_lead_sync, job_id, place_id)
 
 
 def get_temp_leads_sync(job_id: str) -> List[LeadItem]:
     """Retrieves all LeadItem objects for a job synchronously."""
+    client = _cloud_client()
+    if client:
+        try:
+            resp = (
+                client.table("app_leads")
+                .select("lead_json,place_id")
+                .eq("job_id", job_id)
+                .order("id", desc=False)
+                .limit(2000)
+                .execute()
+            )
+            leads = []
+            for row in resp.data or []:
+                lead = _lead_from_cloud(row)
+                if lead:
+                    leads.append(lead)
+            return leads
+        except Exception as exc:
+            _cloud_error("lead read", exc)
     with get_sync_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT lead_json FROM temp_leads WHERE job_id = ? ORDER BY id ASC", (job_id,))
-        rows = cursor.fetchall()
         leads: List[LeadItem] = []
-        for row in rows:
+        for row in cursor.fetchall():
             try:
                 leads.append(LeadItem.model_validate_json(row["lead_json"]))
             except Exception:
@@ -746,34 +1386,34 @@ def get_temp_leads_sync(job_id: str) -> List[LeadItem]:
 
 async def get_temp_leads(job_id: str) -> List[LeadItem]:
     """Async: Retrieves all LeadItem objects for a job."""
-    async with aiosqlite.connect(str(TEMP_DB_PATH)) as db:
-        db.row_factory = aiosqlite.Row
-        async with db.execute("SELECT lead_json FROM temp_leads WHERE job_id = ? ORDER BY id ASC", (job_id,)) as cursor:
-            rows = await cursor.fetchall()
-            leads: List[LeadItem] = []
-            for row in rows:
-                try:
-                    leads.append(LeadItem.model_validate_json(row["lead_json"]))
-                except Exception:
-                    continue
-            return leads
+    return await asyncio.to_thread(get_temp_leads_sync, job_id)
 
 
 def get_temp_leads_count_sync(job_id: str) -> int:
-    """Returns the total number of leads stored in temp buffer for a job."""
+    """Returns the total number of leads stored for a job."""
+    client = _cloud_client()
+    if client:
+        try:
+            resp = (
+                client.table("app_leads")
+                .select("place_id", count="exact")
+                .eq("job_id", job_id)
+                .limit(1)
+                .execute()
+            )
+            return int(getattr(resp, "count", 0) or 0)
+        except Exception as exc:
+            _cloud_error("lead count", exc)
     with get_sync_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT COUNT(*) FROM temp_leads WHERE job_id = ?", (job_id,))
         row = cursor.fetchone()
-        return row[0] if row else 0
+        return int(row[0] or 0) if row else 0
 
 
 async def get_temp_leads_count(job_id: str) -> int:
-    """Async: Returns the total number of leads stored in temp buffer for a job."""
-    async with aiosqlite.connect(str(TEMP_DB_PATH)) as db:
-        async with db.execute("SELECT COUNT(*) FROM temp_leads WHERE job_id = ?", (job_id,)) as cursor:
-            row = await cursor.fetchone()
-            return row[0] if row else 0
+    """Async: Returns the total number of leads stored for a job."""
+    return await asyncio.to_thread(get_temp_leads_count_sync, job_id)
 
 
 # ============================================================================
@@ -782,10 +1422,32 @@ async def get_temp_leads_count(job_id: str) -> int:
 
 def cleanup_old_temp_data_sync(hours: int = 24) -> int:
     """
-    Deletes anonymous jobs and their associated temp leads older than the given hours.
+    Deletes anonymous jobs and their associated leads older than the given hours.
     Preserves verified user records if any were linked.
     """
-    threshold = (datetime.datetime.utcnow() - datetime.timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
+    threshold = (
+        datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)
+    ).isoformat()
+    client = _cloud_client()
+    if client:
+        try:
+            resp = (
+                client.table("app_jobs")
+                .select("job_id")
+                .eq("is_authenticated", False)
+                .lt("created_at", threshold)
+                .limit(1000)
+                .execute()
+            )
+            old_jobs = [str(r.get("job_id") or "") for r in (resp.data or []) if r.get("job_id")]
+            for chunk in _chunked(old_jobs, 100):
+                client.table("app_leads").delete().in_("job_id", chunk).execute()
+                client.table("job_logs").delete().in_("job_id", chunk).execute()
+                client.table("app_jobs").delete().in_("job_id", chunk).execute()
+            return len(old_jobs)
+        except Exception as exc:
+            _cloud_error("old job cleanup", exc)
+    local_threshold = (datetime.datetime.utcnow() - datetime.timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
     with _sync_db_lock:
         with get_sync_connection() as conn:
             cursor = conn.cursor()
@@ -795,7 +1457,7 @@ def cleanup_old_temp_data_sync(hours: int = 24) -> int:
                 SELECT job_id FROM active_jobs
                 WHERE is_authenticated = 0 AND created_at < ?
                 """,
-                (threshold,),
+                (local_threshold,),
             )
             old_jobs = [row[0] for row in cursor.fetchall()]
             if not old_jobs:
