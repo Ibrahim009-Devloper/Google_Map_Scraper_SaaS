@@ -68,9 +68,10 @@ async function loadUsers() {
   els.userCount.textContent = users.length;
   els.usersTable.innerHTML = users.map(u => `
     <tr>
-      <td class="px-3 py-2">${u.email || u.id || ""}</td>
-      <td class="px-3 py-2">${u.role || "user"}</td>
-      <td class="px-3 py-2">${u.plan?.name || u.plan_id || "default"}</td>
+      <td class="px-3 py-2">${u.id || ""}</td>
+      <td class="px-3 py-2">${u.email || ""}</td>
+      <td class="px-3 py-2">${u.approved ? "Yes" : "No"}</td>
+      <td class="px-3 py-2">${u.daily_limit || 200}</td>
     </tr>
   `).join("");
 }

@@ -1032,7 +1032,7 @@ async def get_admin_users_list(
     """
     sb_client = supabase_db.get_supabase_client()
     security.require_admin_user(authorization, supabase_client=sb_client)
-    users = supabase_db.get_admin_users(limit=limit)
+    users = security.list_local_users()
     return {"count": len(users), "users": users}
 
 
@@ -1099,13 +1099,7 @@ async def get_admin_all_jobs(
     """
     sb_client = supabase_db.get_supabase_client()
     security.require_admin_user(authorization, supabase_client=sb_client)
-    jobs = supabase_db.get_admin_jobs(
-        limit=limit,
-        search=search,
-        status=status,
-        errors_only=errors_only,
-        user_type=user_type,
-    )
+    jobs = temp_store.get_all_recent_jobs_sync(limit=limit)
     return {"count": len(jobs), "jobs": jobs}
 
 
