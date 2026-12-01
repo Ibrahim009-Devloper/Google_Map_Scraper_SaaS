@@ -12,6 +12,8 @@ import math
 import time
 import datetime
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Dict, Any, Optional, Callable
 
 # Ensure Windows stdout never crashes on international characters
@@ -37,9 +39,10 @@ def safe_print(*args, **kwargs):
             pass
 
 from config import LEADS_DIR, ANONYMOUS_LEAD_LIMIT
+from proxy_manager import get_proxy_manager
 from agent.schemas import ActionPlan, LeadItem
 from agent.cleaner import clean_lead_item
-from agent.gmaps_client import fetch_all_pages_for_location
+from agent.gmaps_client import search_gmaps_sublocation
 from agent.web_enricher import enrich_leads_concurrently
 from backend.temp_store import (
     init_db_sync,
@@ -377,6 +380,23 @@ def run_pipeline(
     email_to_lead_idx: Dict[str, int] = {}
     job_status = "running"
     start_time = time.time()
+    state_lock = threading.RLock()
+    claimed_location_lock = threading.Lock()
+    claimed_location_keys: set = set()
+
+    def try_claim_location_task(sub_loc: Any, keyword: str) -> bool:
+        """Atomically claims a (area_name, lat, lon, keyword) task so no pair is ever scraped twice."""
+        key = (
+            str(getattr(sub_loc, "area_name", "") or "").strip().lower(),
+            round(float(sub_loc.lat), 4),
+            round(float(sub_loc.lon), 4),
+            str(keyword or "").strip().lower(),
+        )
+        with claimed_location_lock:
+            if key in claimed_location_keys:
+                return False
+            claimed_location_keys.add(key)
+            return True
 
     def pipeline_log(msg: str, level: str = "INFO") -> None:
         print(msg, flush=True)
@@ -386,43 +406,51 @@ def run_pipeline(
             except Exception:
                 pass
 
-    total_tasks = len(plan.sub_locations) * len(plan.keywords)
+    exec_plan = get_proxy_manager().get_execution_plan(desired_workers=10)
+    max_subloc_workers = max(1, int(exec_plan.get("active_workers", 3)))
+    exec_mode = exec_plan.get("mode", "direct")
+    usable_proxies = exec_plan.get("healthy_proxies", 0)
+
+    initial_tasks: List[tuple] = []
+    for sub_loc in plan.sub_locations:
+        for keyword in plan.keywords:
+            if try_claim_location_task(sub_loc, keyword):
+                initial_tasks.append((sub_loc, keyword))
+
+    total_tasks = len(initial_tasks)
     completed_tasks = 0
 
-    pipeline_log(f"[Pipeline] Starting scrape for {len(plan.sub_locations)} sub-locations and {len(plan.keywords)} keywords ({total_tasks} total searches). Target: {effective_limit or 'Unlimited'} leads.", "INFO")
+    pipeline_log(
+        f"[Pipeline] Starting parallel scrape (mode={exec_mode}, workers={max_subloc_workers}, "
+        f"usable_proxies={usable_proxies}) for {len(plan.sub_locations)} sub-locations and "
+        f"{len(plan.keywords)} keywords ({total_tasks} unique searches). Target: {effective_limit or 'Unlimited'} leads.",
+        "INFO",
+    )
 
     pending_db_leads: List[LeadItem] = []
-    current_sub_loc: Optional[Any] = None
 
     def flush_pending_db_leads() -> None:
         nonlocal pending_db_leads
-        if not pending_db_leads or not job_id:
-            return
-        batch_to_save = pending_db_leads
-        pending_db_leads = []
-        save_temp_leads_batch_sync(job_id, batch_to_save)
-        update_job_sync(job_id, leads_count=len(filtered_leads))
-        if session_owner and not is_authenticated:
-            increment_anonymous_quota_sync(session_owner, len(batch_to_save))
+        with state_lock:
+            if not pending_db_leads or not job_id:
+                return
+            batch_to_save = pending_db_leads
+            pending_db_leads = []
+            leads_count_snapshot = len(filtered_leads)
+            save_temp_leads_batch_sync(job_id, batch_to_save)
+            update_job_sync(job_id, leads_count=leads_count_snapshot)
+            if session_owner and not is_authenticated:
+                increment_anonymous_quota_sync(session_owner, len(batch_to_save))
 
     # Helper: Clean, filter, commit in batches to SQLite, and stream live to user
     def save_and_stream_lead(lead: LeadItem) -> bool:
         nonlocal filtered_leads, job_status
 
         if stop_event and stop_event.is_set():
-            job_status = "stopped"
-            flush_pending_db_leads()
-            return False
-
-        # Strictly enforce target leads limit
-        if effective_limit and len(filtered_leads) >= effective_limit:
-            if plan.target_leads and len(filtered_leads) >= plan.target_leads and effective_limit == plan.target_leads:
-                job_status = "completed"
-            else:
-                job_status = "limit_reached"
-            flush_pending_db_leads()
-            if stop_event and hasattr(stop_event, "set"):
-                stop_event.set()
+            with state_lock:
+                if job_status == "running":
+                    job_status = "stopped"
+                flush_pending_db_leads()
             return False
 
         # Professional formatting and cleaning pass on lead
@@ -434,203 +462,212 @@ def run_pipeline(
                 print(f"    -> [Filter Skip: No Email] '{cleaned_lead.name}' has no verified public email. Continuing search...", flush=True)
                 return False
 
-        # Multi-Key Deduplication: normalized phone and email checks
         p_key = normalize_phone_key(cleaned_lead.phone)
         e_keys = [normalize_email_key(em) for em in cleaned_lead.emails if normalize_email_key(em)]
 
-        matched_idx = None
-        dup_field = ""
+        batch_callback_lead: Optional[LeadItem] = None
+        result_flag = True
 
-        if p_key and p_key in phone_to_lead_idx:
-            matched_idx = phone_to_lead_idx[p_key]
-            dup_field = f"phone '{cleaned_lead.phone}'"
-        elif e_keys:
-            for ek in e_keys:
-                if ek in email_to_lead_idx:
-                    matched_idx = email_to_lead_idx[ek]
-                    dup_field = f"email '{ek}'"
-                    break
+        with state_lock:
+            if stop_event and stop_event.is_set():
+                if job_status == "running":
+                    job_status = "stopped"
+                flush_pending_db_leads()
+                return False
 
-        if matched_idx is not None and matched_idx < len(filtered_leads):
-            existing_lead = filtered_leads[matched_idx]
-            existing_reviews = existing_lead.reviews_count or 0
-            new_reviews = cleaned_lead.reviews_count or 0
+            # Strictly enforce target leads limit
+            if effective_limit and len(filtered_leads) >= effective_limit:
+                if plan.target_leads and len(filtered_leads) >= plan.target_leads and effective_limit == plan.target_leads:
+                    job_status = "completed"
+                else:
+                    job_status = "limit_reached"
+                flush_pending_db_leads()
+                if stop_event and hasattr(stop_event, "set"):
+                    stop_event.set()
+                return False
 
-            if new_reviews > existing_reviews:
-                # Upgraded listing with higher review count replaces earlier lower-review duplicate
-                print(
-                    f"    -> [Deduplication Upgrade] Replacing '{existing_lead.name}' ({existing_reviews} reviews) with "
-                    f"'{cleaned_lead.name}' ({new_reviews} reviews) sharing {dup_field}.",
-                    flush=True
-                )
-                if job_id and existing_lead.place_id != cleaned_lead.place_id:
-                    try:
-                        delete_temp_lead_sync(job_id, existing_lead.place_id)
-                    except Exception:
-                        pass
+            # Multi-Key Deduplication: normalized phone and email checks
+            matched_idx = None
+            dup_field = ""
 
-                # Clear old mappings
-                old_p = normalize_phone_key(existing_lead.phone)
-                if old_p and old_p in phone_to_lead_idx:
-                    del phone_to_lead_idx[old_p]
-                for old_e in existing_lead.emails:
-                    old_ek = normalize_email_key(old_e)
-                    if old_ek and old_ek in email_to_lead_idx:
-                        del email_to_lead_idx[old_ek]
-
-                # Update in filtered_leads
-                filtered_leads[matched_idx] = cleaned_lead
-
-                # Register new mappings
-                if p_key:
-                    phone_to_lead_idx[p_key] = matched_idx
+            if p_key and p_key in phone_to_lead_idx:
+                matched_idx = phone_to_lead_idx[p_key]
+                dup_field = f"phone '{cleaned_lead.phone}'"
+            elif e_keys:
                 for ek in e_keys:
-                    email_to_lead_idx[ek] = matched_idx
+                    if ek in email_to_lead_idx:
+                        matched_idx = email_to_lead_idx[ek]
+                        dup_field = f"email '{ek}'"
+                        break
 
+            if matched_idx is not None and matched_idx < len(filtered_leads):
+                existing_lead = filtered_leads[matched_idx]
+                existing_reviews = existing_lead.reviews_count or 0
+                new_reviews = cleaned_lead.reviews_count or 0
+
+                if new_reviews > existing_reviews:
+                    # Upgraded listing with higher review count replaces earlier lower-review duplicate
+                    print(
+                        f"    -> [Deduplication Upgrade] Replacing '{existing_lead.name}' ({existing_reviews} reviews) with "
+                        f"'{cleaned_lead.name}' ({new_reviews} reviews) sharing {dup_field}.",
+                        flush=True,
+                    )
+                    if job_id and existing_lead.place_id != cleaned_lead.place_id:
+                        try:
+                            delete_temp_lead_sync(job_id, existing_lead.place_id)
+                        except Exception:
+                            pass
+
+                    # Clear old mappings
+                    old_p = normalize_phone_key(existing_lead.phone)
+                    if old_p and old_p in phone_to_lead_idx:
+                        del phone_to_lead_idx[old_p]
+                    for old_e in existing_lead.emails:
+                        old_ek = normalize_email_key(old_e)
+                        if old_ek and old_ek in email_to_lead_idx:
+                            del email_to_lead_idx[old_ek]
+
+                    # Update in filtered_leads
+                    filtered_leads[matched_idx] = cleaned_lead
+
+                    # Register new mappings
+                    if p_key:
+                        phone_to_lead_idx[p_key] = matched_idx
+                    for ek in e_keys:
+                        email_to_lead_idx[ek] = matched_idx
+
+                    if job_id:
+                        pending_db_leads.append(cleaned_lead)
+                        flush_pending_db_leads()
+                        batch_callback_lead = cleaned_lead
+                    result_flag = True
+                else:
+                    # Existing listing has equal or more reviews: skip duplicate to protect outreach
+                    print(
+                        f"    -> [Filter Skip: Duplicate Contact] '{cleaned_lead.name}' ({new_reviews} reviews) shares {dup_field} "
+                        f"with existing lead '{existing_lead.name}' ({existing_reviews} reviews). Skipping.",
+                        flush=True,
+                    )
+                    return False
+            else:
+                # If not a duplicate, add to qualified list
+                target_idx = len(filtered_leads)
+                filtered_leads.append(cleaned_lead)
+                if p_key:
+                    phone_to_lead_idx[p_key] = target_idx
+                for ek in e_keys:
+                    email_to_lead_idx[ek] = target_idx
+
+                # Instant real-time streaming: flush each lead immediately to SQLite so the UI displays it without delay
                 if job_id:
                     pending_db_leads.append(cleaned_lead)
                     flush_pending_db_leads()
-                    if on_batch:
-                        try:
-                            on_batch(job_id, [cleaned_lead])
-                        except Exception as cb_err:
-                            print(f"[Warning] on_batch callback error: {cb_err}")
-                return True
-            else:
-                # Existing listing has equal or more reviews: skip duplicate to protect outreach
-                print(
-                    f"    -> [Filter Skip: Duplicate Contact] '{cleaned_lead.name}' ({new_reviews} reviews) shares {dup_field} "
-                    f"with existing lead '{existing_lead.name}' ({existing_reviews} reviews). Skipping.",
-                    flush=True
-                )
-                return False
+                    batch_callback_lead = cleaned_lead
 
-        # If not a duplicate, add to qualified list
-        target_idx = len(filtered_leads)
-        filtered_leads.append(cleaned_lead)
-        if p_key:
-            phone_to_lead_idx[p_key] = target_idx
-        for ek in e_keys:
-            email_to_lead_idx[ek] = target_idx
+                email_str = f" | Email: {cleaned_lead.emails[0]}" if cleaned_lead.emails else ""
+                safe_print(f"    [+1 Lead Harvested] #{len(filtered_leads)} '{cleaned_lead.name}' ({cleaned_lead.website_status}){email_str}", flush=True)
 
-        # Instant real-time streaming: flush each lead immediately to SQLite so the UI displays it without delay
-        if job_id:
-            pending_db_leads.append(cleaned_lead)
-            flush_pending_db_leads()
+                # Check quota limit or user requested target
+                if effective_limit and len(filtered_leads) >= effective_limit:
+                    flush_pending_db_leads()
+                    if plan.target_leads and len(filtered_leads) >= plan.target_leads and effective_limit == plan.target_leads:
+                        print(f"[Target] Achieved requested target ({len(filtered_leads)}/{plan.target_leads} leads). Stopping dynamic loop.", flush=True)
+                        job_status = "completed"
+                    else:
+                        print(f"[Quota] Reached lead limit ({len(filtered_leads)}/{effective_limit}). Stopping early.", flush=True)
+                        job_status = "limit_reached"
+                    if stop_event and hasattr(stop_event, "set"):
+                        stop_event.set()
+                    result_flag = False
+                else:
+                    result_flag = True
 
-            if on_batch:
-                try:
-                    on_batch(job_id, [cleaned_lead])
-                except Exception as cb_err:
-                    print(f"[Warning] on_batch callback error: {cb_err}")
+        if job_id and batch_callback_lead is not None and on_batch:
+            try:
+                on_batch(job_id, [batch_callback_lead])
+            except Exception as cb_err:
+                print(f"[Warning] on_batch callback error: {cb_err}")
 
-        email_str = f" | Email: {cleaned_lead.emails[0]}" if cleaned_lead.emails else ""
-        safe_print(f"    [+1 Lead Harvested] #{len(filtered_leads)} '{cleaned_lead.name}' ({cleaned_lead.website_status}){email_str}", flush=True)
-
-        # Check quota limit or user requested target
-        if effective_limit and len(filtered_leads) >= effective_limit:
-            flush_pending_db_leads()
-            if plan.target_leads and len(filtered_leads) >= plan.target_leads and effective_limit == plan.target_leads:
-                print(f"[Target] Achieved requested target ({len(filtered_leads)}/{plan.target_leads} leads). Stopping dynamic loop.", flush=True)
-                job_status = "completed"
-            else:
-                print(f"[Quota] Reached lead limit ({len(filtered_leads)}/{effective_limit}). Stopping early.", flush=True)
-                job_status = "limit_reached"
-            if stop_event and hasattr(stop_event, "set"):
-                stop_event.set()
-            return False
-
-        return True
+        return result_flag
 
     # Page callback for real-time saving, filtering, and quota tracking
-    def handle_page_leads(new_raw_leads: List[LeadItem]):
+    def handle_page_leads(new_raw_leads: List[LeadItem], sub_loc: Optional[Any] = None):
         nonlocal all_raw_leads, filtered_leads, job_status
 
-        if stop_event and stop_event.is_set():
-            job_status = "stopped"
-            return
-
-        if effective_limit and len(filtered_leads) >= effective_limit:
-            return
-
         batch_candidates: List[LeadItem] = []
-        for lead in new_raw_leads:
-            if lead.place_id not in seen_place_ids:
-                seen_place_ids.add(lead.place_id)
+        batch_default_city: Optional[str] = None
 
-                # Geo-sanity guard: reject wrong-continent remote pins > 250 km from searched sub-location
-                if (
-                    current_sub_loc is not None
-                    and lead.lat is not None
-                    and lead.lon is not None
-                    and math.isfinite(current_sub_loc.lat)
-                    and math.isfinite(current_sub_loc.lon)
-                    and haversine_km(current_sub_loc.lat, current_sub_loc.lon, lead.lat, lead.lon) > 250.0
-                ):
-                    continue
+        with state_lock:
+            if stop_event and stop_event.is_set():
+                if job_status == "running":
+                    job_status = "stopped"
+                return
 
-                # Skip non-business pins early (landmarks, city centers, .gov, .edu)
-                if is_non_business_pin(lead):
-                    continue
+            if effective_limit and len(filtered_leads) >= effective_limit:
+                return
 
-                # Pre-filter by phone if listing already exists with equal or more reviews
-                p_key = normalize_phone_key(lead.phone)
-                if p_key and p_key in phone_to_lead_idx:
-                    existing_lead = filtered_leads[phone_to_lead_idx[p_key]]
-                    if (lead.reviews_count or 0) <= (existing_lead.reviews_count or 0):
+            for lead in new_raw_leads:
+                if lead.place_id not in seen_place_ids:
+                    seen_place_ids.add(lead.place_id)
+
+                    # Geo-sanity guard: reject wrong-continent remote pins > 250 km from searched sub-location
+                    if (
+                        sub_loc is not None
+                        and lead.lat is not None
+                        and lead.lon is not None
+                        and math.isfinite(sub_loc.lat)
+                        and math.isfinite(sub_loc.lon)
+                        and haversine_km(sub_loc.lat, sub_loc.lon, lead.lat, lead.lon) > 250.0
+                    ):
                         continue
 
-                # Domain Deduplication: If lead has own website, check if domain was already seen
-                if lead.website_status == "Has Own Website" and lead.website_url:
-                    try:
-                        from backend.seo_audit.auditor import extract_root_domain
-                    except Exception:
-                        from urllib.parse import urlsplit
-                        def extract_root_domain(url):
-                            if not url:
-                                return ""
-                            clean = url.strip().lower()
-                            if not clean.startswith(("http://", "https://")):
-                                clean = "https://" + clean
-                            try:
-                                domain = urlsplit(clean).netloc.replace("www.", "").strip()
-                                if ":" in domain:
-                                    domain = domain.split(":")[0]
-                                return domain
-                            except Exception:
-                                return ""
-                    root_dom = extract_root_domain(lead.website_url)
-                    if root_dom:
-                        if root_dom in seen_root_domains:
-                            # Skip duplicate practitioner or duplicate business on same root domain
-                            continue
-                        seen_root_domains.add(root_dom)
+                    # Skip non-business pins early (landmarks, city centers, .gov, .edu)
+                    if is_non_business_pin(lead):
+                        continue
 
-                all_raw_leads.append(lead)
-                if filter_lead(lead, plan):
-                    batch_candidates.append(lead)
+                    # Pre-filter by phone if listing already exists with equal or more reviews
+                    p_key = normalize_phone_key(lead.phone)
+                    if p_key and p_key in phone_to_lead_idx:
+                        idx_match = phone_to_lead_idx[p_key]
+                        if idx_match < len(filtered_leads):
+                            existing_lead = filtered_leads[idx_match]
+                            if (lead.reviews_count or 0) <= (existing_lead.reviews_count or 0):
+                                continue
 
-        if not batch_candidates:
-            return
+                    # Domain Deduplication: If lead has own website, check if domain was already seen
+                    if lead.website_status == "Has Own Website" and lead.website_url:
+                        try:
+                            from backend.seo_audit.auditor import extract_root_domain
+                        except Exception:
+                            from urllib.parse import urlsplit
+                            def extract_root_domain(url):
+                                if not url:
+                                    return ""
+                                clean = url.strip().lower()
+                                if not clean.startswith(("http://", "https://")):
+                                    clean = "https://" + clean
+                                try:
+                                    domain = urlsplit(clean).netloc.replace("www.", "").strip()
+                                    if ":" in domain:
+                                        domain = domain.split(":")[0]
+                                    return domain
+                                except Exception:
+                                    return ""
+                        root_dom = extract_root_domain(lead.website_url)
+                        if root_dom:
+                            if root_dom in seen_root_domains:
+                                # Skip duplicate practitioner or duplicate business on same root domain
+                                continue
+                            seen_root_domains.add(root_dom)
 
-        # 1. IMMEDIATE WEBSITE DEEP SCRAPING (1-by-1 real-time streaming)
-        if plan.enrichment.enabled and any(l.website_status == "Has Own Website" and l.website_url for l in batch_candidates):
-            enrichable = [l for l in batch_candidates if l.website_status == "Has Own Website" and l.website_url]
-            non_enrichable = [l for l in batch_candidates if l.website_status != "Has Own Website" or not l.website_url]
+                    all_raw_leads.append(lead)
+                    if filter_lead(lead, plan):
+                        batch_candidates.append(lead)
 
-            # Stream non-website leads immediately if verified email is not required
-            for lead in non_enrichable:
-                if stop_event and stop_event.is_set():
-                    break
-                save_and_stream_lead(lead)
+            if not batch_candidates:
+                return
 
-            # Deep scrape company websites with concurrent streaming callback
-            if enrichable and not (stop_event and stop_event.is_set()):
-                print(f"    -> [Website Scraper] Deep scraping {len(enrichable)} websites for verified emails & contact info...", flush=True)
-                if job_id:
-                    update_job_sync(job_id, current_area=f"Deep scraping {len(enrichable)} websites for emails & contact info...")
-
-                # Determine dataset's default_search_city (mode of non-empty addresses) or from search sub-location
+            if plan.enrichment.enabled and any(l.website_status == "Has Own Website" and l.website_url for l in batch_candidates):
                 from collections import Counter
                 city_counts = Counter()
                 for l in all_raw_leads:
@@ -651,6 +688,23 @@ def run_pipeline(
                             batch_default_city = parts[0]
                             break
 
+        # 1. IMMEDIATE WEBSITE DEEP SCRAPING (1-by-1 real-time streaming)
+        if plan.enrichment.enabled and any(l.website_status == "Has Own Website" and l.website_url for l in batch_candidates):
+            enrichable = [l for l in batch_candidates if l.website_status == "Has Own Website" and l.website_url]
+            non_enrichable = [l for l in batch_candidates if l.website_status != "Has Own Website" or not l.website_url]
+
+            # Stream non-website leads immediately if verified email is not required
+            for lead in non_enrichable:
+                if stop_event and stop_event.is_set():
+                    break
+                save_and_stream_lead(lead)
+
+            # Deep scrape company websites with concurrent streaming callback
+            if enrichable and not (stop_event and stop_event.is_set()):
+                print(f"    -> [Website Scraper] Deep scraping {len(enrichable)} websites for verified emails & contact info...", flush=True)
+                if job_id:
+                    update_job_sync(job_id, current_area=f"Deep scraping {len(enrichable)} websites for emails & contact info...")
+
                 enrich_leads_concurrently(
                     enrichable,
                     country_code=plan.country_code,
@@ -670,51 +724,81 @@ def run_pipeline(
                     break
                 save_and_stream_lead(lead)
 
-    # Step 1: Scrape all locations and keywords
-    for sub_loc in plan.sub_locations:
+    def run_subloc_task(idx: int, sub_loc: Any, keyword: str, is_expansion: bool = False) -> None:
+        nonlocal completed_tasks, job_status
         if stop_event and stop_event.is_set():
-            if job_status == "running":
-                job_status = "stopped"
-            break
-        if job_status in ("limit_reached", "completed"):
-            break
-
-        for keyword in plan.keywords:
-            if stop_event and stop_event.is_set():
+            with state_lock:
                 if job_status == "running":
                     job_status = "stopped"
-                break
-            if job_status in ("limit_reached", "completed"):
-                break
+            return
+        with state_lock:
+            if job_status in ("limit_reached", "completed", "stopped"):
+                return
+            if effective_limit and len(filtered_leads) >= effective_limit:
+                return
+            leads_snapshot = len(filtered_leads)
 
+        search_desc = f"'{keyword}' in {sub_loc.area_name}"
+        prefix = "(Expansion) " if is_expansion else ""
+        if job_id:
+            update_job_sync(job_id, current_area=search_desc, leads_count=leads_snapshot)
+
+        search_gmaps_sublocation(
+            keyword=keyword,
+            area_name=sub_loc.area_name,
+            lat=sub_loc.lat,
+            lon=sub_loc.lon,
+            radius=sub_loc.radius,
+            max_pages=plan.filters.max_pages_per_search,
+            gl=plan.country_code,
+            hl=plan.language,
+            stop_event=stop_event,
+            on_page_leads=lambda page_leads, sl=sub_loc: handle_page_leads(page_leads, sub_loc=sl),
+            job_id=job_id,
+            worker_id=idx,
+        )
+
+        with state_lock:
             completed_tasks += 1
-            search_desc = f"'{keyword}' in {sub_loc.area_name}"
-            print(f"[{completed_tasks}/{total_tasks}] Scraping {search_desc}...", flush=True)
+            done_count = completed_tasks
+            raw_count = len(all_raw_leads)
+            filt_count = len(filtered_leads)
 
-            if job_id:
-                update_job_sync(job_id, current_area=search_desc, leads_count=len(filtered_leads))
+        print(
+            f"[{done_count}/{total_tasks}] {prefix}Scraped {search_desc} -> "
+            f"{raw_count} raw discovered, {filt_count} qualified (Target: {effective_limit or 'Unlimited'})",
+            flush=True,
+        )
 
-            current_sub_loc = sub_loc
-            fetch_all_pages_for_location(
-                keyword=keyword,
-                area_name=sub_loc.area_name,
-                lat=sub_loc.lat,
-                lon=sub_loc.lon,
-                radius=sub_loc.radius,
-                max_pages=plan.filters.max_pages_per_search,
-                gl=plan.country_code,
-                hl=plan.language,
-                stop_event=stop_event,
-                on_page_leads=handle_page_leads,
-            )
+        if on_progress:
+            try:
+                on_progress(done_count, total_tasks, search_desc, filt_count)
+            except Exception as prog_err:
+                print(f"[Warning] on_progress callback error: {prog_err}")
 
-            print(f"    -> Progress: {len(all_raw_leads)} raw discovered, {len(filtered_leads)} qualified fully-enriched leads (Target: {effective_limit or 'Unlimited'})", flush=True)
-
-            if on_progress:
+    def execute_task_pool(tasks: List[tuple], start_idx: int = 0, is_expansion: bool = False) -> None:
+        if not tasks:
+            return
+        with ThreadPoolExecutor(max_workers=max_subloc_workers) as executor:
+            futures = []
+            for offset, (sub_loc, keyword) in enumerate(tasks):
+                if stop_event and stop_event.is_set():
+                    break
+                with state_lock:
+                    if job_status in ("limit_reached", "completed", "stopped"):
+                        break
+                futures.append(
+                    executor.submit(run_subloc_task, start_idx + offset, sub_loc, keyword, is_expansion)
+                )
+            for fut in as_completed(futures):
                 try:
-                    on_progress(completed_tasks, total_tasks, search_desc, len(filtered_leads))
-                except Exception as prog_err:
-                    print(f"[Warning] on_progress callback error: {prog_err}")
+                    fut.result()
+                except Exception as task_err:
+                    print(f"[Warning] Parallel sub-location worker error: {task_err}", flush=True)
+
+    # Step 1: Scrape all initial sub-locations and keywords concurrently
+    execute_task_pool(initial_tasks, start_idx=0, is_expansion=False)
+    next_worker_idx = len(initial_tasks)
 
     # Dynamic Geo-Expansion Loop: If target leads not yet reached and more leads needed,
     # expand search grid dynamically to neighboring sectors to satisfy user's goal
@@ -739,44 +823,26 @@ def run_pipeline(
         if not new_locs:
             break
 
-        print(f"\n[Dynamic Expansion] Expanding search grid with {len(new_locs)} additional micro-zones to reach target ({len(filtered_leads)}/{effective_limit} leads)...", flush=True)
-        plan.sub_locations.extend(new_locs)
-        total_tasks = len(plan.sub_locations) * len(plan.keywords)
-
+        expansion_tasks: List[tuple] = []
         for sub_loc in new_locs:
-            if (stop_event and stop_event.is_set()) or job_status in ("limit_reached", "completed"):
-                break
             for keyword in plan.keywords:
-                if (stop_event and stop_event.is_set()) or job_status in ("limit_reached", "completed"):
-                    break
+                if try_claim_location_task(sub_loc, keyword):
+                    expansion_tasks.append((sub_loc, keyword))
 
-                completed_tasks += 1
-                search_desc = f"'{keyword}' in {sub_loc.area_name}"
-                print(f"[{completed_tasks}/{total_tasks}] (Expansion) Scraping {search_desc}...", flush=True)
+        plan.sub_locations.extend(new_locs)
+        if not expansion_tasks:
+            expansion_round += 1
+            continue
 
-                if job_id:
-                    update_job_sync(job_id, current_area=search_desc, leads_count=len(filtered_leads))
+        total_tasks += len(expansion_tasks)
+        print(
+            f"\n[Dynamic Expansion] Expanding search grid with {len(new_locs)} additional micro-zones "
+            f"({len(expansion_tasks)} unique searches) to reach target ({len(filtered_leads)}/{effective_limit} leads)...",
+            flush=True,
+        )
 
-                current_sub_loc = sub_loc
-                fetch_all_pages_for_location(
-                    keyword=keyword,
-                    area_name=sub_loc.area_name,
-                    lat=sub_loc.lat,
-                    lon=sub_loc.lon,
-                    radius=sub_loc.radius,
-                    max_pages=plan.filters.max_pages_per_search,
-                    gl=plan.country_code,
-                    hl=plan.language,
-                    stop_event=stop_event,
-                    on_page_leads=handle_page_leads,
-                )
-
-                if on_progress:
-                    try:
-                        on_progress(completed_tasks, total_tasks, search_desc, len(filtered_leads))
-                    except Exception as prog_err:
-                        print(f"[Warning] on_progress callback error: {prog_err}")
-
+        execute_task_pool(expansion_tasks, start_idx=next_worker_idx, is_expansion=True)
+        next_worker_idx += len(expansion_tasks)
         expansion_round += 1
 
     # Determine status if not stopped/limit_reached
