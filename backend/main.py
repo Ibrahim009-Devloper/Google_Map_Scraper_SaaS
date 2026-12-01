@@ -870,12 +870,18 @@ async def stream_scraping_events(job_id: str):
 
     async def event_generator():
         seen_place_ids: set = set()
+        missing_job_retries = 0
         while True:
             current_job = await temp_store.get_job(job_id)
             if not current_job:
+                missing_job_retries += 1
+                if missing_job_retries <= 3:
+                    await asyncio.sleep(0.4)
+                    continue
                 payload = {"error": "Job disappeared", "done": True}
                 yield f"data: {json.dumps(payload)}\n\n"
                 break
+            missing_job_retries = 0
 
             # Fetch leads from active runtime store (Supabase app_leads OR local SQLite temp_leads)
             all_job_leads = await temp_store.get_temp_leads(job_id)
