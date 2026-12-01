@@ -307,7 +307,6 @@ def run_pipeline(
     init_db_sync()
 
     if stop_event is None:
-        import threading
         stop_event = threading.Event()
 
     if not plan.sub_locations or len(plan.sub_locations) == 0:
