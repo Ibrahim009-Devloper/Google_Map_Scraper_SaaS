@@ -749,12 +749,79 @@ def create_offline_fallback_plan(user_prompt: str, target_leads: Optional[int] =
         country_code = "bd"
 
 _KNOWN_CITY_PATTERN = re.compile(
-    r"\b(?:dhaka|chittagong|chattogram|sylhet|miami|little\s+rock|chicago|new\s+york|nyc|manhattan|brooklyn|"
-    r"los\s+angeles|houston|dallas|san\s+francisco|london|manchester|birmingham|toronto|vancouver|montreal|"
-    r"calgary|sydney|melbourne|brisbane|perth|dubai|abu\s+dhabi|delhi|mumbai|bangalore|bengaluru|"
-    r"hyderabad|chennai|kolkata|pune|ahmedabad|jaipur)\b",
+    r"\b(?:dhaka|chittagong|chattogram|sylhet|rajshahi|khulna|barisal|rangpur|gazipur|narayanganj|"
+    r"miami|little\s+rock|chicago|new\s+york|nyc|manhattan|brooklyn|queens|bronx|austin|seattle|boston|denver|atlanta|phoenix|orlando|tampa|"
+    r"los\s+angeles|houston|dallas|san\s+francisco|san\s+diego|las\s+vegas|portland|detroit|charlotte|nashville|"
+    r"london|manchester|birmingham|leeds|glasgow|liverpool|bristol|edinburgh|"
+    r"toronto|vancouver|montreal|calgary|ottawa|edmonton|"
+    r"sydney|melbourne|brisbane|perth|adelaide|"
+    r"dubai|abu\s+dhabi|sharjah|riyadh|jeddah|doha|"
+    r"delhi|new\s+delhi|mumbai|bangalore|bengaluru|hyderabad|chennai|kolkata|pune|ahmedabad|jaipur|"
+    r"bangladesh|india|usa|united\s+states|america|uk|united\s+kingdom|england|canada|australia|uae|"
+    r"texas|california|florida|arkansas|illinois|arizona|georgia|washington|colorado|nevada|ohio|michigan|pennsylvania|virginia)\b",
     re.I,
 )
+
+_STATE_ABBR_PATTERN = re.compile(
+    r",\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|ON|QC|BC|AB)\b"
+)
+
+_BENGALI_LOCATION_PATTERN = re.compile(
+    r"(?:ঢাকা|চট্টগ্রাম|সিলেট|রাজশাহী|খুলনা|বরিশাল|রংপুর|গাজীপুর|বাংলাদেশ|আমেরিকা|লন্ডন|দুবাই)"
+)
+
+_GIBBERISH_FILLER_WORDS = {
+    "hi", "hello", "hey", "test", "testing", "asdf", "asdfghjkl", "qwerty", "qwertyuiop",
+    "zxcvbnm", "abc", "abcd", "xyz", "foo", "bar", "baz", "nothing", "none", "ok", "okay",
+    "how are you", "what is this", "altu faltu", "kisu na",
+}
+
+
+def has_explicit_location(prompt: str) -> bool:
+    """Returns True only if the prompt explicitly specifies a city, state, country, or location phrase."""
+    text = (prompt or "").strip()
+    if not text:
+        return False
+    if _KNOWN_CITY_PATTERN.search(text) or _STATE_ABBR_PATTERN.search(text) or _BENGALI_LOCATION_PATTERN.search(text):
+        return True
+    loc_phrase = extract_location_phrase(text)
+    if loc_phrase and len(loc_phrase) >= 2:
+        # Reject meaningless preposition targets like "in 100" or "in english"
+        if not re.fullmatch(r"\d+", loc_phrase) and loc_phrase.lower() not in {"english", "bengali", "bangla", "all", "world"}:
+            return True
+    return False
+
+
+def validate_search_prompt(prompt: str) -> Tuple[bool, Optional[str], Optional[str]]:
+    """
+    Validates that the user prompt is not gibberish/empty and explicitly includes a target location.
+    Returns (is_valid, error_code, error_message).
+    """
+    raw = (prompt or "").strip()
+    if len(raw) < 3:
+        return False, "INVALID_PROMPT", "Search prompt is too short. Please enter a business type and location (e.g. 'Plumbers in Miami, FL')."
+
+    # Reject pure numbers or punctuation
+    if re.fullmatch(r"[\d\W_]+", raw):
+        return False, "INVALID_PROMPT", "Please enter a valid business category and location (e.g. 'Dentists in Austin, TX')."
+
+    low = raw.lower()
+    if low in _GIBBERISH_FILLER_WORDS:
+        return False, "INVALID_PROMPT", "Please enter a real business category and location (e.g. 'Roofing Contractors in Dallas, TX')."
+
+    # Reject obvious keyboard-mash gibberish (single token with 5+ consonants in a row)
+    words = re.findall(r"[a-zA-Z]+", low)
+    if words and all(re.search(r"[bcdfghjklmnpqrstvwxyz]{5,}", w) for w in words):
+        return False, "INVALID_PROMPT", "Unrecognized search text. Please enter a valid business category and location."
+
+    if not has_explicit_location(raw):
+        return (
+            False,
+            "MISSING_LOCATION",
+            "Location is required! Please include a city, area, or country in your prompt (e.g. 'Plumbers in Miami, FL'). Scraping cannot run without a location.",
+        )
+
+    return True, None, None
 
 _GEOCODE_CACHE: Dict[str, Optional[Dict[str, Any]]] = {}
 

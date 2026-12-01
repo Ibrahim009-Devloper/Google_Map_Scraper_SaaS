@@ -688,6 +688,18 @@ async def start_scraping_job(
             detail="A scraping job is already running for your account or IP. Please wait or stop the running job first.",
         )
 
+    # Step 0: Validate prompt has a real search intent & explicit location (never guess a random city)
+    from agent.planner import validate_search_prompt
+    is_valid_prompt, err_code, err_msg = validate_search_prompt(payload.prompt)
+    if not is_valid_prompt:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": err_code or "MISSING_LOCATION",
+                "message": err_msg or "Please include a target location in your prompt.",
+            },
+        )
+
     # Step 1: AI Planner
     try:
         target_to_use = effective_limit_for_job or payload.target_leads
