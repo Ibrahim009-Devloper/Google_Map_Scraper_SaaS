@@ -33,18 +33,18 @@
   </header>
 
   <main class="w-full px-6 py-6 space-y-6">
-    <!-- Admin Login -->
+    <!-- Admin Login / Initial Setup -->
     <section id="adminLoginCard" class="max-w-md mx-auto glass rounded-3xl border border-slate-200 bg-white p-6 shadow-xl">
-      <h2 class="font-headline text-lg font-bold text-slate-900">Admin sign in</h2>
-      <p class="text-xs text-slate-500 mt-1 mb-4">Restricted area. Approvals and limits are applied instantly.</p>
+      <h2 id="adminAuthTitle" class="font-headline text-lg font-bold text-slate-900">Admin sign in</h2>
+      <p id="adminAuthSubtitle" class="text-xs text-slate-500 mt-1 mb-4">Restricted area. Approvals and limits are applied instantly.</p>
       <form id="adminLoginForm" class="space-y-4" novalidate>
-        <div>
+        <div id="adminUserField">
           <label for="adminUser" class="block text-xs font-semibold text-slate-700 mb-1.5">Admin email</label>
           <input id="adminUser" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="admin@example.com" required
                  class="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-500 transition" />
         </div>
         <div>
-          <label for="adminPass" class="block text-xs font-semibold text-slate-700 mb-1.5">Password</label>
+          <label id="adminPassLabel" for="adminPass" class="block text-xs font-semibold text-slate-700 mb-1.5">Password</label>
           <input id="adminPass" type="password" autocomplete="current-password" placeholder="Admin password" required
                  class="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-500 transition" />
         </div>
@@ -58,6 +58,7 @@
 
     <!-- Admin Dashboard -->
     <section id="adminDashboard" class="hidden space-y-6">
+      <div id="adminActionBanner" class="hidden rounded-xl border px-4 py-2.5 text-xs font-semibold"></div>
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <div class="rounded-2xl border border-blue-100 bg-white p-4">
           <p class="text-xs uppercase text-slate-500">Users</p>
@@ -116,6 +117,7 @@
                 <th class="text-left px-3 py-2">Prompt</th>
                 <th class="text-left px-3 py-2">Status</th>
                 <th class="text-left px-3 py-2">Leads</th>
+                <th class="text-left px-3 py-2">Proxies (Used / Blocked)</th>
                 <th class="text-left px-3 py-2">Action</th>
               </tr>
             </thead>
@@ -170,14 +172,43 @@
           </div>
         </div>
         <div id="logTabs" class="flex flex-wrap gap-2 mb-3">
-          <button data-log-level="ALL" class="log-tab px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white cursor-pointer">All <span data-count="ALL" class="opacity-80">0</span></button>
-          <button data-log-level="ERROR" class="log-tab px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-50 text-rose-700 cursor-pointer">Errors <span data-count="ERROR" class="opacity-80">0</span></button>
-          <button data-log-level="INFO" class="log-tab px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 cursor-pointer">Info <span data-count="INFO" class="opacity-80">0</span></button>
-          <button data-log-level="SUCCESS" class="log-tab px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 cursor-pointer">Success <span data-count="SUCCESS" class="opacity-80">0</span></button>
-          <button data-log-level="SCRAPER" class="log-tab px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-50 text-amber-700 cursor-pointer">Leads / Scraper <span data-count="SCRAPER" class="opacity-80">0</span></button>
+          <button data-log-level="ALL" type="button" class="log-tab px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white cursor-pointer">All <span data-count="ALL" class="opacity-80">0</span></button>
+          <button data-log-level="ERROR" type="button" class="log-tab px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-50 text-rose-700 cursor-pointer">Errors <span data-count="ERROR" class="opacity-80">0</span></button>
+          <button data-log-level="WARN" type="button" class="log-tab px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-50 text-amber-700 cursor-pointer">Warn <span data-count="WARN" class="opacity-80">0</span></button>
+          <button data-log-level="SUCCESS" type="button" class="log-tab px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 cursor-pointer">Success <span data-count="SUCCESS" class="opacity-80">0</span></button>
+          <button data-log-level="SCRAPER" type="button" class="log-tab px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-50 text-indigo-700 cursor-pointer">Leads / Scraper <span data-count="SCRAPER" class="opacity-80">0</span></button>
         </div>
         <div id="systemLogs" class="space-y-1 max-h-[420px] overflow-y-auto font-mono text-[11px]"></div>
         <p id="logFooter" class="mt-2 text-[11px] text-slate-500"></p>
+      </div>
+
+      <!-- Per-Job Run Proxy Audit -->
+      <div id="jobProxyCard" class="rounded-2xl border border-blue-100 bg-white p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-headline text-sm font-bold text-blue-900">Run Proxy Audit (Per-Job Used &amp; Blocked Proxies)</h3>
+            <p class="text-[11px] text-slate-500 mt-0.5">Click "Proxies" on any job above to inspect exact proxies used and blocked reasons.</p>
+          </div>
+          <span id="jobProxySummary" class="text-xs font-mono text-blue-700 bg-blue-50 px-3 py-1 rounded-lg border border-blue-100">No job selected</span>
+        </div>
+        <div class="overflow-x-auto max-h-[300px] overflow-y-auto border border-blue-100 rounded-xl">
+          <table class="w-full text-xs">
+            <thead class="bg-blue-50 text-slate-600 sticky top-0 border-b border-blue-100">
+              <tr>
+                <th class="text-left px-3.5 py-2.5">Proxy / IP</th>
+                <th class="text-left px-3.5 py-2.5">Mode</th>
+                <th class="text-left px-3.5 py-2.5">Requests</th>
+                <th class="text-left px-3.5 py-2.5">OK / Fail</th>
+                <th class="text-left px-3.5 py-2.5">Run Status</th>
+                <th class="text-left px-3.5 py-2.5">Block Reason</th>
+                <th class="text-left px-3.5 py-2.5">Last Used</th>
+              </tr>
+            </thead>
+            <tbody id="jobProxiesTable" class="divide-y divide-blue-50">
+              <tr><td colspan="7" class="px-4 py-6 text-center text-slate-500">Select a job above to view proxy usage &amp; block details.</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div class="rounded-2xl border border-blue-100 bg-white p-4">
@@ -187,9 +218,92 @@
         </div>
         <div id="jobLeads" class="text-xs text-slate-600">Select a job to view leads.</div>
       </div>
+
+      <!-- Smart Webshare Proxy Pool Manager -->
+      <div class="rounded-2xl border border-blue-100 bg-white p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="font-headline text-sm font-bold text-blue-900">Smart Webshare Proxy Pool</h3>
+            <p class="text-[11px] text-slate-500 mt-0.5">Auto-rotating proxy pool with live health checks and automatic cooldown failover.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span id="proxyModeBadge" class="px-3 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200">Checking pool...</span>
+            <button id="proxyCheckAllBtn" type="button" class="px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 text-xs font-semibold transition cursor-pointer">Test All</button>
+            <button id="proxyReviveBtn" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 text-xs font-semibold transition cursor-pointer">Revive All</button>
+            <button id="proxyClearBtn" type="button" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 text-xs font-semibold transition cursor-pointer">Clear Custom</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div class="rounded-xl border border-blue-100 bg-slate-50 p-3">
+            <p class="text-[10px] uppercase tracking-wider text-slate-500">Total</p>
+            <p id="proxyTotalCount" class="font-headline text-xl font-bold text-slate-900 mt-0.5 tabular-nums">0</p>
+          </div>
+          <div class="rounded-xl border border-blue-100 bg-slate-50 p-3">
+            <p class="text-[10px] uppercase tracking-wider text-emerald-700">Healthy</p>
+            <p id="proxyHealthyCount" class="font-headline text-xl font-bold text-emerald-700 mt-0.5 tabular-nums">0</p>
+          </div>
+          <div class="rounded-xl border border-blue-100 bg-slate-50 p-3">
+            <p class="text-[10px] uppercase tracking-wider text-slate-500">Untested</p>
+            <p id="proxyUntestedCount" class="font-headline text-xl font-bold text-slate-700 mt-0.5 tabular-nums">0</p>
+          </div>
+          <div class="rounded-xl border border-blue-100 bg-slate-50 p-3">
+            <p class="text-[10px] uppercase tracking-wider text-amber-700">Cooldown</p>
+            <p id="proxyCooldownCount" class="font-headline text-xl font-bold text-amber-600 mt-0.5 tabular-nums">0</p>
+          </div>
+          <div class="rounded-xl border border-blue-100 bg-slate-50 p-3">
+            <p class="text-[10px] uppercase tracking-wider text-rose-700">Down</p>
+            <p id="proxyDownCount" class="font-headline text-xl font-bold text-rose-600 mt-0.5 tabular-nums">0</p>
+          </div>
+        </div>
+
+        <div class="space-y-2.5">
+          <textarea id="proxyBulkInput" rows="3" placeholder="Paste Webshare proxies (one per line: ip:port:username:password or http://user:pass@ip:port)" class="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-500"></textarea>
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="proxyAddAppendBtn" type="button" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition cursor-pointer">Append Proxies</button>
+              <button id="proxyAddReplaceBtn" type="button" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold transition cursor-pointer">Replace Custom</button>
+              <label class="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer ml-1">
+                <input id="proxyAutoCheckToggle" type="checkbox" checked class="accent-blue-600" />
+                Auto health check
+              </label>
+            </div>
+            <div class="flex items-center gap-2">
+              <select id="proxyStatusFilter" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700">
+                <option value="all">All Status</option>
+                <option value="healthy">Healthy</option>
+                <option value="untested">Untested</option>
+                <option value="cooldown">Cooldown</option>
+                <option value="down">Down</option>
+              </select>
+              <input id="proxySearchInput" type="search" placeholder="Filter IP or error..." class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 placeholder-slate-400" />
+            </div>
+          </div>
+          <div id="proxyStatusMsg" class="hidden"></div>
+        </div>
+
+        <div class="overflow-x-auto max-h-[300px] overflow-y-auto border border-blue-100 rounded-xl">
+          <table class="w-full text-xs">
+            <thead class="bg-blue-50 text-slate-600 sticky top-0 border-b border-blue-100">
+              <tr>
+                <th class="text-left px-3 py-2.5">Proxy / IP</th>
+                <th class="text-left px-3 py-2.5">Source</th>
+                <th class="text-left px-3 py-2.5">Auth</th>
+                <th class="text-left px-3 py-2.5">Status</th>
+                <th class="text-left px-3 py-2.5">Latency</th>
+                <th class="text-left px-3 py-2.5">OK / Fail</th>
+                <th class="text-left px-3 py-2.5">Last Error</th>
+                <th class="text-left px-3 py-2.5">Action</th>
+              </tr>
+            </thead>
+            <tbody id="proxiesTable" class="divide-y divide-blue-50"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
   </main>
 
-  <script src="/static/js/admin.js"></script>
+  <script src="./config.js"></script>
+  <script src="./js/admin.js"></script>
 </body>
 </html>

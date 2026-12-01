@@ -1,6 +1,8 @@
 # Environment & Sensitive Keys
 .env
 *.env
+*.key
+*.pem
 proxies.txt
 proxies*.txt
 

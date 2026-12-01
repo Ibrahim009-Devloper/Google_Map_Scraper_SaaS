@@ -16,6 +16,7 @@ const els = {
   stop: document.getElementById("stopBtn"),
   status: document.getElementById("statusText"),
   area: document.getElementById("currentArea"),
+  planSummary: document.getElementById("activePlanSummary"),
   progress: document.getElementById("progressBar"),
   leadsCount: document.getElementById("leadsCount"),
   targetCount: document.getElementById("targetCount"),
@@ -70,7 +71,26 @@ const authEls = {
 const AUTH_TOKEN_KEY = "authToken";
 const AUTH_EMAIL_KEY = "leadPulseEmail";
 const CURRENT_JOB_KEY = "leadPulseCurrentJob";
+const DEVICE_ID_KEY = "leadPulseDeviceId";
+const API_BASE = String(window.LEADPULSE_API_BASE || "").trim().replace(/\/+$/, "");
 const PAGE_SIZE = 7;
+
+function apiUrl(path) {
+  if (!path) return API_BASE || "/";
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
+function getDeviceId() {
+  let id = storageGet(DEVICE_ID_KEY);
+  if (!id) {
+    id = (window.crypto && typeof window.crypto.randomUUID === "function")
+      ? window.crypto.randomUUID()
+      : `dev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    storageSet(DEVICE_ID_KEY, id);
+  }
+  return id;
+}
 
 let currentJobId = sessionStorageGet(CURRENT_JOB_KEY);
 let eventSource = null;
@@ -136,12 +156,12 @@ function log(msg, level = "INFO") {
 }
 
 async function apiJson(path, { method = "GET", body = null, token = null } = {}) {
-  const headers = {};
+  const headers = { "X-Device-Fingerprint": getDeviceId() };
   if (body !== null) headers["Content-Type"] = "application/json";
   if (token) headers["Authorization"] = `Bearer ${token}`;
   let res;
   try {
-    res = await fetch(path, {
+    res = await fetch(apiUrl(path), {
       method,
       headers,
       body: body !== null ? JSON.stringify(body) : undefined
@@ -187,6 +207,33 @@ function showToast(message, type = "info", timeout = 5000) {
   toast.querySelector("button").addEventListener("click", () => toast.remove());
   container.appendChild(toast);
   if (timeout > 0) setTimeout(() => toast.remove(), timeout);
+}
+
+function showCelebration({ title, body, variant = "success", buttonLabel = "Continue" }) {
+  const modal = document.getElementById("celebrationModal");
+  const titleEl = document.getElementById("celebrationTitle");
+  const bodyEl = document.getElementById("celebrationBody");
+  const closeBtn = document.getElementById("celebrationCloseBtn");
+  const iconWrap = document.getElementById("celebrationIconWrap");
+  if (!modal || !titleEl || !bodyEl) return;
+
+  titleEl.textContent = title;
+  bodyEl.textContent = body;
+  if (closeBtn) closeBtn.textContent = buttonLabel;
+  if (iconWrap) {
+    iconWrap.className = variant === "info"
+      ? "mx-auto w-14 h-14 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600"
+      : "mx-auto w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600";
+  }
+  modal.classList.remove("hidden");
+  modal.setAttribute("aria-hidden", "false");
+}
+
+function closeCelebration() {
+  const modal = document.getElementById("celebrationModal");
+  if (!modal) return;
+  modal.classList.add("hidden");
+  modal.setAttribute("aria-hidden", "true");
 }
 
 /* --------------------------------------------------------------------------
@@ -331,6 +378,12 @@ async function refreshAuthStatus({ notifyExpiry = false } = {}) {
     renderQuota(Number(data.used || 0), Number(data.limit || 200), isApproved);
 
     if (!wasApproved && isApproved) {
+      showCelebration({
+        title: "Account Approved",
+        body: "Admin approval is confirmed. Your workspace is unlocked and ready to harvest leads.",
+        variant: "success",
+        buttonLabel: "Start Scraping"
+      });
       showToast("Your account is approved. You can start scraping now.", "success", 7000);
       log("Admin approval confirmed. Scraping unlocked.", "SUCCESS");
     }
@@ -547,8 +600,20 @@ async function handleAuthSubmit(event) {
     await refreshAuthStatus();
 
     if (isApproved) {
+      showCelebration({
+        title: `Welcome, ${currentUser ? currentUser.name : email}`,
+        body: "You are signed in and your account is approved. Start harvesting leads now.",
+        variant: "success",
+        buttonLabel: "Let's Go"
+      });
       showToast(`Welcome, ${currentUser ? currentUser.name : email}. Your account is approved — start scraping.`, "success", 6000);
     } else {
+      showCelebration({
+        title: "Signed In",
+        body: "Your account is pending admin approval. This page unlocks automatically once approved.",
+        variant: "info",
+        buttonLabel: "Got It"
+      });
       showToast("Signed in. Waiting for admin approval — this page unlocks automatically after approval.", "info", 7000);
     }
     log(`Signed in as ${email}. ${isApproved ? "Account approved." : "Waiting for admin approval."}`, "SUCCESS");
@@ -600,6 +665,10 @@ async function startScraping() {
   renderPage();
   els.leadsCount.textContent = "0";
   els.area.textContent = "Initializing AI planner...";
+  if (els.planSummary) {
+    els.planSummary.textContent = "";
+    els.planSummary.classList.add("hidden");
+  }
   els.progress.style.width = "0%";
   setScrapingState(true);
   els.status.textContent = "Starting";
@@ -638,6 +707,26 @@ async function startScraping() {
 
     currentJobId = data.job_id;
     els.targetCount.textContent = data.target_leads || target;
+    if (els.planSummary) {
+      const f = data.filters || {};
+      const parts = [];
+      if (Array.isArray(data.keywords) && data.keywords.length) {
+        parts.push(`Keyword: "${data.keywords.join(", ")}"`);
+      }
+      if (f.min_rating > 0 && f.max_rating != null) parts.push(`Rating ${f.min_rating}–${f.max_rating}★`);
+      else if (f.max_rating != null) parts.push(`Rating ≤ ${f.max_rating}★`);
+      else if (f.min_rating > 0) parts.push(`Rating ≥ ${f.min_rating}★`);
+      if (f.min_reviews > 0 && f.max_reviews != null) parts.push(`Reviews ${f.min_reviews}–${f.max_reviews}`);
+      else if (f.max_reviews != null) parts.push(`Reviews ≤ ${f.max_reviews}`);
+      else if (f.min_reviews > 0) parts.push(`Reviews ≥ ${f.min_reviews}`);
+      if (f.website_requirement === "no_website") parts.push("No Website");
+      else if (f.website_requirement === "has_real_website") parts.push("Has Website");
+      if (f.must_have_email) parts.push("Must Have Email");
+      if (f.must_have_phone) parts.push("Must Have Phone");
+      if (data.sub_locations_count) parts.push(`${data.sub_locations_count} zones`);
+      els.planSummary.textContent = parts.join(" · ");
+      els.planSummary.classList.toggle("hidden", !parts.length);
+    }
     log(`Job ${currentJobId} launched. Sub-locations: ${data.sub_locations_count}`, "SUCCESS");
     connectStream(currentJobId);
   } catch (err) {
@@ -652,7 +741,7 @@ function connectStream(jobId) {
   currentJobId = jobId;
   sessionStorageSet(CURRENT_JOB_KEY, jobId);
   if (eventSource) eventSource.close();
-  const stream = new EventSource(`/api/scrape/stream/${jobId}`);
+  const stream = new EventSource(apiUrl(`/api/scrape/stream/${jobId}`));
   eventSource = stream;
   setScrapingState(true);
   els.status.textContent = "Connecting";
@@ -723,7 +812,10 @@ function connectStream(jobId) {
 async function stopScraping() {
   if (!currentJobId) return;
   try {
-    await fetch(`/api/scrape/stop/${currentJobId}`, { method: "POST" });
+    await fetch(apiUrl(`/api/scrape/stop/${currentJobId}`), {
+      method: "POST",
+      headers: { "X-Device-Fingerprint": getDeviceId() }
+    });
     log("Stop signal sent.", "SUCCESS");
   } catch (err) {
     log(err.message, "ERROR");
@@ -736,7 +828,9 @@ async function download(format) {
     return;
   }
   try {
-    const res = await fetch(`/api/scrape/download/${currentJobId}?format=${format}`);
+    const res = await fetch(apiUrl(`/api/scrape/download/${currentJobId}?format=${format}`), {
+      headers: { "X-Device-Fingerprint": getDeviceId() }
+    });
     if (!res.ok) {
       showToast("Download failed. Please try again.", "error");
       return;
@@ -782,15 +876,20 @@ function renderPage() {
   const pageLeads = allLeads.slice(start, start + PAGE_SIZE);
   for (const lead of pageLeads) {
     const website = safeWebsiteUrl(lead.website_url);
+    const addrText = lead.address || lead.neighborhood || "—";
+    const ratingText = lead.rating != null
+      ? `${lead.rating}★${lead.reviews_count ? ` (${lead.reviews_count})` : ""}`
+      : "";
     const tr = document.createElement("tr");
     tr.className = "lead-row transition";
     tr.innerHTML = `
-      <td class="px-3 py-2 font-semibold text-slate-800 whitespace-nowrap max-w-[180px] truncate">${escapeHtml(lead.name || "")}</td>
-      <td class="px-3 py-2 text-slate-600 whitespace-nowrap max-w-[140px] truncate">${escapeHtml(lead.category || "")}</td>
+      <td class="px-3 py-2 font-semibold text-slate-800 whitespace-nowrap max-w-[180px] truncate" title="${escapeHtml(lead.name || "")}">${escapeHtml(lead.name || "")}</td>
+      <td class="px-3 py-2 text-slate-600 whitespace-nowrap max-w-[140px] truncate" title="${escapeHtml(lead.category || "")}">${escapeHtml(lead.category || "")}</td>
       <td class="px-3 py-2 text-slate-600 whitespace-nowrap">${escapeHtml(lead.phone || "")}</td>
+      <td class="px-3 py-2 text-slate-600 whitespace-nowrap max-w-[200px] truncate" title="${escapeHtml(addrText)}">${escapeHtml(addrText)}</td>
       <td class="px-3 py-2 text-blue-700 whitespace-nowrap max-w-[160px] truncate">${website ? `<a href="${escapeHtml(website)}" target="_blank" rel="noopener noreferrer" class="hover:underline">${escapeHtml(cleanDomain(website))}</a>` : escapeHtml(lead.website_status || "")}</td>
       <td class="px-3 py-2 text-slate-600 whitespace-nowrap max-w-[220px] truncate">${escapeHtml((lead.emails || []).join(", "))}</td>
-      <td class="px-3 py-2 text-slate-600 whitespace-nowrap">${lead.rating != null ? escapeHtml(lead.rating) : ""}</td>
+      <td class="px-3 py-2 text-slate-600 whitespace-nowrap">${escapeHtml(ratingText)}</td>
     `;
     els.tbody.appendChild(tr);
   }
@@ -804,15 +903,17 @@ function renderPage() {
 
 async function checkHealth() {
   try {
-    const res = await fetch("/health");
+    const res = await fetch(apiUrl("/health"));
     if (res.ok) {
       els.health.textContent = "Online";
       els.health.className = "hidden sm:inline-flex px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200";
     } else {
       els.health.textContent = "Offline";
+      els.health.className = "hidden sm:inline-flex px-3 py-1.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200";
     }
   } catch {
     els.health.textContent = "Offline";
+    els.health.className = "hidden sm:inline-flex px-3 py-1.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200";
   }
 }
 
@@ -850,10 +951,20 @@ if (authEls.modal) {
   });
 }
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && authEls.modal && !authEls.modal.classList.contains("hidden")) {
-    closeLoginModal();
+  if (event.key === "Escape") {
+    if (authEls.modal && !authEls.modal.classList.contains("hidden")) closeLoginModal();
+    const celeb = document.getElementById("celebrationModal");
+    if (celeb && !celeb.classList.contains("hidden")) closeCelebration();
   }
 });
+const celebrationCloseBtn = document.getElementById("celebrationCloseBtn");
+if (celebrationCloseBtn) celebrationCloseBtn.addEventListener("click", closeCelebration);
+const celebrationModalEl = document.getElementById("celebrationModal");
+if (celebrationModalEl) {
+  celebrationModalEl.addEventListener("click", (event) => {
+    if (event.target === celebrationModalEl) closeCelebration();
+  });
+}
 if (authEls.togglePassword) {
   authEls.togglePassword.addEventListener("click", () => {
     const showing = authEls.passwordInput.type === "text";

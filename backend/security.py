@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
+import re
+import socket
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -16,19 +19,39 @@ from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token
 
 from config import ANONYMOUS_LEAD_LIMIT, GOOGLE_CLIENT_ID, PRIMARY_ADMIN_EMAIL
-from backend import user_store
+from backend import temp_store, user_store
 
 # Whitelist of verified administrators. Defaults exclusively to PRIMARY_ADMIN_EMAIL.
 ADMIN_EMAILS = {PRIMARY_ADMIN_EMAIL}
+ADMIN_USERNAME = (os.getenv("ADMIN_USERNAME") or PRIMARY_ADMIN_EMAIL).strip().lower()
 
 
-# Common disposable / temporary email domains to strictly block
+# Common disposable / temporary email domains to strictly block (42+ domains)
 DISPOSABLE_EMAIL_DOMAINS = {
     "10minutemail.com", "10minutemail.net", "guerrillamail.com", "guerrillamail.net",
-    "yopmail.com", "yopmail.net", "mailinator.com", "sharklasers.com", "tempmail.com",
-    "temp-mail.org", "throwawaymail.com", "getairmail.com", "dispostable.com",
-    "trashmail.com", "mytemp.email", "fakeinbox.com", "burnermail.io", "crazymailing.com",
+    "guerrillamail.org", "guerrillamail.biz", "guerrillamailblock.com",
+    "yopmail.com", "yopmail.net", "yopmail.fr",
+    "mailinator.com", "mailinator.net", "mailnesia.com", "sharklasers.com",
+    "tempmail.com", "tempmail.net", "temp-mail.org", "temp-mail.io",
+    "throwawaymail.com", "getairmail.com", "dispostable.com",
+    "trashmail.com", "trashmail.net", "mytemp.email", "fakeinbox.com",
+    "burnermail.io", "crazymailing.com", "maildrop.cc", "getnada.com",
+    "mohmal.com", "emailondeck.com", "mintemail.com", "tempail.com",
+    "tempr.email", "discard.email", "example.com", "example.org",
+    "example.net", "test.com", "fake.com", "invalid.com", "localhost",
 }
+
+WEAK_PASSWORDS = {
+    "123456", "1234567", "12345678", "123456789", "1234567890", "password",
+    "password1", "qwerty", "qwerty123", "abc123", "111111", "000000", "abcdef",
+    "admin123", "letmein", "welcome", "iloveyou", "test123",
+}
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
+_REPEATED_CHAR_RE = re.compile(r"^(.)\1+$")
+_MX_CACHE_TTL_SECONDS = 10 * 60
+_domain_mx_cache: Dict[str, Tuple[bool, float]] = {}
+_domain_mx_lock = threading.Lock()
 
 
 def is_disposable_email(email: str) -> bool:
@@ -36,7 +59,85 @@ def is_disposable_email(email: str) -> bool:
     if not email or "@" not in email:
         return True
     domain = email.strip().lower().split("@")[-1]
+    if not domain or "." not in domain:
+        return True
     return domain in DISPOSABLE_EMAIL_DOMAINS
+
+
+def is_weak_password(password: str) -> bool:
+    """Blocks short, common, or repeated-character passwords."""
+    clean = (password or "").strip().lower()
+    if len(clean) < 6:
+        return True
+    if clean in WEAK_PASSWORDS:
+        return True
+    if _REPEATED_CHAR_RE.match(clean):
+        return True
+    return False
+
+
+def verify_real_email_domain(email: str) -> Dict[str, Any]:
+    """
+    Verifies email syntax, blocks disposable domains, and checks DNS MX records
+    (with safe socket fallback if dnspython is unavailable).
+    """
+    clean = (email or "").strip().lower()
+    if not _EMAIL_RE.match(clean):
+        return {"valid": False, "reason": "Please enter a valid email address."}
+    if is_disposable_email(clean):
+        return {"valid": False, "reason": "Temporary or disposable email domains are not permitted."}
+
+    domain = clean.split("@", 1)[1]
+    now = time.time()
+    with _domain_mx_lock:
+        cached = _domain_mx_cache.get(domain)
+        if cached and (now - cached[1]) < _MX_CACHE_TTL_SECONDS:
+            if cached[0]:
+                return {"valid": True}
+            return {
+                "valid": False,
+                "reason": "This email domain has no valid mail server (MX record). Use a real email address.",
+            }
+
+    try:
+        import dns.exception  # type: ignore
+        import dns.resolver  # type: ignore
+
+        resolver = dns.resolver.Resolver()
+        resolver.timeout = 3.0
+        resolver.lifetime = 3.0
+        try:
+            answers = resolver.resolve(domain, "MX")
+            ok = len(answers) > 0
+            with _domain_mx_lock:
+                _domain_mx_cache[domain] = (ok, now)
+            if not ok:
+                return {
+                    "valid": False,
+                    "reason": "This email domain cannot receive emails (no MX record found).",
+                }
+            return {"valid": True}
+        except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+            with _domain_mx_lock:
+                _domain_mx_cache[domain] = (False, now)
+            return {
+                "valid": False,
+                "reason": "This email domain cannot receive emails (no MX record found).",
+            }
+        except (dns.exception.Timeout, dns.resolver.NoNameservers, dns.exception.DNSException):
+            # DNS unreachable/timed out; fall through to socket fallback
+            pass
+    except ImportError:
+        pass
+
+    # Safe fallback when dnspython is unavailable or DNS UDP is unreachable
+    try:
+        socket.getaddrinfo(domain, None)
+        return {"valid": True}
+    except OSError:
+        # Both dnspython and socket DNS are unavailable/offline; fail open after
+        # syntax + disposable-domain checks so valid users aren't blocked offline.
+        return {"valid": True}
 
 
 def generate_user_uid(verified_email: str) -> str:
@@ -345,6 +446,55 @@ def clear_admin_login_failures(ip: str) -> None:
 
 def constant_time_equals(left: str, right: str) -> bool:
     return hmac.compare_digest((left or "").encode("utf-8"), (right or "").encode("utf-8"))
+
+
+def _get_env_admin_password() -> str:
+    return (os.getenv("ADMIN_PASSWORD") or "").strip()
+
+
+def _get_bootstrapped_admin_hash() -> Optional[str]:
+    return user_store.get_admin_password_hash() or temp_store.get_admin_password_hash_sync()
+
+
+def is_admin_password_configured() -> bool:
+    """Returns True if ADMIN_PASSWORD env var is set or a one-time bootstrap hash is stored."""
+    return bool(_get_env_admin_password() or _get_bootstrapped_admin_hash())
+
+
+def bootstrap_admin_password(password: str) -> Dict[str, Any]:
+    """
+    One-time admin password bootstrap when ADMIN_PASSWORD env is unset.
+    Stores a PBKDF2-HMAC-SHA256 hash in user_store and temp_store.
+    """
+    if is_admin_password_configured():
+        return {"ok": False, "status": 409, "message": "Admin password is already configured."}
+    if not password or len(password) < 8:
+        return {"ok": False, "status": 400, "message": "Admin password must be at least 8 characters."}
+    if is_weak_password(password):
+        return {"ok": False, "status": 400, "message": "Please choose a stronger admin password."}
+
+    pw_hash = user_store.hash_password(password)
+    saved = user_store.set_admin_password_hash_once(pw_hash)
+    temp_store.set_admin_password_hash_once_sync(pw_hash)
+    if not saved:
+        return {"ok": False, "status": 409, "message": "Admin password is already configured."}
+    return {"ok": True}
+
+
+def verify_admin_credentials(username: str, password: str) -> bool:
+    """Verifies admin username and password against ADMIN_PASSWORD env or bootstrapped hash."""
+    expected_user = (os.getenv("ADMIN_USERNAME") or PRIMARY_ADMIN_EMAIL).strip().lower()
+    if not constant_time_equals((username or "").strip().lower(), expected_user):
+        return False
+
+    env_password = _get_env_admin_password()
+    if env_password:
+        return constant_time_equals(password or "", env_password)
+
+    stored_hash = _get_bootstrapped_admin_hash()
+    if not stored_hash:
+        return False
+    return user_store.verify_password(password or "", stored_hash)
 
 
 def issue_admin_token() -> str:

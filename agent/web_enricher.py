@@ -17,13 +17,19 @@ Key Features:
 """
 
 import html
+import ipaddress
+import json
+import logging
 import re
 import time
 import ssl
 import urllib.request
+import urllib.error
 from urllib.parse import urljoin, urlparse, unquote
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import List, Optional, Set, Tuple, Dict, Any, Callable
+
+logger = logging.getLogger(__name__)
 
 from bs4 import BeautifulSoup
 from curl_cffi import requests
@@ -99,6 +105,106 @@ BLACKLISTED_EMAIL_DOMAINS = {
     "wix.com", "ndiscovered.com", "hibu.com", "godaddy.com", "squarespace.com",
     "sentry.io", "example.com", "domain.com", "email.com", "yoursite.com"
 }
+
+TECHNICAL_LOCAL_KEYWORDS = re.compile(
+    r"(?:^|[-_.])(?:sentry|ingest|dsn|bugsnag|rollbar|datadog|telemetry|tracking|tracker|pixel|beacon|"
+    r"webhook|mailer[-_.]?daemon|no[-_.]?reply|donotreply)(?:$|[-_.])",
+    re.I,
+)
+
+TECHNICAL_SUBDOMAIN_KEYWORDS = re.compile(
+    r"(?:^|-)(?:sentry|ingest|elb|alb|nlb|cdn|static|assets|media|img|images|cache|logs|logging|"
+    r"telemetry|metrics|analytics|tracking|track|pixel|beacon|monitor|monitoring|errors?|crash|debug|"
+    r"staging|stage|dev|test|qa|sandbox|internal|intranet|vpn|proxy|api|graphql|webhooks?|smtp|imap|"
+    r"pop3?|mx\d*|bounce[s]?|mailer|o\d{4,})(?:$|-)",
+    re.I,
+)
+
+SKIP_SUBPAGE_PATTERNS = re.compile(
+    r"\.(?:pdf|jpe?g|png|gif|svg|webp|zip|rar|mp4|mp3|doc|docx|xls|xlsx|css|js)$",
+    re.I,
+)
+
+SKIP_SUBPAGE_PATHS = re.compile(
+    r"/(?:wp-admin|wp-login|wp-content|wp-includes|cart|checkout|my-account|login|register|"
+    r"signup|signin|search|feed|tag|category|product|shop|blog/\d|cdn-cgi)\b",
+    re.I,
+)
+
+SUBPAGE_PRIORITIES = [
+    (re.compile(r"\b(?:contact(?:-us|_us|us)?|get-in-touch|reach-us|enquiry|inquiry|book-now|appointment)\b", re.I), 100),
+    (re.compile(r"\b(?:about(?:-us|_us|us)?|who-we-are|our-story|company|profile|overview)\b", re.I), 85),
+    (re.compile(r"\b(?:leadership|team|our-team|people|staff|management|founders?|executives?|board|partners?|doctors?|attorneys?|dentists?)\b", re.I), 75),
+    (re.compile(r"\b(?:locations?|branches?|offices?|find-us|store-locator|visit-us)\b", re.I), 60),
+    (re.compile(r"\b(?:support|help|customer-care|customer-service|info|faq)\b", re.I), 45),
+    (re.compile(r"\b(?:impressum|legal|privacy|terms)\b", re.I), 30),
+]
+
+
+def is_safe_public_url(url_str: str) -> bool:
+    """
+    SSRF Guard: Ensures outbound website enrichment only connects to public HTTP(S) hosts
+    and never loopback, link-local metadata (169.254.x.x), private RFC1918, or IPv6 ULA/link-local networks.
+    """
+    if not url_str:
+        return False
+    try:
+        parsed = urlparse(url_str.strip())
+        if parsed.scheme.lower() not in ("http", "https"):
+            return False
+        host = (parsed.hostname or "").lower().strip("[]")
+        if not host:
+            return False
+        if (
+            host == "localhost"
+            or host.endswith(".local")
+            or host.endswith(".internal")
+            or host in ("0.0.0.0", "::1")
+        ):
+            return False
+
+        try:
+            ip = ipaddress.ip_address(host)
+            if (
+                ip.is_private
+                or ip.is_loopback
+                or ip.is_link_local
+                or ip.is_unspecified
+                or ip.is_reserved
+                or ip.is_multicast
+            ):
+                return False
+            if ip.version == 6:
+                if host.startswith(("fc", "fd", "fe80")):
+                    return False
+        except ValueError:
+            # Hostname (not a raw IP literal)
+            pass
+
+        return True
+    except Exception:
+        return False
+
+
+def is_machine_hash_token(value: str) -> bool:
+    """Detects hex hashes, UUIDs, pure long digit IDs, and machine-generated tokens."""
+    s = (value or "").lower()
+    if not s:
+        return False
+    if re.match(r"^[0-9a-f]{12,}$", s):
+        return True
+    if re.match(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", s):
+        return True
+    for run in re.findall(r"[0-9a-f]{10,}", s):
+        if re.search(r"\d", run) and re.search(r"[a-f]", run):
+            return True
+    if re.match(r"^\d{8,}$", s):
+        return True
+    if len(s) >= 20 and not re.search(r"[._-]", s):
+        digits = len(re.findall(r"\d", s))
+        if digits >= 4:
+            return True
+    return False
 
 # Known national brands, directory, and aggregator domains
 DIRECTORY_DOMAINS = {
@@ -313,9 +419,36 @@ def is_valid_email(email: str) -> bool:
     # Check junk usernames (full match or prefix match for alerts/daemons)
     if user_part in JUNK_USERNAMES:
         return False
+    if TECHNICAL_LOCAL_KEYWORDS.search(user_part):
+        return False
+    if is_machine_hash_token(user_part):
+        return False
     if any(user_part.startswith(u) for u in ("noreply", "no-reply", "donotreply", "mailer-daemon", "infosecurity")):
         return False
     if any(user_part.endswith(u) for u in (".alerts", "_alerts", "-alerts")):
+        return False
+
+    # Reject technical / load-balancer / tracker / hash-bearing / 3+ nested subdomains
+    labels = domain_part.split(".")
+    if len(labels) < 2:
+        return False
+    last_two = f"{labels[-2]}.{labels[-1]}"
+    is_two_part_tld = bool(re.match(r"^(?:co|com|org|net|ac|gov|edu)\.[a-z]{2}$", last_two))
+    root_label_count = 3 if (is_two_part_tld and len(labels) >= 3) else 2
+    sub_labels = labels[: max(0, len(labels) - root_label_count)]
+
+    if len(sub_labels) >= 3:
+        return False
+    for sub in sub_labels:
+        if len(sub) > 24:
+            return False
+        if TECHNICAL_SUBDOMAIN_KEYWORDS.search(sub):
+            return False
+        if is_machine_hash_token(sub):
+            return False
+
+    root_main = labels[-root_label_count] if len(labels) >= root_label_count else ""
+    if re.search(r"(?:^|-)(?:sentry|elb|wixpress)(?:$|-)", root_main, re.I):
         return False
 
     return True
@@ -618,9 +751,17 @@ def extract_emails_from_page(soup: BeautifulSoup, raw_html: str) -> Set[str]:
                 if is_valid_email(cleaned):
                     found.add(cleaned)
 
-    # 8. Raw HTML text (scan directly with EMAIL_REGEX, capped to 150KB to avoid runaway loops)
+    # 8. Raw HTML text (strip URL-embedded credentials, Sentry DSNs, and base64 data URIs before regex scan)
     if raw_html:
-        for match in EMAIL_REGEX.findall(raw_html[:150000]):
+        sanitized_html = raw_html[:150000]
+        sanitized_html = re.sub(
+            r"\b(?:https?|wss?|ftp|postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://[^\s\"'<>`\\@]+@[^\s\"'<>`\\]+",
+            " ",
+            sanitized_html,
+            flags=re.I,
+        )
+        sanitized_html = re.sub(r"data:[a-z0-9/+.-]+;base64,[a-z0-9+/=]+", " ", sanitized_html, flags=re.I)
+        for match in EMAIL_REGEX.findall(sanitized_html):
             cleaned = match.strip().strip(".,;:\"'()[]<>{} \t\r\n").lower()
             if is_valid_email(cleaned):
                 found.add(cleaned)
@@ -669,25 +810,132 @@ def extract_socials(soup: BeautifulSoup, current_socials: SocialLinks) -> Social
     return socials
 
 
-def extract_phone_from_soup(soup: BeautifulSoup, country_code: str = "bd") -> Optional[str]:
+def extract_jsonld_objects(soup: BeautifulSoup) -> List[Dict[str, Any]]:
+    """Extracts and flattens JSON-LD objects (including @graph arrays) from a page."""
+    objects: List[Dict[str, Any]] = []
+
+    def _push_node(node: Any) -> None:
+        if isinstance(node, list):
+            for item in node:
+                _push_node(item)
+            return
+        if isinstance(node, dict):
+            objects.append(node)
+            graph = node.get("@graph")
+            if isinstance(graph, list):
+                for item in graph:
+                    _push_node(item)
+
+    for script in soup.find_all("script", type=lambda t: t and "ld+json" in t.lower()):
+        raw = script.string or script.get_text()
+        if not raw:
+            continue
+        try:
+            parsed = json.loads(raw)
+            _push_node(parsed)
+        except Exception:
+            continue
+    return objects
+
+
+def extract_address_from_jsonld(json_ld: List[Dict[str, Any]]) -> Optional[str]:
+    """Extracts a clean street address from JSON-LD structured data."""
+    for obj in json_ld:
+        addr = obj.get("address")
+        if not addr:
+            continue
+        if isinstance(addr, str):
+            clean = " ".join(addr.split()).strip()
+            if 6 <= len(clean) <= 220:
+                return clean
+        elif isinstance(addr, dict):
+            parts: List[str] = []
+            for key in ("streetAddress", "addressLocality", "addressRegion", "postalCode", "addressCountry"):
+                val = addr.get(key)
+                txt = ""
+                if isinstance(val, str):
+                    txt = " ".join(val.split()).strip()
+                elif isinstance(val, dict) and isinstance(val.get("name"), str):
+                    txt = " ".join(val["name"].split()).strip()
+                if txt and not any(p.lower() == txt.lower() for p in parts):
+                    parts.append(txt)
+            if len(parts) >= 2:
+                return ", ".join(parts)[:220]
+    return None
+
+
+def clean_candidate_phone(raw: str) -> Optional[str]:
+    """Validates and normalizes a candidate phone string, rejecting fake sequences and dates."""
+    if not raw:
+        return None
+    cleaned = re.sub(r"[^\d+()\-\s.]", "", raw)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    digits = re.sub(r"\D", "", cleaned)
+    if len(digits) < 7 or len(digits) > 15:
+        return None
+    if re.match(r"^(\d)\1{6,}$", digits):
+        return None
+    if re.match(r"^(?:19|20)\d{2}[-./](?:0[1-9]|1[0-2])[-./](?:0[1-9]|[12]\d|3[01])$", cleaned):
+        return None
+    if digits in ("1234567890", "0123456789"):
+        return None
+    return cleaned
+
+
+def extract_phone_from_html(
+    soup: BeautifulSoup,
+    json_ld: Optional[List[Dict[str, Any]]] = None,
+    country_code: str = "bd",
+) -> Optional[str]:
     """
     Extracts business phone number from website if Google Maps phone was missing.
-    Prioritizes tel: links and schema.org telephone attributes.
+    Prioritizes tel: links, JSON-LD telephone, itemprop="telephone", and visible page text.
     """
+    # 1. tel: links
     for a in soup.find_all("a", href=True):
         href = a["href"].strip()
         if href.lower().startswith("tel:"):
-            raw_phone = href.split(":", 1)[1].split("?")[0].strip()
-            if raw_phone:
-                return clean_phone_number(raw_phone, country_code=country_code)
+            raw_phone = unquote(href.split(":", 1)[1].split("?")[0]).strip()
+            candidate = clean_candidate_phone(raw_phone)
+            if candidate:
+                return clean_phone_number(candidate, country_code=country_code) or candidate
 
+    # 2. JSON-LD telephone field
+    if json_ld:
+        for obj in json_ld:
+            tel = obj.get("telephone")
+            if isinstance(tel, str):
+                candidate = clean_candidate_phone(tel)
+                if candidate:
+                    return clean_phone_number(candidate, country_code=country_code) or candidate
+
+    # 3. itemprop="telephone"
     el = soup.find(attrs={"itemprop": "telephone"})
     if el:
         text = el.get_text(strip=True)
-        if text:
-            return clean_phone_number(text, country_code=country_code)
+        candidate = clean_candidate_phone(text)
+        if candidate:
+            return clean_phone_number(candidate, country_code=country_code) or candidate
+
+    # 4. Visible page text (excluding scripts/styles/svgs/noscript/template)
+    visible_chunks = [
+        t.strip()
+        for t in soup.find_all(string=True)
+        if t.parent and t.parent.name not in ("script", "style", "noscript", "svg", "template") and t.strip()
+    ]
+    visible_text = " ".join(visible_chunks)[:100000]
+    phone_re = re.compile(r"(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,4}[\s.-]\d{3,4}\b")
+    for m in phone_re.findall(visible_text):
+        candidate = clean_candidate_phone(m)
+        if candidate:
+            return clean_phone_number(candidate, country_code=country_code) or candidate
 
     return None
+
+
+def extract_phone_from_soup(soup: BeautifulSoup, country_code: str = "bd") -> Optional[str]:
+    """Backward-compatible wrapper around extract_phone_from_html."""
+    return extract_phone_from_html(soup, json_ld=None, country_code=country_code)
 
 
 def detect_cms(html_text: str, headers: Optional[Dict[str, str]] = None) -> Optional[str]:
@@ -781,6 +1029,92 @@ def detect_cms(html_text: str, headers: Optional[Dict[str, str]] = None) -> Opti
     return None
 
 
+def discover_target_subpages(soup: BeautifulSoup, base_url: str, max_subpages: int = 5) -> List[str]:
+    """
+    Discovers and ranks relevant internal subpages on the website homepage
+    (Contact, Contact Us, About, About Us, Leadership, Team, Locations, etc.)
+    """
+    base_domain = extract_domain(base_url)
+    normalized_base = base_url
+    try:
+        u = urlparse(base_url)
+        normalized_base = f"{u.scheme}://{u.netloc}{u.path.rstrip('/') or '/'}"
+    except Exception:
+        pass
+
+    scored_map: Dict[str, int] = {}
+
+    for a in soup.find_all("a", href=True):
+        href = (a.get("href") or "").strip()
+        label = " ".join((a.get_text() or "").split()).strip()
+        if not href or href.startswith(("#", "mailto:", "tel:", "javascript:", "data:")):
+            continue
+        try:
+            resolved_str = urljoin(base_url, href).split("#")[0]
+            resolved = urlparse(resolved_str)
+            if resolved.scheme.lower() not in ("http", "https"):
+                continue
+            if base_domain and extract_domain(resolved_str) != base_domain:
+                continue
+            canonical = f"{resolved.scheme}://{resolved.netloc}{resolved.path.rstrip('/') or '/'}"
+            if canonical == normalized_base:
+                continue
+            if SKIP_SUBPAGE_PATTERNS.search(resolved.path) or SKIP_SUBPAGE_PATHS.search(resolved.path):
+                continue
+
+            target_text = f"{re.sub(r'[-_/]+', ' ', resolved.path)} {label}".lower()
+            best_score = 0
+            for pattern, score in SUBPAGE_PRIORITIES:
+                if pattern.search(target_text) and score > best_score:
+                    best_score = score
+            if best_score > 0:
+                prev = scored_map.get(canonical, 0)
+                if best_score > prev:
+                    scored_map[canonical] = best_score
+        except Exception:
+            continue
+
+    return [
+        u for u, _ in sorted(scored_map.items(), key=lambda kv: kv[1], reverse=True)[:max_subpages]
+    ]
+
+
+def has_domain_email(emails: Set[str], website_url: str) -> bool:
+    """Returns True if any extracted email matches the business website's domain."""
+    site_domain = extract_domain(website_url)
+    if not site_domain:
+        return len(emails) > 0
+    for em in emails:
+        if "@" not in em:
+            continue
+        d = em.split("@", 1)[1].lower()
+        if d == site_domain or d.endswith("." + site_domain):
+            return True
+    return False
+
+
+def has_any_social(socials: SocialLinks) -> bool:
+    """Returns True if at least one social link has been extracted."""
+    return bool(socials.facebook or socials.instagram or socials.linkedin or socials.whatsapp)
+
+
+def is_info_complete(
+    lead: LeadItem,
+    all_emails: Set[str],
+    website_url: str,
+    extract_emails: bool = True,
+    extract_socials: bool = True,
+) -> bool:
+    """
+    Returns True when all requested contact fields (domain email, phone, and social links)
+    are satisfied so subpage crawling can stop early.
+    """
+    email_done = (not extract_emails) or has_domain_email(all_emails, website_url)
+    phone_done = bool(lead.phone and str(lead.phone).strip())
+    social_done = (not extract_socials) or has_any_social(lead.social_links)
+    return email_done and phone_done and social_done
+
+
 def discover_target_pages(soup: BeautifulSoup, base_url: str, max_pages: int = 3) -> List[str]:
     """
     Discovers candidate subpages to crawl when Homepage does not have an email:
@@ -850,11 +1184,63 @@ _LEGACY_SSL_CTX.verify_mode = ssl.CERT_NONE
 _LEGACY_SSL_CTX.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0x4)
 
 
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """URLLib redirect handler that enforces SSRF guard and caps redirects at 4 hops."""
+
+    def __init__(self, max_hops: int = 4):
+        super().__init__()
+        self.max_hops = max_hops
+        self.hops = 0
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if self.hops >= self.max_hops or not is_safe_public_url(newurl):
+            raise urllib.error.HTTPError(newurl, code, "Blocked unsafe or excessive redirect", headers, fp)
+        self.hops += 1
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _fetch_with_safe_redirects(
+    url: str,
+    timeout: float,
+    proxy_kwargs: Dict[str, Any],
+) -> Optional[Any]:
+    """Performs curl_cffi GET with manual redirect following (up to 4 hops) and SSRF checks."""
+    current_url = url
+    if not is_safe_public_url(current_url):
+        return None
+    response = requests.get(
+        current_url,
+        impersonate=DEFAULT_IMPERSONATE,
+        timeout=timeout,
+        verify=False,
+        allow_redirects=False,
+        **proxy_kwargs,
+    )
+    hops = 0
+    while 300 <= getattr(response, "status_code", 0) < 400 and hops < 4:
+        location = response.headers.get("location") if getattr(response, "headers", None) else None
+        if not location:
+            break
+        next_url = urljoin(current_url, location)
+        if not is_safe_public_url(next_url):
+            return None
+        current_url = next_url
+        hops += 1
+        response = requests.get(
+            current_url,
+            impersonate=DEFAULT_IMPERSONATE,
+            timeout=timeout,
+            verify=False,
+            allow_redirects=False,
+            **proxy_kwargs,
+        )
+    return response
+
+
 def fetch_html(url: str, timeout: float = 3.5) -> Optional[str]:
     """
     Fetches HTML content with curl_cffi using chrome124 TLS fingerprint.
-    Does NOT pass conflicting manual headers so curl_cffi's native Chrome JA3
-    fingerprint and headers are preserved without triggering WAF 403 blocks.
+    Enforces SSRF guard (is_safe_public_url) on initial URL and every redirect hop (up to 4).
     Falls back to Python urllib with legacy TLS renegotiation support when servers
     reset HTTP/2 streams (curl error 92/56).
     """
@@ -862,6 +1248,8 @@ def fetch_html(url: str, timeout: float = 3.5) -> Optional[str]:
         return None
 
     clean_url = clean_website_url(url) or url
+    if not is_safe_public_url(clean_url):
+        return None
 
     # 1. Primary: curl_cffi with native chrome124 browser profile (no conflicting manual headers).
     # Rotate Webshare proxies here too so Render's datacenter IP is not repeatedly blocked.
@@ -870,14 +1258,9 @@ def fetch_html(url: str, timeout: float = 3.5) -> Optional[str]:
     for attempt in range(attempts):
         endpoint, proxy_kwargs = proxy_manager.request_kwargs()
         try:
-            response = requests.get(
-                clean_url,
-                impersonate=DEFAULT_IMPERSONATE,
-                timeout=timeout,
-                verify=False,
-                allow_redirects=True,
-                **proxy_kwargs,
-            )
+            response = _fetch_with_safe_redirects(clean_url, timeout=timeout, proxy_kwargs=proxy_kwargs)
+            if response is None:
+                return None
         except Exception as exc:
             if endpoint:
                 proxy_manager.mark_failed(endpoint, "network/timeout error")
@@ -904,6 +1287,10 @@ def fetch_html(url: str, timeout: float = 3.5) -> Optional[str]:
 
     # 2. Secondary fallback: Python urllib with legacy server connect & Chrome UA (bypasses HTTP/2 stream resets)
     try:
+        opener = urllib.request.build_opener(
+            _SafeRedirectHandler(max_hops=4),
+            urllib.request.HTTPSHandler(context=_LEGACY_SSL_CTX),
+        )
         req = urllib.request.Request(
             clean_url,
             headers={
@@ -912,7 +1299,7 @@ def fetch_html(url: str, timeout: float = 3.5) -> Optional[str]:
                 "Accept-Language": "en-US,en;q=0.9",
             },
         )
-        with urllib.request.urlopen(req, context=_LEGACY_SSL_CTX, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             text = resp.read().decode("utf-8", errors="replace")
             if resp.status == 200 and text:
                 return text
@@ -921,8 +1308,12 @@ def fetch_html(url: str, timeout: float = 3.5) -> Optional[str]:
 
     # 3. Simple UA fallback
     try:
+        opener = urllib.request.build_opener(
+            _SafeRedirectHandler(max_hops=4),
+            urllib.request.HTTPSHandler(context=_LEGACY_SSL_CTX),
+        )
         req = urllib.request.Request(clean_url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, context=_LEGACY_SSL_CTX, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             text = resp.read().decode("utf-8", errors="replace")
             if resp.status == 200 and text:
                 return text
@@ -932,25 +1323,19 @@ def fetch_html(url: str, timeout: float = 3.5) -> Optional[str]:
     # 4. HTTP scheme fallback if HTTPS had TLS error
     if clean_url.startswith("https://"):
         http_url = clean_url.replace("https://", "http://", 1)
-        fallback_endpoint, fallback_proxy_kwargs = proxy_manager.request_kwargs()
-        try:
-            response = requests.get(
-                http_url,
-                impersonate=DEFAULT_IMPERSONATE,
-                timeout=2.0,
-                verify=False,
-                allow_redirects=True,
-                **fallback_proxy_kwargs,
-            )
-            if response.status_code == 200 and response.text:
-                proxy_manager.mark_success(fallback_endpoint)
-                return response.text
-            if response.status_code in (429, 403) and fallback_endpoint:
-                proxy_manager.mark_failed(fallback_endpoint, f"HTTP {response.status_code}")
-        except Exception as exc:
-            if fallback_endpoint:
-                proxy_manager.mark_failed(fallback_endpoint, "network/timeout error")
-                print(f"[Proxy] HTTP fallback via {fallback_endpoint.label} failed: {redact_proxy_text(exc)}", flush=True)
+        if is_safe_public_url(http_url):
+            fallback_endpoint, fallback_proxy_kwargs = proxy_manager.request_kwargs()
+            try:
+                response = _fetch_with_safe_redirects(http_url, timeout=2.0, proxy_kwargs=fallback_proxy_kwargs)
+                if response is not None and response.status_code == 200 and response.text:
+                    proxy_manager.mark_success(fallback_endpoint)
+                    return response.text
+                if response is not None and response.status_code in (429, 403) and fallback_endpoint:
+                    proxy_manager.mark_failed(fallback_endpoint, f"HTTP {response.status_code}")
+            except Exception as exc:
+                if fallback_endpoint:
+                    proxy_manager.mark_failed(fallback_endpoint, "network/timeout error")
+                    print(f"[Proxy] HTTP fallback via {fallback_endpoint.label} failed: {redact_proxy_text(exc)}", flush=True)
 
     return None
 
@@ -1009,9 +1394,7 @@ def enrich_single_lead(
             return lead
 
         soup_home = BeautifulSoup(html_home, "lxml")
-
-        if stop_event and stop_event.is_set():
-            return lead
+        home_jsonld = extract_jsonld_objects(soup_home)
 
         if stop_event and stop_event.is_set():
             return lead
@@ -1026,41 +1409,64 @@ def enrich_single_lead(
 
         # Extract Phone from website if missing from Google Maps
         if not lead.phone:
-            lead.phone = extract_phone_from_soup(soup_home, country_code=country_code)
+            lead.phone = extract_phone_from_html(soup_home, home_jsonld, country_code=country_code)
+
+        # Extract Address from JSON-LD if missing
+        if not lead.address:
+            lead.address = extract_address_from_jsonld(home_jsonld)
 
         # Extract Emails from homepage
         all_emails: Set[str] = set()
         if extract_email_opt:
             all_emails.update(extract_emails_from_page(soup_home, html_home))
 
-        # Check if homepage already yielded a high-confidence matching domain email
-        has_domain_email = False
-        if extract_email_opt and all_emails:
-            site_domain = extract_domain(clean_url)
-            for em in all_emails:
-                if is_valid_email(em):
-                    parts = em.split("@")
-                    if len(parts) == 2 and site_domain and (site_domain in parts[1] or parts[1].endswith(site_domain)):
-                        has_domain_email = True
-                        break
+        # 2. Smart Early Stop: Crawl up to 5 prioritized subpages until all requested info is complete
+        max_sub = max(max_pages or 5, 5) if max_pages != 0 else 0
+        if (
+            max_sub > 0
+            and not is_info_complete(
+                lead,
+                all_emails,
+                clean_url,
+                extract_emails=extract_email_opt,
+                extract_socials=extract_social_opt,
+            )
+            and not (stop_event and stop_event.is_set())
+        ):
+            subpage_urls = discover_target_subpages(soup_home, clean_url, max_subpages=max_sub)
+            for contact_url in subpage_urls:
+                if stop_event and stop_event.is_set():
+                    break
+                if is_info_complete(
+                    lead,
+                    all_emails,
+                    clean_url,
+                    extract_emails=extract_email_opt,
+                    extract_socials=extract_social_opt,
+                ):
+                    break
 
-        # 2. Early Stop: Only crawl 1 contact subpage if no domain email on homepage yet!
-        if not has_domain_email and (extract_email_opt or extract_social_opt):
-            if not (stop_event and stop_event.is_set()):
-                subpage_urls = discover_target_pages(soup_home, clean_url, max_pages=1)
-                if subpage_urls and not (stop_event and stop_event.is_set()):
-                    contact_url = subpage_urls[0]
-                    html_sub = fetch_html(contact_url, timeout=2.5)
-                    if html_sub and not (stop_event and stop_event.is_set()):
-                        soup_sub = BeautifulSoup(html_sub, "lxml")
-                        if extract_email_opt:
-                            all_emails.update(extract_emails_from_page(soup_sub, html_sub))
-                        if extract_social_opt:
-                            lead.social_links = extract_socials(soup_sub, lead.social_links)
-                        if not lead.phone:
-                            lead.phone = extract_phone_from_soup(soup_sub, country_code=country_code)
-                        if detect_cms_opt and not lead.cms_tech:
-                            lead.cms_tech = detect_cms(html_sub)
+                html_sub = fetch_html(contact_url, timeout=2.5)
+                if not html_sub or (stop_event and stop_event.is_set()):
+                    continue
+
+                soup_sub = BeautifulSoup(html_sub, "lxml")
+                sub_jsonld = extract_jsonld_objects(soup_sub)
+                if extract_email_opt:
+                    all_emails.update(extract_emails_from_page(soup_sub, html_sub))
+                if extract_social_opt:
+                    lead.social_links = extract_socials(soup_sub, lead.social_links)
+                if not lead.phone:
+                    lead.phone = extract_phone_from_html(soup_sub, sub_jsonld, country_code=country_code)
+                if not lead.address:
+                    lead.address = extract_address_from_jsonld(sub_jsonld)
+                if detect_cms_opt and not lead.cms_tech:
+                    lead.cms_tech = detect_cms(html_sub)
+                try:
+                    soup_sub.decompose()
+                except Exception:
+                    pass
+                soup_sub = None
 
         # 3. Select strictly ONE single best email (no junk, no placeholders, no agency footers)
         if extract_email_opt and not (stop_event and stop_event.is_set()):

@@ -96,6 +96,15 @@ def init_db() -> None:
         )
         c.execute("CREATE INDEX IF NOT EXISTS idx_sessions_subject ON sessions(subject)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at)")
+        c.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT
+            )
+            """
+        )
 
         # Migrate the legacy users table (old sha256 hashes) if it exists.
         legacy_exists = c.execute(
@@ -715,6 +724,44 @@ def cloud_available(force: bool = False) -> bool:
 
 def cloud_client():
     return _get_cloud_client()
+
+
+# ---------------------------------------------------------------------------
+# App settings / Admin bootstrap password hash
+# ---------------------------------------------------------------------------
+
+def hash_password(password: str) -> str:
+    """Hashes a password using PBKDF2-HMAC-SHA256 with a random salt."""
+    return _hash_password(password)
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Verifies a password against a stored PBKDF2-HMAC-SHA256 or legacy hash."""
+    return _verify_password(password, stored_hash)
+
+
+def get_admin_password_hash() -> Optional[str]:
+    """Returns the bootstrapped admin password hash if set."""
+    init_db()
+    with _db_lock, _conn() as c:
+        row = c.execute(
+            "SELECT value FROM app_settings WHERE key = 'admin_password_hash'"
+        ).fetchone()
+    return str(row["value"]) if row and row["value"] else None
+
+
+def set_admin_password_hash_once(password_hash: str) -> bool:
+    """Persists the admin password hash once; returns False if already configured."""
+    if not password_hash:
+        return False
+    init_db()
+    with _db_lock, _conn() as c:
+        cursor = c.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value, updated_at) VALUES ('admin_password_hash', ?, ?)",
+            (password_hash, _utc_now()),
+        )
+        c.commit()
+        return cursor.rowcount > 0
 
 
 init_db()

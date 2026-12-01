@@ -244,6 +244,35 @@ CREATE TABLE IF NOT EXISTS system_logs (
 CREATE INDEX IF NOT EXISTS idx_system_logs_id ON system_logs(id DESC);
 CREATE INDEX IF NOT EXISTS idx_system_logs_level ON system_logs(level, id DESC);
 CREATE INDEX IF NOT EXISTS idx_system_logs_job ON system_logs(job_id);
+
+CREATE TABLE IF NOT EXISTS custom_proxies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    proxy_url TEXT UNIQUE NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS job_proxy_stats (
+    job_id TEXT NOT NULL,
+    bucket_key TEXT NOT NULL,
+    proxy_id TEXT NOT NULL,
+    label TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'proxy',
+    requests INTEGER DEFAULT 0,
+    successes INTEGER DEFAULT 0,
+    failures INTEGER DEFAULT 0,
+    blocked INTEGER DEFAULT 0,
+    block_reasons TEXT DEFAULT '[]',
+    last_used_at TEXT,
+    PRIMARY KEY (job_id, bucket_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_job_proxy_stats_job_id ON job_proxy_stats(job_id);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 
@@ -1505,6 +1534,257 @@ def clean_mock_jobs_sync() -> int:
             cursor.execute(f"DELETE FROM active_jobs WHERE job_id IN ({placeholders})", mock_job_ids)
             conn.commit()
             return len(mock_job_ids)
+
+
+# ============================================================================
+# Custom Proxies, Admin Bootstrap Settings, & Per-Job Proxy Audit
+# ============================================================================
+
+def _sanitize_proxy_text(text: str, max_len: int = 120) -> str:
+    import re
+    cleaned = re.sub(r"//[^@\s]+@", "//***@", str(text or ""))
+    cleaned = re.sub(r"([a-zA-Z0-9._-]+):([^@\s]+)@(\d+\.\d+\.\d+\.\d+)", r"***@\3", cleaned)
+    return cleaned[:max_len]
+
+
+def get_custom_proxies_sync() -> List[str]:
+    """Returns persisted custom proxy URLs from SQLite."""
+    try:
+        with get_sync_connection() as conn:
+            rows = conn.execute("SELECT proxy_url FROM custom_proxies ORDER BY id ASC").fetchall()
+            return [str(r["proxy_url"]) for r in rows if r["proxy_url"]]
+    except Exception as exc:
+        print(f"[TempStore] get_custom_proxies_sync error: {exc}", flush=True)
+        return []
+
+
+async def get_custom_proxies() -> List[str]:
+    return await asyncio.to_thread(get_custom_proxies_sync)
+
+
+def set_custom_proxies_sync(proxies: List[str]) -> None:
+    """Replaces persisted custom proxy URLs in SQLite."""
+    cleaned = [str(p).strip() for p in (proxies or []) if str(p).strip()]
+    with _sync_db_lock:
+        with get_sync_connection() as conn:
+            conn.execute("DELETE FROM custom_proxies")
+            if cleaned:
+                conn.executemany(
+                    "INSERT OR IGNORE INTO custom_proxies (proxy_url) VALUES (?)",
+                    [(p,) for p in cleaned],
+                )
+            conn.commit()
+
+
+async def set_custom_proxies(proxies: List[str]) -> None:
+    await asyncio.to_thread(set_custom_proxies_sync, proxies)
+
+
+def get_admin_password_hash_sync() -> Optional[str]:
+    """Returns the one-time bootstrapped admin password hash if configured."""
+    try:
+        with get_sync_connection() as conn:
+            row = conn.execute(
+                "SELECT value FROM app_settings WHERE key = 'admin_password_hash'"
+            ).fetchone()
+            return str(row["value"]) if row and row["value"] else None
+    except Exception:
+        return None
+
+
+def set_admin_password_hash_once_sync(password_hash: str) -> bool:
+    """Stores the admin password hash once; returns False if already set."""
+    if not password_hash:
+        return False
+    with _sync_db_lock:
+        with get_sync_connection() as conn:
+            cursor = conn.execute(
+                "INSERT OR IGNORE INTO app_settings (key, value, updated_at) VALUES ('admin_password_hash', ?, CURRENT_TIMESTAMP)",
+                (password_hash,),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+
+def record_job_proxy_event_sync(
+    job_id: Optional[str],
+    proxy_id: str,
+    label: str,
+    mode: str = "proxy",
+    ok: bool = True,
+    blocked: bool = False,
+    reason: Optional[str] = None,
+) -> None:
+    """Records per-job proxy usage and block/failure audit statistics."""
+    if not job_id:
+        return
+    clean_mode = "direct" if mode == "direct" else "proxy"
+    clean_label = _sanitize_proxy_text(label or "unknown", max_len=80)
+    bucket_key = "direct_server_ip" if clean_mode == "direct" else clean_label
+    now = _iso_now()
+    sanitized_reason = _sanitize_proxy_text(reason, max_len=120) if reason else None
+
+    try:
+        with _sync_db_lock:
+            with get_sync_connection() as conn:
+                row = conn.execute(
+                    """
+                    SELECT requests, successes, failures, blocked, block_reasons
+                    FROM job_proxy_stats
+                    WHERE job_id = ? AND bucket_key = ?
+                    """,
+                    (job_id, bucket_key),
+                ).fetchone()
+
+                if row:
+                    requests_cnt = int(row["requests"] or 0) + 1
+                    successes_cnt = int(row["successes"] or 0) + (1 if ok else 0)
+                    failures_cnt = int(row["failures"] or 0) + (0 if ok else 1)
+                    is_blocked = 1 if (row["blocked"] or blocked) else 0
+                    try:
+                        reasons = json.loads(row["block_reasons"] or "[]")
+                        if not isinstance(reasons, list):
+                            reasons = []
+                    except Exception:
+                        reasons = []
+                else:
+                    requests_cnt = 1
+                    successes_cnt = 1 if ok else 0
+                    failures_cnt = 0 if ok else 1
+                    is_blocked = 1 if blocked else 0
+                    reasons = []
+
+                if sanitized_reason and sanitized_reason not in reasons and len(reasons) < 3:
+                    reasons.append(sanitized_reason)
+
+                conn.execute(
+                    """
+                    INSERT INTO job_proxy_stats (
+                        job_id, bucket_key, proxy_id, label, mode,
+                        requests, successes, failures, blocked, block_reasons, last_used_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(job_id, bucket_key) DO UPDATE SET
+                        proxy_id = excluded.proxy_id,
+                        label = excluded.label,
+                        mode = excluded.mode,
+                        requests = excluded.requests,
+                        successes = excluded.successes,
+                        failures = excluded.failures,
+                        blocked = excluded.blocked,
+                        block_reasons = excluded.block_reasons,
+                        last_used_at = excluded.last_used_at
+                    """,
+                    (
+                        job_id,
+                        bucket_key,
+                        str(proxy_id or bucket_key),
+                        clean_label,
+                        clean_mode,
+                        requests_cnt,
+                        successes_cnt,
+                        failures_cnt,
+                        is_blocked,
+                        json.dumps(reasons, ensure_ascii=False),
+                        now,
+                    ),
+                )
+                conn.commit()
+    except Exception as exc:
+        print(f"[TempStore] record_job_proxy_event_sync error: {exc}", flush=True)
+
+
+async def record_job_proxy_event(
+    job_id: Optional[str],
+    proxy_id: str,
+    label: str,
+    mode: str = "proxy",
+    ok: bool = True,
+    blocked: bool = False,
+    reason: Optional[str] = None,
+) -> None:
+    await asyncio.to_thread(
+        record_job_proxy_event_sync,
+        job_id,
+        proxy_id,
+        label,
+        mode,
+        ok,
+        blocked,
+        reason,
+    )
+
+
+def get_job_proxy_stats_sync(job_id: str) -> Dict[str, Any]:
+    """Returns used/blocked proxy entries and summary for a job."""
+    entries: List[Dict[str, Any]] = []
+    try:
+        with get_sync_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT proxy_id, label, mode, requests, successes, failures, blocked, block_reasons, last_used_at
+                FROM job_proxy_stats
+                WHERE job_id = ?
+                ORDER BY blocked DESC, requests DESC
+                """,
+                (job_id,),
+            ).fetchall()
+            for r in rows:
+                try:
+                    reasons = json.loads(r["block_reasons"] or "[]")
+                    if not isinstance(reasons, list):
+                        reasons = []
+                except Exception:
+                    reasons = []
+                entries.append(
+                    {
+                        "proxy_id": r["proxy_id"],
+                        "label": r["label"],
+                        "mode": r["mode"],
+                        "requests": int(r["requests"] or 0),
+                        "successes": int(r["successes"] or 0),
+                        "failures": int(r["failures"] or 0),
+                        "blocked": bool(r["blocked"]),
+                        "block_reasons": reasons,
+                        "last_used_at": r["last_used_at"],
+                    }
+                )
+    except Exception as exc:
+        print(f"[TempStore] get_job_proxy_stats_sync error: {exc}", flush=True)
+
+    proxy_entries = [e for e in entries if e["mode"] == "proxy"]
+    blocked_entries = [e for e in entries if e["blocked"]]
+    blocked_proxies = [e for e in blocked_entries if e["mode"] == "proxy"]
+    direct_entry = next((e for e in entries if e["mode"] == "direct"), None)
+
+    summary = {
+        "total_requests": sum(e["requests"] for e in entries),
+        "total_successes": sum(e["successes"] for e in entries),
+        "total_failures": sum(e["failures"] for e in entries),
+        "used_count": len(proxy_entries),
+        "blocked_count": len(blocked_proxies),
+        "direct_requests": direct_entry["requests"] if direct_entry else 0,
+        "used_labels": [e["label"] for e in proxy_entries[:10]],
+        "blocked_labels": [e["label"] for e in blocked_proxies[:10]],
+    }
+    return {
+        "used_proxies": entries,
+        "blocked_proxies": blocked_entries,
+        "summary": summary,
+    }
+
+
+async def get_job_proxy_stats(job_id: str) -> Dict[str, Any]:
+    return await asyncio.to_thread(get_job_proxy_stats_sync, job_id)
+
+
+def get_job_proxy_summary_sync(job_id: str) -> Dict[str, Any]:
+    """Returns only the summary dict for a job's proxy usage."""
+    return get_job_proxy_stats_sync(job_id)["summary"]
+
+
+async def get_job_proxy_summary(job_id: str) -> Dict[str, Any]:
+    return await asyncio.to_thread(get_job_proxy_summary_sync, job_id)
 
 
 # Ensure tables and migrations exist on load

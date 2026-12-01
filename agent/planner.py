@@ -7,8 +7,11 @@ import os
 import json
 import re
 import math
+import asyncio
 import datetime
-from typing import Optional, List
+import urllib.request
+import urllib.parse
+from typing import Optional, List, Dict, Any
 
 from config import (
     GEMINI_API_KEY,
@@ -164,6 +167,44 @@ def _parse_target_leads_num(raw_str: str) -> Optional[int]:
         return None
 
 
+def normalize_bengali_digits(text: str) -> str:
+    """Normalizes Bengali numerals (০-৯) to ASCII digits (0-9)."""
+    if not text:
+        return ""
+    bengali_digits = "০১২৩৪৫৬৭৮৯"
+    out = text
+    for i, b_char in enumerate(bengali_digits):
+        out = out.replace(b_char, str(i))
+    return out
+
+
+def strip_filter_phrases(text: str) -> str:
+    """
+    Strips rating, review, lead count, website, and contact filter modifiers
+    from a natural language prompt so only clean business category + location remain.
+    """
+    out = normalize_bengali_digits(text)
+    out = re.sub(r"\b(?:with\s+)?(?:a\s+)?rating\s+(?:between\s+)?\d(?:\.\d+)?\s*(?:to|and|-)\s*\d(?:\.\d+)?(?:\s*stars?)?\b", " ", out, flags=re.I)
+    out = re.sub(r"\b(?:between\s+)?\d(?:\.\d+)?\s*(?:to|-)\s*\d(?:\.\d+)?\s*(?:stars?|rating)\b", " ", out, flags=re.I)
+    out = re.sub(r"\b(?:below|under|less\s+than|lower\s+than|max(?:imum)?|up\s+to|<=|<)\s*\d(?:\.\d+)?\s*(?:stars?|rating)\b", " ", out, flags=re.I)
+    out = re.sub(r"\b(?:above|over|more\s+than|higher\s+than|min(?:imum)?|at\s+least|>=|>)\s*\d(?:\.\d+)?\s*(?:stars?|rating)\b", " ", out, flags=re.I)
+    out = re.sub(r"\b(?:rating\s+(?:below|under|less\s+than|above|over|min|max|<=|>=|<|>)\s*\d(?:\.\d+)?)\b", " ", out, flags=re.I)
+    out = re.sub(r"\b\d(?:\.\d+)?\+?\s*(?:stars?)\s*(?:or\s*(?:less|lower|below|more|higher)|and\s*(?:below|under|up|above))?\b", " ", out, flags=re.I)
+    out = re.sub(r"\b(?:very\s+)?(?:low|poor|poorly|bad|weak|worst|negative|struggling|terrible|subpar|high|top|best|great|excellent|highest)[\s-]+(?:rated|ratings?|stars?|score)\b", " ", out, flags=re.I)
+    out = re.sub(r"কম\s*রেটিং|ভালো\s*রেটিং", " ", out)
+    out = re.sub(r"\breviews?\s*(?:between\s*)?\d+\s*(?:to|and|-)\s*\d+\b", " ", out, flags=re.I)
+    out = re.sub(r"\b\d+\s*(?:to|-)\s*\d+\s*reviews?\b", " ", out, flags=re.I)
+    out = re.sub(r"\b(?:under|below|less\s+than|fewer\s+than|max(?:imum)?|up\s+to|at\s+least|min(?:imum)?|over|above|more\s+than|<=|>=|<|>)\s*\d+\s*reviews?\b", " ", out, flags=re.I)
+    out = re.sub(r"\b\d+\+\s*reviews?\b", " ", out, flags=re.I)
+    out = re.sub(r"\b(?:low|few|little|minimal|less|high|many)\s+reviews?\b", " ", out, flags=re.I)
+    out = re.sub(r"\b\d[\d,._]*[km]?\s*(?:leads?|results?|ta|ti|টি|টা)\b", " ", out, flags=re.I)
+    out = re.sub(r"\b(?:without|with|no|must\s+have|has|have|only\s+with)\s+(?:an?\s+|their\s+own\s+)?(?:real\s+)?websites?\b", " ", out, flags=re.I)
+    out = re.sub(r"\bwebsite\s+chara\b|ওয়েবসাইট\s*(?:নেই|ছাড়া)", " ", out, flags=re.I)
+    out = re.sub(r"\b(?:with|must\s+have|has|have|only\s+with)\s+(?:an?\s+|verified\s+)?emails?(?:\s+address(?:es)?)?\b", " ", out, flags=re.I)
+    out = re.sub(r"\b(?:with|must\s+have|has|have|only\s+with)\s+(?:a\s+)?phones?(?:\s+numbers?)?\b", " ", out, flags=re.I)
+    return re.sub(r"\s+", " ", out).strip()
+
+
 def extract_target_count(prompt: str) -> Optional[int]:
     """
     Intelligently extracts the requested target leads count from natural language prompts.
@@ -173,11 +214,7 @@ def extract_target_count(prompt: str) -> Optional[int]:
     if not prompt:
         return None
 
-    # Normalize Bengali numerals: ০-৯ -> 0-9
-    bengali_digits = "০১২৩৪৫৬৭৮৯"
-    text = prompt
-    for i, b_char in enumerate(bengali_digits):
-        text = text.replace(b_char, str(i))
+    text = normalize_bengali_digits(prompt)
 
     # 1. Match explicit quantity indicators with units (e.g., "10,000 leads", "500k ta", "500000 companies")
     match = re.search(
@@ -227,12 +264,7 @@ def extract_rating_range(prompt: str) -> tuple[Optional[float], Optional[float]]
     if not prompt:
         return None, None
 
-    # Normalize Bengali numerals
-    bengali_digits = "০১২৩৪৫৬৭৮৯"
-    text = prompt
-    for i, b_char in enumerate(bengali_digits):
-        text = text.replace(b_char, str(i))
-
+    text = normalize_bengali_digits(prompt)
     text_lower = text.lower()
 
     # 1. Two-sided range: "ratting/rating/star 3.5 to 3.99", "3.5 - 3.99 star/rating", "between 3.5 and 3.99"
@@ -280,6 +312,12 @@ def extract_rating_range(prompt: str) -> tuple[Optional[float], Optional[float]]
             except ValueError:
                 pass
 
+    # 4. Qualitative Low/High Rating
+    if re.search(r"\b(?:very\s+)?(?:low|poor|poorly|bad|weak|worst|negative|struggling|terrible|subpar)[\s-]+(?:rated|ratings?|stars?|score)\b|কম\s*রেটিং", text_lower):
+        return 0.0, 4.0
+    if re.search(r"\b(?:high|top|best|great|excellent|highest)[\s-]+(?:rated|ratings?|stars?)\b|ভালো\s*রেটিং", text_lower):
+        return 4.5, None
+
     return None, None
 
 
@@ -291,12 +329,7 @@ def extract_review_range(prompt: str) -> tuple[Optional[int], Optional[int]]:
     if not prompt:
         return None, None
 
-    # Normalize Bengali numerals
-    bengali_digits = "০১২৩৪৫৬৭৮৯"
-    text = prompt
-    for i, b_char in enumerate(bengali_digits):
-        text = text.replace(b_char, str(i))
-
+    text = normalize_bengali_digits(prompt)
     text_lower = text.lower()
 
     # 1. Two-sided range: "review(s) 5-30", "5 to 30 reviews", "between 5 and 30 reviews"
@@ -343,6 +376,10 @@ def extract_review_range(prompt: str) -> tuple[Optional[int], Optional[int]]:
                 return v, None
             except ValueError:
                 pass
+
+    # 4. Qualitative Low Reviews
+    if re.search(r"\b(?:low|few|little|minimal|less)\s+reviews?\b", text_lower):
+        return 0, 20
 
     return None, None
 
@@ -588,35 +625,44 @@ def detect_and_preserve_core_keyword(user_prompt: str, generated_keywords: List[
     return final_keywords if final_keywords else generated_keywords[:1]
 
 
+def is_strict_filter_active(filters: FilterConfig) -> bool:
+    """Returns True when strict filters reduce per-zone yield and require broader geo-expansion."""
+    return bool(
+        filters.max_rating is not None
+        or filters.min_rating >= 4.5
+        or filters.must_have_email
+        or filters.website_requirement == "no_website"
+        or filters.max_reviews is not None
+    )
+
+
 def expand_sub_locations_for_target(
     base_sub_locations: List[SubLocation],
-    target_leads: int,
+    target_leads: Optional[int],
     keywords: List[str],
     country_code: str = "bd",
     min_additional_locations: int = 0,
+    strict_filter: bool = False,
 ) -> List[SubLocation]:
     """
     Dynamically scales sub-locations to ensure sufficient geographic coverage
     for large lead targets (e.g. 5,000, 10,000, 50,000, 500,000 leads)
-    or when additional exploration zones are required to satisfy strict filters.
-    Google Maps reverse API returns up to 120 leads per query (6 pages * 20 results).
-    Assuming an average unique yield of ~70 leads per search:
-        needed_searches = ceil(target_leads / 70)
-        needed_locations = ceil(needed_searches / num_keywords)
-    If needed_locations > len(base_sub_locations), scales up with regional hubs
-    and a concentric hexagonal geo-spatial radial grid around center points.
+    or when additional exploration zones are required to satisfy strict filters
+    (expanding to 12-18+ zones when strict filters are active).
     """
     if not base_sub_locations:
         base_sub_locations = get_default_sub_locations(country_code)
 
-    if (not target_leads or target_leads <= 100) and min_additional_locations <= 0:
+    if (not target_leads or target_leads <= 100) and min_additional_locations <= 0 and not strict_filter:
         return base_sub_locations
 
     num_keywords = max(1, len(keywords))
-    avg_yield_per_search = 70.0
+    avg_yield_per_search = 10.0 if strict_filter else 70.0
     needed_searches = max(1, math.ceil((target_leads or 100) / avg_yield_per_search))
+    min_strict_zones = min(18, max(len(base_sub_locations), 12)) if strict_filter else len(base_sub_locations)
     needed_locations = max(
         len(base_sub_locations) + min_additional_locations,
+        min_strict_zones,
         math.ceil(needed_searches / num_keywords),
     )
 
@@ -702,7 +748,149 @@ def create_offline_fallback_plan(user_prompt: str, target_leads: Optional[int] =
     else:
         country_code = "bd"
 
+_KNOWN_CITY_PATTERN = re.compile(
+    r"\b(?:dhaka|chittagong|chattogram|sylhet|miami|little\s+rock|chicago|new\s+york|nyc|manhattan|brooklyn|"
+    r"los\s+angeles|houston|dallas|san\s+francisco|london|manchester|birmingham|toronto|vancouver|montreal|"
+    r"calgary|sydney|melbourne|brisbane|perth|dubai|abu\s+dhabi|delhi|mumbai|bangalore|bengaluru|"
+    r"hyderabad|chennai|kolkata|pune|ahmedabad|jaipur)\b",
+    re.I,
+)
+
+_GEOCODE_CACHE: Dict[str, Optional[Dict[str, Any]]] = {}
+
+
+def extract_location_phrase(prompt: str) -> Optional[str]:
+    """Extracts the trailing geographic location phrase after prepositions like 'in', 'near', 'at'."""
+    cleaned = strip_filter_phrases(prompt)
+    cleaned = re.sub(r"\b(?:and|or|that|which|having)\s*$", "", cleaned, flags=re.I).strip()
+    match = re.search(r"\b(?:in|near|at|around|within)\s+([a-zA-Z0-9\s,.-]{2,60})$", cleaned, flags=re.I)
+    if not match:
+        return None
+    return match.group(1).strip().rstrip(",.")
+
+
+def geocode_location_phrase(place: str) -> Optional[Dict[str, Any]]:
+    """Synchronous Nominatim geocoding fallback for unknown cities/regions (3s timeout, cached)."""
+    key = (place or "").strip().lower()
+    if not key:
+        return None
+    if key in _GEOCODE_CACHE:
+        return _GEOCODE_CACHE[key]
+
+    try:
+        url = (
+            "https://nominatim.openstreetmap.org/search"
+            f"?q={urllib.parse.quote(place)}&format=json&addressdetails=1&limit=1"
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "LeadPulseHarvester/1.0"})
+        with urllib.request.urlopen(req, timeout=3.0) as resp:
+            if getattr(resp, "status", 200) != 200:
+                _GEOCODE_CACHE[key] = None
+                return None
+            rows = json.loads(resp.read().decode("utf-8", errors="replace"))
+            if not isinstance(rows, list) or not rows:
+                _GEOCODE_CACHE[key] = None
+                return None
+            first = rows[0]
+            lat = float(first.get("lat"))
+            lon = float(first.get("lon"))
+            if not (math.isfinite(lat) and math.isfinite(lon)):
+                _GEOCODE_CACHE[key] = None
+                return None
+            addr = first.get("address") or {}
+            result = {
+                "lat": lat,
+                "lon": lon,
+                "country_code": str(addr.get("country_code") or "us").lower(),
+                "display_name": place,
+            }
+            _GEOCODE_CACHE[key] = result
+            return result
+    except Exception:
+        return None
+
+
+async def geocode_location_phrase_async(place: str) -> Optional[Dict[str, Any]]:
+    """Async Nominatim geocoding fallback for unknown cities/regions."""
+    return await asyncio.to_thread(geocode_location_phrase, place)
+
+
+def build_radial_sub_locations(area_label: str, lat: float, lon: float) -> List[SubLocation]:
+    """Builds 5 radial sub-locations (center + N/S/E/W) around a geocoded city center."""
+    return [
+        SubLocation(area_name=area_label, lat=round(lat, 5), lon=round(lon, 5), radius=4000.0),
+        SubLocation(area_name=f"North {area_label}", lat=round(lat + 0.035, 5), lon=round(lon, 5), radius=3500.0),
+        SubLocation(area_name=f"South {area_label}", lat=round(lat - 0.035, 5), lon=round(lon, 5), radius=3500.0),
+        SubLocation(area_name=f"East {area_label}", lat=round(lat, 5), lon=round(lon + 0.035, 5), radius=3500.0),
+        SubLocation(area_name=f"West {area_label}", lat=round(lat, 5), lon=round(lon - 0.035, 5), radius=3500.0),
+    ]
+
+
+def extract_core_keyword(prompt: str) -> str:
+    """Strips filter phrases, trailing location phrases, and conversational lead-ins."""
+    cleaned = strip_filter_phrases(prompt)
+    cleaned = re.sub(r"\b(?:in|near|at|around|within)\s+[a-zA-Z0-9\s,.-]+$", " ", cleaned, flags=re.I).strip()
+    lead_in_re = re.compile(
+        r"^(?:please\s+)?(?:i(?:'m|\s+am)?\s+)?(?:looking\s+for|find(?:\s+me)?|get(?:\s+me)?|give(?:\s+me)?|"
+        r"search(?:\s+for)?|scrape|extract|collect|fetch|show(?:\s+me)?|list(?:\s+of)?|i\s+need|i\s+want|need|want)\s+",
+        re.I,
+    )
+    for _ in range(3):
+        nxt = lead_in_re.sub("", cleaned).strip()
+        if nxt == cleaned:
+            break
+        cleaned = nxt
+
+    cleaned = re.sub(r"^(?:a|an|the|some|all|any|only)\s+", "", cleaned, flags=re.I)
+    cleaned = re.sub(r"\s+(?:with|and|or|that|which|having|who\s+have)$", "", cleaned, flags=re.I)
+    cleaned = re.sub(r"^[,.\-–—:;]+|[,.\-–—:;]+$", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned or prompt.strip()[:60]
+
+
+def create_offline_fallback_plan(
+    user_prompt: str,
+    target_leads: Optional[int] = None,
+    skip_geocode: bool = False,
+) -> ActionPlan:
+    """Provides a deterministic fallback plan if no API key is provided."""
+    prompt_lower = user_prompt.lower()
+
+    # Check if user wants no website / has website / phone / email / seo audit
+    is_no_website = bool(re.search(r"no website|without website|without a website|website chara|ওয়েবসাইট নেই|ওয়েবসাইট ছাড়া", prompt_lower))
+    is_has_website = bool(re.search(r"\bwith\s+(?:a\s+|their\s+own\s+)?(?:real\s+)?websites?\b", prompt_lower)) and not is_no_website
+    must_have_phone = bool(re.search(r"\b(?:with|must\s+have|has|have|only\s+with)\s+(?:a\s+)?phones?(?:\s+numbers?)?\b", prompt_lower))
+    must_have_email = bool(re.search(r"\b(?:with|must\s+have|has|have|only\s+with)\s+(?:an?\s+|verified\s+)?emails?(?:\s+address(?:es)?)?\b", prompt_lower))
+    is_seo_audit = any(w in prompt_lower for w in ["seo", "audit", "page score", "website review", "technical analysis"])
+
+    # Determine Country & Micro-zones
+    if any(w in prompt_lower for w in ["india", "indian", "delhi", "mumbai", "bangalore", "bengaluru", "hyderabad", "chennai", "kolkata", "pune", "ahmedabad", "jaipur"]):
+        country_code = "in"
+    elif any(w in prompt_lower for w in ["canada", "toronto", "vancouver", "montreal", "calgary", "ottawa", "ontario", "quebec", "alberta"]):
+        country_code = "ca"
+    elif any(w in prompt_lower for w in ["usa", "united states", "new york", "los angeles", "chicago", "miami", "houston", "texas", "california", "florida"]):
+        country_code = "us"
+    elif any(w in prompt_lower for w in ["uk", "united kingdom", "london", "manchester", "birmingham", "england"]):
+        country_code = "gb"
+    elif any(w in prompt_lower for w in ["australia", "sydney", "melbourne", "brisbane", "perth"]):
+        country_code = "au"
+    elif any(w in prompt_lower for w in ["uae", "dubai", "abu dhabi", "sharjah"]):
+        country_code = "ae"
+    else:
+        country_code = "bd"
+
     sub_locations = get_default_sub_locations(country_code)
+
+    # Nominatim geocoding fallback for unknown cities not in built-in hubs
+    if not skip_geocode and not _KNOWN_CITY_PATTERN.search(user_prompt):
+        loc_phrase = extract_location_phrase(user_prompt)
+        if loc_phrase:
+            geo = geocode_location_phrase(loc_phrase)
+            if geo:
+                country_code = geo.get("country_code") or country_code
+                sub_locations = build_radial_sub_locations(
+                    geo["display_name"], geo["lat"], geo["lon"]
+                )
 
     # Dynamic Keywords based on query
     raw_extracted_kw = extract_raw_keyword_from_prompt(user_prompt)
@@ -722,11 +910,29 @@ def create_offline_fallback_plan(user_prompt: str, target_leads: Optional[int] =
     keywords = detect_and_preserve_core_keyword(user_prompt, keywords)
     final_target = target_leads or extract_target_count(user_prompt)
 
-    if final_target and final_target > 100:
-        sub_locations = expand_sub_locations_for_target(sub_locations, final_target, keywords, country_code)
-
     fb_min_r, fb_max_r = extract_rating_range(user_prompt)
     fb_min_rev, fb_max_rev = extract_review_range(user_prompt)
+
+    filters = FilterConfig(
+        website_requirement="no_website" if is_no_website else ("has_real_website" if is_has_website else "any"),
+        must_have_phone=must_have_phone or True,
+        must_have_email=must_have_email,
+        min_rating=fb_min_r if fb_min_r is not None else 0.0,
+        max_rating=fb_max_r,
+        min_reviews=fb_min_rev if fb_min_rev is not None else 0,
+        max_reviews=fb_max_rev,
+        max_pages_per_search=6 if (final_target and final_target >= 100) else 3,
+    )
+
+    strict_active = is_strict_filter_active(filters)
+    if (final_target and final_target > 100) or strict_active:
+        sub_locations = expand_sub_locations_for_target(
+            sub_locations,
+            final_target,
+            keywords,
+            country_code,
+            strict_filter=strict_active,
+        )
 
     return ActionPlan(
         user_prompt=user_prompt,
@@ -735,22 +941,80 @@ def create_offline_fallback_plan(user_prompt: str, target_leads: Optional[int] =
         language="en",
         target_leads=final_target,
         sub_locations=sub_locations,
-        filters=FilterConfig(
-            website_requirement="no_website" if is_no_website else "any",
-            must_have_phone=True,
-            min_rating=fb_min_r if fb_min_r is not None else 0.0,
-            max_rating=fb_max_r,
-            min_reviews=fb_min_rev if fb_min_rev is not None else 0,
-            max_reviews=fb_max_rev,
-            max_pages_per_search=6 if (final_target and final_target >= 100) else 3,
-        ),
+        filters=filters,
         enrichment=EnrichmentConfig(
-            enabled=not is_no_website,
-            extract_emails=not is_no_website,
+            enabled=(not is_no_website) or must_have_email,
+            extract_emails=(not is_no_website) or must_have_email,
             extract_socials=not is_no_website,
-            detect_cms=True,
+            detect_cms=not is_no_website,
+            audit_seo=is_seo_audit,
         ),
     )
+
+
+async def create_offline_fallback_plan_async(
+    user_prompt: str,
+    target_leads: Optional[int] = None,
+) -> ActionPlan:
+    """Async variant of offline fallback plan using non-blocking Nominatim geocoding."""
+    plan = create_offline_fallback_plan(user_prompt, target_leads=target_leads, skip_geocode=True)
+    if not _KNOWN_CITY_PATTERN.search(user_prompt):
+        loc_phrase = extract_location_phrase(user_prompt)
+        if loc_phrase:
+            geo = await geocode_location_phrase_async(loc_phrase)
+            if geo:
+                plan.country_code = geo.get("country_code") or plan.country_code
+                radial = build_radial_sub_locations(geo["display_name"], geo["lat"], geo["lon"])
+                plan.sub_locations = expand_sub_locations_for_target(
+                    radial,
+                    plan.target_leads,
+                    plan.keywords,
+                    plan.country_code,
+                    strict_filter=is_strict_filter_active(plan.filters),
+                )
+    return plan
+
+
+def apply_deterministic_safeguards(plan: ActionPlan, user_prompt: str) -> ActionPlan:
+    """
+    Merges deterministic filters so explicit or qualitative prompt criteria are never lost,
+    and sanitizes LLM-generated keywords if conversational lead-ins or filter modifiers leaked in.
+    Preserves audit_seo.
+    """
+    det = create_offline_fallback_plan(user_prompt, target_leads=plan.target_leads, skip_geocode=True)
+
+    if det.filters.max_rating is not None and plan.filters.max_rating is None:
+        plan.filters.max_rating = det.filters.max_rating
+    if det.filters.min_rating > 0 and (not plan.filters.min_rating or plan.filters.min_rating == 0):
+        plan.filters.min_rating = det.filters.min_rating
+    if det.filters.max_reviews is not None and plan.filters.max_reviews is None:
+        plan.filters.max_reviews = det.filters.max_reviews
+    if det.filters.min_reviews > 0 and (not plan.filters.min_reviews or plan.filters.min_reviews == 0):
+        plan.filters.min_reviews = det.filters.min_reviews
+    if det.filters.must_have_phone:
+        plan.filters.must_have_phone = True
+    if det.filters.must_have_email:
+        plan.filters.must_have_email = True
+    if det.filters.website_requirement != "any" and plan.filters.website_requirement == "any":
+        plan.filters.website_requirement = det.filters.website_requirement
+    if det.enrichment.audit_seo:
+        plan.enrichment.audit_seo = True
+
+    cleaned_kws: List[str] = []
+    for kw in (plan.keywords or []):
+        trimmed = str(kw or "").strip()
+        if not trimmed:
+            continue
+        if (
+            re.match(r"^(?:looking\s+for|find\s+me|give\s+me|search\s+for|i\s+need|i\s+want)\b", trimmed, re.I)
+            or re.search(r"\b(?:low|poor|bad|high|top)[\s-]+(?:rated|ratings?|stars?)\b|\b(?:under|below|above)\s+\d(?:\.\d+)?\s*(?:stars?|rating)\b", trimmed, re.I)
+        ):
+            cleaned_kws.append(extract_core_keyword(trimmed))
+        else:
+            cleaned_kws.append(trimmed)
+
+    plan.keywords = [k for k in cleaned_kws if k] or det.keywords
+    return plan
 
 
 def generate_plan(
@@ -791,12 +1055,9 @@ def generate_plan(
         print("[Info] No active LLM API key detected or API call failed. Using offline rule-based fallback planner.")
         plan = create_offline_fallback_plan(user_prompt, target_leads=target_leads)
 
-    # Post-process plan to ensure target_leads, keywords preservation, and multi-location scaling
+    # Post-process plan to ensure target_leads, keywords preservation, deterministic safeguards, and multi-location scaling
     if plan:
-        try:
-            plan.enrichment.audit_seo = False
-        except Exception:
-            pass
+        plan = apply_deterministic_safeguards(plan, user_prompt)
         effective_target = target_leads or plan.target_leads or extract_target_count(user_prompt)
         plan.target_leads = effective_target
 
@@ -831,15 +1092,17 @@ def generate_plan(
             print(f"[Warning] Plan returned 0 sub_locations for prompt '{user_prompt}'. Auto-generating major micro-zones for '{plan.country_code}'...", flush=True)
             plan.sub_locations = get_default_sub_locations(plan.country_code)
 
-        # 2. DYNAMIC GEO-SCALING FOR LARGE TARGETS (up to 120 leads/query with 6 pagination offsets)
-        if plan.target_leads and plan.target_leads > 0:
-            if plan.target_leads >= 100:
+        # 2. DYNAMIC GEO-SCALING FOR LARGE TARGETS OR STRICT FILTERS (12-18+ zones)
+        strict_active = is_strict_filter_active(plan.filters)
+        if (plan.target_leads and plan.target_leads > 0) or strict_active:
+            if plan.target_leads and plan.target_leads >= 100:
                 plan.filters.max_pages_per_search = 6
             plan.sub_locations = expand_sub_locations_for_target(
                 base_sub_locations=plan.sub_locations,
                 target_leads=plan.target_leads,
                 keywords=plan.keywords,
                 country_code=plan.country_code or "bd",
+                strict_filter=strict_active,
             )
 
         if not is_no_website and plan.filters.website_requirement != "no_website":
@@ -847,7 +1110,6 @@ def generate_plan(
             plan.enrichment.extract_emails = True
             plan.enrichment.extract_socials = True
             plan.enrichment.detect_cms = True
-            plan.enrichment.audit_seo = False
 
         # Rating & Reviews filters extraction & strict enforcement
         r_min, r_max = extract_rating_range(user_prompt)

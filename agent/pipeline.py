@@ -8,6 +8,7 @@ import os
 import sys
 import csv
 import json
+import math
 import time
 import datetime
 import re
@@ -51,6 +52,17 @@ from backend.temp_store import (
     increment_anonymous_quota_sync,
     get_anonymous_quota_sync,
 )
+
+
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Computes great-circle distance in kilometers between two lat/lon coordinates."""
+    d_lat = math.radians(lat2 - lat1)
+    d_lon = math.radians(lon2 - lon1)
+    a = (
+        math.sin(d_lat / 2.0) ** 2
+        + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * (math.sin(d_lon / 2.0) ** 2)
+    )
+    return 6371.0 * 2.0 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
 
 
 def is_lead_category_relevant(lead_category: Optional[str], target_keywords: List[str], user_prompt: Optional[str] = None) -> bool:
@@ -380,6 +392,7 @@ def run_pipeline(
     pipeline_log(f"[Pipeline] Starting scrape for {len(plan.sub_locations)} sub-locations and {len(plan.keywords)} keywords ({total_tasks} total searches). Target: {effective_limit or 'Unlimited'} leads.", "INFO")
 
     pending_db_leads: List[LeadItem] = []
+    current_sub_loc: Optional[Any] = None
 
     def flush_pending_db_leads() -> None:
         nonlocal pending_db_leads
@@ -545,6 +558,17 @@ def run_pipeline(
             if lead.place_id not in seen_place_ids:
                 seen_place_ids.add(lead.place_id)
 
+                # Geo-sanity guard: reject wrong-continent remote pins > 250 km from searched sub-location
+                if (
+                    current_sub_loc is not None
+                    and lead.lat is not None
+                    and lead.lon is not None
+                    and math.isfinite(current_sub_loc.lat)
+                    and math.isfinite(current_sub_loc.lon)
+                    and haversine_km(current_sub_loc.lat, current_sub_loc.lon, lead.lat, lead.lon) > 250.0
+                ):
+                    continue
+
                 # Skip non-business pins early (landmarks, city centers, .gov, .edu)
                 if is_non_business_pin(lead):
                     continue
@@ -670,6 +694,7 @@ def run_pipeline(
             if job_id:
                 update_job_sync(job_id, current_area=search_desc, leads_count=len(filtered_leads))
 
+            current_sub_loc = sub_loc
             fetch_all_pages_for_location(
                 keyword=keyword,
                 area_name=sub_loc.area_name,
@@ -732,6 +757,7 @@ def run_pipeline(
                 if job_id:
                     update_job_sync(job_id, current_area=search_desc, leads_count=len(filtered_leads))
 
+                current_sub_loc = sub_loc
                 fetch_all_pages_for_location(
                     keyword=keyword,
                     area_name=sub_loc.area_name,

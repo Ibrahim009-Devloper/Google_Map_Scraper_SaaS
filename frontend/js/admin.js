@@ -1,20 +1,35 @@
 let adminToken = localStorage.getItem("adminToken") || null;
+const API_BASE = String(window.LEADPULSE_API_BASE || "").trim().replace(/\/+$/, "");
+
+function apiUrl(path) {
+  if (!path) return API_BASE || "/";
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
+}
 
 const els = {
   user: document.getElementById("adminUser"),
   pass: document.getElementById("adminPass"),
   form: document.getElementById("adminLoginForm"),
+  authTitle: document.getElementById("adminAuthTitle"),
+  authSubtitle: document.getElementById("adminAuthSubtitle"),
+  userField: document.getElementById("adminUserField"),
+  passLabel: document.getElementById("adminPassLabel"),
   loginBtn: document.getElementById("adminLoginBtn"),
   loginLabel: document.getElementById("adminLoginLabel"),
   loginSpinner: document.getElementById("adminLoginSpinner"),
   logoutBtn: document.getElementById("adminLogoutBtn"),
   msg: document.getElementById("adminLoginMsg"),
+  actionBanner: document.getElementById("adminActionBanner"),
   loginCard: document.getElementById("adminLoginCard"),
   dashboard: document.getElementById("adminDashboard"),
   status: document.getElementById("adminStatus"),
   storage: document.getElementById("storageBadge"),
   usersTable: document.getElementById("usersTable"),
   jobsTable: document.getElementById("jobsTable"),
+  jobProxyCard: document.getElementById("jobProxyCard"),
+  jobProxySummary: document.getElementById("jobProxySummary"),
+  jobProxiesTable: document.getElementById("jobProxiesTable"),
   jobLeads: document.getElementById("jobLeads"),
   jobLeadCount: document.getElementById("jobLeadCount"),
   userCount: document.getElementById("userCount"),
@@ -22,6 +37,23 @@ const els = {
   leadCount: document.getElementById("leadCount"),
   pendingCount: document.getElementById("pendingCount"),
   approvedCount: document.getElementById("approvedCount"),
+  proxyModeBadge: document.getElementById("proxyModeBadge"),
+  proxyCheckAllBtn: document.getElementById("proxyCheckAllBtn"),
+  proxyReviveBtn: document.getElementById("proxyReviveBtn"),
+  proxyClearBtn: document.getElementById("proxyClearBtn"),
+  proxyTotalCount: document.getElementById("proxyTotalCount"),
+  proxyHealthyCount: document.getElementById("proxyHealthyCount"),
+  proxyUntestedCount: document.getElementById("proxyUntestedCount"),
+  proxyCooldownCount: document.getElementById("proxyCooldownCount"),
+  proxyDownCount: document.getElementById("proxyDownCount"),
+  proxyBulkInput: document.getElementById("proxyBulkInput"),
+  proxyAddAppendBtn: document.getElementById("proxyAddAppendBtn"),
+  proxyAddReplaceBtn: document.getElementById("proxyAddReplaceBtn"),
+  proxyAutoCheckToggle: document.getElementById("proxyAutoCheckToggle"),
+  proxyStatusFilter: document.getElementById("proxyStatusFilter"),
+  proxySearchInput: document.getElementById("proxySearchInput"),
+  proxyStatusMsg: document.getElementById("proxyStatusMsg"),
+  proxiesTable: document.getElementById("proxiesTable"),
   storageDiagnostics: document.getElementById("storageDiagnostics"),
   cloudTableCounts: document.getElementById("cloudTableCounts"),
   diagnosticsNote: document.getElementById("diagnosticsNote"),
@@ -38,6 +70,10 @@ const els = {
 
 let activeLogLevel = "ALL";
 let logAutoRefreshTimer = null;
+let needsAdminSetup = false;
+let clearConfirmArmed = false;
+let clearConfirmTimer = null;
+let bannerTimer = null;
 
 function authHeaders(extra = {}) {
   return adminToken ? { ...extra, "Authorization": `Bearer ${adminToken}` } : extra;
@@ -60,13 +96,83 @@ function showLoginError(message) {
   els.msg.classList.remove("hidden");
 }
 
+function showActionBanner(message, tone = "info") {
+  if (!els.actionBanner) return;
+  if (bannerTimer) {
+    clearTimeout(bannerTimer);
+    bannerTimer = null;
+  }
+  if (!message) {
+    els.actionBanner.classList.add("hidden");
+    els.actionBanner.textContent = "";
+    return;
+  }
+  const styles = {
+    success: "border-emerald-200 bg-emerald-50 text-emerald-800",
+    error: "border-rose-200 bg-rose-50 text-rose-800",
+    warn: "border-amber-200 bg-amber-50 text-amber-800",
+    info: "border-blue-200 bg-blue-50 text-blue-800"
+  };
+  els.actionBanner.className = `rounded-xl border px-4 py-2.5 text-xs font-semibold ${styles[tone] || styles.info}`;
+  els.actionBanner.textContent = message;
+  els.actionBanner.classList.remove("hidden");
+  bannerTimer = setTimeout(() => {
+    els.actionBanner.classList.add("hidden");
+  }, 6000);
+}
+
 function setAdminLoading(loading) {
   if (els.loginBtn) {
     els.loginBtn.disabled = loading;
     els.loginBtn.setAttribute("aria-busy", loading ? "true" : "false");
   }
   if (els.loginSpinner) els.loginSpinner.classList.toggle("hidden", !loading);
-  if (els.loginLabel) els.loginLabel.textContent = loading ? "Signing in…" : "Sign In";
+  if (els.loginLabel) {
+    if (needsAdminSetup) {
+      els.loginLabel.textContent = loading ? "Setting up…" : "Set Admin Password & Continue";
+    } else {
+      els.loginLabel.textContent = loading ? "Signing in…" : "Sign In";
+    }
+  }
+}
+
+async function checkBootstrapStatus() {
+  try {
+    const res = await fetch(apiUrl("/api/admin/bootstrap-status"));
+    if (!res.ok) return;
+    const data = await res.json();
+    needsAdminSetup = Boolean(data.needs_setup);
+    if (needsAdminSetup) {
+      if (els.authTitle) els.authTitle.textContent = "Initial Admin Setup";
+      if (els.authSubtitle) {
+        els.authSubtitle.textContent = "Create a strong password (min 10 characters) to lock this Admin Console. You can also set ADMIN_PASSWORD in environment Secrets.";
+      }
+      if (els.user && data.admin_username) {
+        els.user.value = data.admin_username;
+        els.user.readOnly = true;
+        els.user.classList.add("bg-slate-50", "text-slate-500");
+      }
+      if (els.passLabel) els.passLabel.textContent = "New Admin Password (min 10 chars)";
+      if (els.pass) {
+        els.pass.placeholder = "Create a strong password";
+        els.pass.autocomplete = "new-password";
+      }
+      if (els.loginLabel) els.loginLabel.textContent = "Set Admin Password & Continue";
+    } else {
+      if (els.authTitle) els.authTitle.textContent = "Admin sign in";
+      if (els.authSubtitle) els.authSubtitle.textContent = "Restricted area. Approvals, proxy pools, and limits are applied instantly.";
+      if (els.user) {
+        els.user.readOnly = false;
+        els.user.classList.remove("bg-slate-50", "text-slate-500");
+      }
+      if (els.passLabel) els.passLabel.textContent = "Password";
+      if (els.pass) {
+        els.pass.placeholder = "Admin password";
+        els.pass.autocomplete = "current-password";
+      }
+      if (els.loginLabel) els.loginLabel.textContent = "Sign In";
+    }
+  } catch {}
 }
 
 function logoutAdmin() {
@@ -78,10 +184,11 @@ function logoutAdmin() {
   if (els.status) els.status.textContent = "Not logged in";
   if (els.logoutBtn) els.logoutBtn.classList.add("hidden");
   showLoginError("");
+  checkBootstrapStatus();
 }
 
 async function adminFetch(path, options = {}) {
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     ...options,
     headers: authHeaders(options.headers || {})
   });
@@ -93,15 +200,22 @@ async function adminFetch(path, options = {}) {
 }
 
 async function adminLogin() {
-  const res = await fetch("/api/admin/login", {
+  const endpoint = needsAdminSetup ? "/api/admin/bootstrap" : "/api/admin/login";
+  const payload = needsAdminSetup
+    ? { password: els.pass.value }
+    : { username: els.user.value.trim(), password: els.pass.value };
+
+  const res = await fetch(apiUrl(endpoint), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username: els.user.value.trim(), password: els.pass.value })
+    body: JSON.stringify(payload)
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.detail || "Login failed");
+  if (!res.ok) throw new Error(data.detail || (needsAdminSetup ? "Setup failed" : "Login failed"));
+  needsAdminSetup = false;
   adminToken = data.access_token;
   localStorage.setItem("adminToken", adminToken);
+  els.pass.value = "";
   els.status.textContent = "Logged in";
   els.loginCard.classList.add("hidden");
   els.dashboard.classList.remove("hidden");
@@ -164,16 +278,17 @@ async function approveUser(email) {
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    alert(data.detail || "Approve failed");
+    showActionBanner(data.detail || "Approve failed", "error");
     return;
   }
+  showActionBanner(`Approved ${email}.`, "success");
   await loadAll();
 }
 
 async function saveLimit(email, value) {
   const limit = parseInt(value, 10);
   if (!Number.isFinite(limit) || limit < 1) {
-    alert("Limit must be a positive number.");
+    showActionBanner("Limit must be a positive number.", "warn");
     return;
   }
   const res = await adminFetch(`/api/admin/users/${encodeURIComponent(email)}`, {
@@ -183,9 +298,10 @@ async function saveLimit(email, value) {
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    alert(data.detail || "Update failed");
+    showActionBanner(data.detail || "Update failed", "error");
     return;
   }
+  showActionBanner(`Updated daily limit for ${email} to ${limit}.`, "success");
   await loadAll();
 }
 
@@ -230,6 +346,25 @@ async function loadUsers() {
   });
 }
 
+function renderJobProxyBadges(summary) {
+  if (!summary || !summary.total_requests) {
+    return '<span class="text-[11px] text-slate-400">No telemetry</span>';
+  }
+  const parts = [];
+  if (summary.used_count > 0) {
+    parts.push(`<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">${Number(summary.used_count)} used</span>`);
+  }
+  if (summary.blocked_count > 0) {
+    parts.push(`<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">${Number(summary.blocked_count)} blocked</span>`);
+  } else if (summary.used_count > 0) {
+    parts.push('<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">0 blocked</span>');
+  }
+  if (summary.direct_requests > 0) {
+    parts.push(`<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">Direct IP (${Number(summary.direct_requests)})</span>`);
+  }
+  return `<div class="flex flex-wrap items-center gap-1">${parts.join("")}</div>`;
+}
+
 async function loadJobs() {
   const res = await adminFetch("/api/admin/jobs?limit=100");
   if (!res.ok) return;
@@ -242,15 +377,76 @@ async function loadJobs() {
       <td class="px-3 py-2 max-w-[320px] truncate" title="${esc(j.prompt || "")}">${esc(j.prompt || "")}</td>
       <td class="px-3 py-2">${esc(j.status || "")}</td>
       <td class="px-3 py-2">${Number(j.leads_count || 0)}</td>
-      <td class="px-3 py-2">
-        <button data-job="${esc(j.job_id)}" class="text-blue-700 hover:underline text-xs font-semibold">View Leads</button>
+      <td class="px-3 py-2">${renderJobProxyBadges(j.proxy_summary)}</td>
+      <td class="px-3 py-2 whitespace-nowrap">
+        <div class="flex items-center gap-2">
+          <button data-job="${esc(j.job_id)}" type="button" class="text-blue-700 hover:underline text-xs font-semibold cursor-pointer">View Leads</button>
+          <span class="text-slate-300">|</span>
+          <button data-job-proxies="${esc(j.job_id)}" type="button" class="text-indigo-700 hover:underline text-xs font-semibold cursor-pointer">Proxies</button>
+        </div>
       </td>
     </tr>
-  `).join("") || '<tr><td colspan="6" class="px-3 py-4 text-center text-slate-500">No jobs yet.</td></tr>';
+  `).join("") || '<tr><td colspan="7" class="px-3 py-4 text-center text-slate-500">No jobs yet.</td></tr>';
 
   els.jobsTable.querySelectorAll("[data-job]").forEach(btn => {
-    btn.addEventListener("click", () => viewJobLeads(btn.dataset.job));
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.job;
+      viewJobLeads(id);
+      viewJobProxies(id, false);
+    });
   });
+  els.jobsTable.querySelectorAll("[data-job-proxies]").forEach(btn => {
+    btn.addEventListener("click", () => viewJobProxies(btn.dataset.jobProxies, true));
+  });
+}
+
+async function viewJobProxies(jobId, scrollToCard = false) {
+  if (!els.jobProxiesTable) return;
+  if (els.jobProxySummary) els.jobProxySummary.textContent = `Loading proxy audit for ${jobId}...`;
+  try {
+    const res = await adminFetch(`/api/admin/jobs/${encodeURIComponent(jobId)}/proxies`);
+    if (!res.ok) {
+      if (els.jobProxySummary) els.jobProxySummary.textContent = `Failed to load proxy audit for ${jobId}`;
+      return;
+    }
+    const data = await res.json();
+    const rows = data.used_proxies || [];
+    const s = data.summary || { total_requests: 0, used_count: 0, blocked_count: 0, direct_requests: 0 };
+    if (els.jobProxySummary) {
+      els.jobProxySummary.textContent = `${jobId} · ${s.used_count || 0} proxies used · ${s.blocked_count || 0} blocked · ${s.total_requests || 0} total reqs${s.direct_requests ? ` · ${s.direct_requests} Direct IP` : ""}`;
+    }
+    if (!rows.length) {
+      els.jobProxiesTable.innerHTML = '<tr><td colspan="7" class="px-4 py-6 text-center text-slate-500">No proxy telemetry recorded for this job (older job or zero outbound requests).</td></tr>';
+    } else {
+      els.jobProxiesTable.innerHTML = rows.map(p => `
+        <tr class="${p.blocked ? "bg-rose-50/70" : "hover:bg-slate-50"}">
+          <td class="px-3.5 py-2.5 font-mono text-[11px] text-slate-800">${esc(p.label)}</td>
+          <td class="px-3.5 py-2.5">
+            <span class="px-2 py-0.5 rounded text-[10px] font-semibold ${p.mode === "proxy" ? "bg-blue-50 text-blue-700 border border-blue-200" : "bg-amber-50 text-amber-700 border border-amber-200"}">
+              ${p.mode === "proxy" ? "Webshare Proxy" : "Direct Server IP"}
+            </span>
+          </td>
+          <td class="px-3.5 py-2.5 font-mono text-[11px] text-slate-700">${Number(p.requests || 0)}</td>
+          <td class="px-3.5 py-2.5 font-mono text-[11px]">
+            <span class="text-emerald-700 font-semibold">${Number(p.successes || 0)}</span> /
+            <span class="text-rose-700 font-semibold">${Number(p.failures || 0)}</span>
+          </td>
+          <td class="px-3.5 py-2.5">
+            ${p.blocked
+              ? '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">BLOCKED</span>'
+              : '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">OK</span>'}
+          </td>
+          <td class="px-3.5 py-2.5 max-w-[240px] truncate text-[11px] text-slate-500" title="${esc((p.block_reasons || []).join(" | "))}">${esc((p.block_reasons || []).join(" | ") || "—")}</td>
+          <td class="px-3.5 py-2.5 font-mono text-[10px] text-slate-500">${esc(p.last_used_at ? new Date(p.last_used_at).toLocaleTimeString() : "—")}</td>
+        </tr>
+      `).join("");
+    }
+    if (scrollToCard && els.jobProxyCard) {
+      els.jobProxyCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  } catch (err) {
+    if (els.jobProxySummary) els.jobProxySummary.textContent = err.message || "Error loading proxy audit";
+  }
 }
 
 async function viewJobLeads(jobId) {
@@ -263,10 +459,11 @@ async function viewJobLeads(jobId) {
   const leads = data.leads || [];
   if (els.jobLeadCount) els.jobLeadCount.textContent = `${leads.length} leads`;
   els.jobLeads.innerHTML = leads.map(l => `
-    <div class="py-1.5 border-b border-blue-50 grid grid-cols-1 md:grid-cols-3 gap-1">
-      <span class="font-semibold text-slate-800">${esc(l.name || "")}</span>
-      <span>${esc(l.phone || "")}</span>
-      <span class="truncate">${esc((l.emails || []).join(", "))}</span>
+    <div class="py-1.5 border-b border-blue-50 grid grid-cols-1 md:grid-cols-4 gap-2">
+      <span class="font-semibold text-slate-800 truncate">${esc(l.name || "")}</span>
+      <span class="font-mono text-slate-600">${esc(l.phone || "—")}</span>
+      <span class="truncate text-slate-500" title="${esc(l.address || "")}">${esc(l.address || l.neighborhood || "—")}</span>
+      <span class="truncate font-mono text-emerald-700">${esc((l.emails || []).join(", ") || "—")}</span>
     </div>
   `).join("") || "No leads.";
 }
@@ -304,7 +501,13 @@ async function loadDiagnostics() {
       diagCard("Admin password env", env.admin_password_configured ? "Configured" : "MISSING", env.admin_password_configured ? "green" : "red"),
       diagCard("Supabase key env", env.supabase_key_configured ? "Configured" : "MISSING", env.supabase_key_configured ? "green" : "red"),
       diagCard("LLM key env", env.groq_api_key_configured || env.gemini_api_key_configured ? "Configured" : "MISSING", env.groq_api_key_configured || env.gemini_api_key_configured ? "green" : "red"),
-      diagCard("Webshare proxies", data.proxy_pool?.configured ? `${data.proxy_pool.count} active` : "NONE — direct IP", data.proxy_pool?.configured ? "green" : "red"),
+      diagCard(
+        "Webshare proxies",
+        data.proxy_pool?.configured
+          ? `${data.proxy_pool.count} total · ${data.proxy_pool.healthy ?? 0} healthy (${data.proxy_pool.active_workers ?? 1}w)`
+          : "NONE — Server IP fallback",
+        data.proxy_pool?.execution_mode === "proxy" ? "green" : "amber"
+      ),
       diagCard("Runtime", `PID ${data.runtime?.pid || "?"} · ${data.runtime?.render_detected ? "Render" : "Local"}`, "blue")
     ].join("");
   }
@@ -314,11 +517,252 @@ async function loadDiagnostics() {
   }
   if (els.diagnosticsNote) {
     const proxyNote = data.proxy_pool?.configured
-      ? `Webshare pool: ${(data.proxy_pool.hosts || []).join(", ")}.`
-      : "No Webshare proxies configured — scraping uses the direct IP and may hit HTTP 429.";
+      ? `Smart Proxy Pool: ${data.proxy_pool.count} proxies configured (${data.proxy_pool.execution_mode === "proxy" ? `Proxy mode · ${data.proxy_pool.active_workers} workers` : "Direct IP fallback active"}).`
+      : "No Webshare proxies configured — scraping uses throttled Server Direct IP fallback.";
     els.diagnosticsNote.textContent = `${cloudOk
       ? "Jobs, leads, guest quota and logs are read from Supabase. A Render restart will not erase them."
       : (cloud.error || "Supabase unavailable — only local SQLite is active.")} ${proxyNote}`;
+  }
+}
+
+// --- Smart Webshare Proxy Pool Manager ---
+function showProxyStatus(message, tone = "info") {
+  if (!els.proxyStatusMsg) return;
+  if (!message) {
+    els.proxyStatusMsg.classList.add("hidden");
+    els.proxyStatusMsg.textContent = "";
+    return;
+  }
+  const styles = {
+    success: "bg-emerald-50 border border-emerald-200 text-emerald-800",
+    error: "bg-rose-50 border border-rose-200 text-rose-800",
+    warn: "bg-amber-50 border border-amber-200 text-amber-800",
+    info: "bg-blue-50 border border-blue-200 text-blue-800"
+  };
+  els.proxyStatusMsg.className = `rounded-xl px-3.5 py-2 text-xs font-medium ${styles[tone] || styles.info}`;
+  els.proxyStatusMsg.textContent = message;
+  els.proxyStatusMsg.classList.remove("hidden");
+}
+
+function proxyStatusBadge(status, cooldownSec) {
+  if (status === "healthy") {
+    return '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Healthy</span>';
+  }
+  if (status === "cooldown") {
+    const rem = cooldownSec > 0 ? ` (${cooldownSec}s)` : "";
+    return `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">Cooldown${esc(rem)}</span>`;
+  }
+  if (status === "down") {
+    return '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">Down</span>';
+  }
+  return '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">Untested</span>';
+}
+
+function renderProxies(snapshot) {
+  if (!snapshot) return;
+  if (els.proxyTotalCount) els.proxyTotalCount.textContent = snapshot.total ?? 0;
+  if (els.proxyHealthyCount) els.proxyHealthyCount.textContent = snapshot.healthy ?? 0;
+  if (els.proxyUntestedCount) els.proxyUntestedCount.textContent = snapshot.untested ?? 0;
+  if (els.proxyCooldownCount) els.proxyCooldownCount.textContent = snapshot.cooldown ?? 0;
+  if (els.proxyDownCount) els.proxyDownCount.textContent = snapshot.down ?? 0;
+
+  if (els.proxyModeBadge) {
+    if (snapshot.execution_mode === "proxy") {
+      els.proxyModeBadge.textContent = `Proxy Mode · ${snapshot.active_workers} Workers`;
+      els.proxyModeBadge.className = "px-3 py-1 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200";
+    } else {
+      els.proxyModeBadge.textContent = `Server Direct IP Fallback · ${snapshot.active_workers} Workers`;
+      els.proxyModeBadge.className = "px-3 py-1 rounded-lg text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200";
+    }
+  }
+
+  if (!els.proxiesTable) return;
+  const rows = snapshot.proxies || [];
+  if (!rows.length) {
+    els.proxiesTable.innerHTML = '<tr><td colspan="8" class="px-3.5 py-6 text-center text-slate-500">No proxies in pool. Paste Webshare proxies above to enable proxy rotation, or leave empty to use Server IP fallback.</td></tr>';
+    return;
+  }
+
+  els.proxiesTable.innerHTML = rows.map(p => `
+    <tr class="hover:bg-slate-50 transition-colors">
+      <td class="px-3 py-2.5 font-mono text-[11px] text-slate-800">${esc(p.label)}</td>
+      <td class="px-3 py-2.5">
+        <span class="px-2 py-0.5 rounded text-[10px] font-semibold ${p.source === "admin" ? "bg-blue-50 text-blue-700 border border-blue-200" : "bg-slate-100 text-slate-700 border border-slate-200"}">
+          ${p.source === "admin" ? "Admin CRM" : "Env Secret"}
+        </span>
+      </td>
+      <td class="px-3 py-2.5 text-[11px] ${p.has_auth ? "text-emerald-700 font-semibold" : "text-slate-500"}">
+        ${p.has_auth ? "Auto-Auth" : "IP Auth"}
+      </td>
+      <td class="px-3 py-2.5">${proxyStatusBadge(p.status, p.cooldown_remaining_sec)}</td>
+      <td class="px-3 py-2.5 font-mono text-[11px] text-slate-600">${p.latency_ms != null ? `${Number(p.latency_ms)} ms` : "—"}</td>
+      <td class="px-3 py-2.5 font-mono text-[11px]">
+        <span class="text-emerald-700 font-semibold">${Number(p.success_count || 0)}</span> /
+        <span class="text-rose-700 font-semibold">${Number(p.fail_count || 0)}</span>
+      </td>
+      <td class="px-3 py-2.5 max-w-[200px] truncate text-[11px] text-slate-500" title="${esc(p.last_error || "")}">${esc(p.last_error || "—")}</td>
+      <td class="px-3 py-2.5">
+        <div class="flex items-center gap-1.5">
+          <button data-proxy-check="${esc(p.id)}" type="button" class="px-2 py-1 rounded bg-slate-100 hover:bg-blue-100 text-slate-700 text-[11px] font-semibold cursor-pointer transition">Test</button>
+          ${p.source === "admin"
+            ? `<button data-proxy-del="${esc(p.id)}" type="button" class="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer transition">Remove</button>`
+            : '<span class="text-[10px] text-slate-400">Env</span>'}
+        </div>
+      </td>
+    </tr>
+  `).join("");
+
+  els.proxiesTable.querySelectorAll("[data-proxy-check]").forEach(btn => {
+    btn.addEventListener("click", () => checkProxies(btn.dataset.proxyCheck));
+  });
+  els.proxiesTable.querySelectorAll("[data-proxy-del]").forEach(btn => {
+    btn.addEventListener("click", () => removeProxy(btn.dataset.proxyDel));
+  });
+}
+
+async function loadProxies() {
+  try {
+    const params = new URLSearchParams({ limit: "250" });
+    const status = els.proxyStatusFilter?.value || "all";
+    const search = (els.proxySearchInput?.value || "").trim();
+    if (status && status !== "all") params.set("status", status);
+    if (search) params.set("search", search);
+    const res = await adminFetch(`/api/admin/proxies?${params.toString()}`);
+    if (!res.ok) return;
+    const snapshot = await res.json();
+    renderProxies(snapshot);
+  } catch {}
+}
+
+async function addProxies(mode) {
+  const raw = (els.proxyBulkInput?.value || "").trim();
+  if (!raw) {
+    showProxyStatus("Paste at least one Webshare proxy (ip:port:username:password or http://user:pass@ip:port).", "warn");
+    return;
+  }
+  const autoCheck = els.proxyAutoCheckToggle ? els.proxyAutoCheckToggle.checked : true;
+  if (els.proxyAddAppendBtn) els.proxyAddAppendBtn.disabled = true;
+  if (els.proxyAddReplaceBtn) els.proxyAddReplaceBtn.disabled = true;
+  showProxyStatus(autoCheck ? "Adding proxies & running automatic authentication/health checks..." : "Adding proxies...", "info");
+
+  try {
+    const res = await adminFetch("/api/admin/proxies", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ proxies: raw, mode, auto_check: autoCheck })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showProxyStatus(data.detail || "Failed to add proxies.", "error");
+      return;
+    }
+    if (els.proxyBulkInput) els.proxyBulkInput.value = "";
+    renderProxies(data.snapshot);
+    let summary = `Saved (${mode}): +${data.added} added, ${data.invalid} invalid skipped · Total pool: ${data.total}.`;
+    if (data.check_summary) {
+      summary += ` Health check: ${data.check_summary.healthy}/${data.check_summary.checked} healthy.`;
+    } else if (data.background_check_started) {
+      summary += " Large pool detected — background health checks are running now.";
+      setTimeout(() => loadProxies().catch(() => {}), 5000);
+    }
+    showProxyStatus(summary, "success");
+    await loadDiagnostics();
+  } catch (err) {
+    showProxyStatus(err.message || "Error saving proxies.", "error");
+  } finally {
+    if (els.proxyAddAppendBtn) els.proxyAddAppendBtn.disabled = false;
+    if (els.proxyAddReplaceBtn) els.proxyAddReplaceBtn.disabled = false;
+  }
+}
+
+async function checkProxies(proxyId = null) {
+  if (els.proxyCheckAllBtn) els.proxyCheckAllBtn.disabled = true;
+  showProxyStatus(proxyId ? "Testing selected proxy..." : "Testing proxy pool health & authentication...", "info");
+  try {
+    const res = await adminFetch("/api/admin/proxies/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(proxyId ? { proxy_id: proxyId } : {})
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showProxyStatus(data.detail || "Health check failed.", "error");
+      return;
+    }
+    renderProxies(data.snapshot);
+    const s = data.summary || { checked: 0, healthy: 0, failed: 0 };
+    showProxyStatus(
+      `Health check complete: ${s.healthy}/${s.checked} healthy, ${s.failed} down/cooldown.`,
+      s.healthy > 0 ? "success" : "warn"
+    );
+    await loadDiagnostics();
+  } catch (err) {
+    showProxyStatus(err.message || "Health check error.", "error");
+  } finally {
+    if (els.proxyCheckAllBtn) els.proxyCheckAllBtn.disabled = false;
+  }
+}
+
+async function reviveProxies() {
+  try {
+    const res = await adminFetch("/api/admin/proxies/revive", { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showProxyStatus(data.detail || "Revive failed.", "error");
+      return;
+    }
+    renderProxies(data.snapshot);
+    showProxyStatus("All proxies reset to Untested and ready for active rotation.", "success");
+    await loadDiagnostics();
+  } catch (err) {
+    showProxyStatus(err.message || "Revive error.", "error");
+  }
+}
+
+async function removeProxy(proxyId) {
+  try {
+    const res = await adminFetch(`/api/admin/proxies/${encodeURIComponent(proxyId)}`, { method: "DELETE" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showProxyStatus(data.detail || "Could not remove proxy.", "error");
+      return;
+    }
+    renderProxies(data.snapshot);
+    showProxyStatus("Proxy removed from custom pool.", "info");
+    await loadDiagnostics();
+  } catch (err) {
+    showProxyStatus(err.message || "Delete error.", "error");
+  }
+}
+
+async function clearCustomProxies() {
+  if (!clearConfirmArmed) {
+    clearConfirmArmed = true;
+    if (els.proxyClearBtn) els.proxyClearBtn.textContent = "Confirm Clear?";
+    showProxyStatus("Click 'Confirm Clear?' again within 5 seconds to remove all Admin CRM custom proxies.", "warn");
+    if (clearConfirmTimer) clearTimeout(clearConfirmTimer);
+    clearConfirmTimer = setTimeout(() => {
+      clearConfirmArmed = false;
+      if (els.proxyClearBtn) els.proxyClearBtn.textContent = "Clear Custom";
+    }, 5000);
+    return;
+  }
+  clearConfirmArmed = false;
+  if (clearConfirmTimer) clearTimeout(clearConfirmTimer);
+  if (els.proxyClearBtn) els.proxyClearBtn.textContent = "Clear Custom";
+
+  try {
+    const res = await adminFetch("/api/admin/proxies", { method: "DELETE" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showProxyStatus(data.detail || "Failed to clear proxies.", "error");
+      return;
+    }
+    renderProxies(data.snapshot);
+    showProxyStatus(`Cleared ${data.cleared ?? 0} custom proxies.`, "info");
+    await loadDiagnostics();
+  } catch (err) {
+    showProxyStatus(err.message || "Clear failed.", "error");
   }
 }
 
@@ -416,7 +860,7 @@ async function loadAll() {
   try {
     await Promise.all([
       loadStorage(), loadOverview(), loadPending(), loadUsers(), loadJobs(),
-      loadDiagnostics(), loadLeadAudit(), loadSystemLogs()
+      loadProxies(), loadDiagnostics(), loadLeadAudit(), loadSystemLogs()
     ]);
     setLogAutoRefresh(!!els.logAutoRefresh?.checked);
   } catch (err) {
@@ -429,7 +873,12 @@ if (els.form) {
     event.preventDefault();
     if (els.loginBtn && els.loginBtn.disabled) return;
     showLoginError("");
-    if (!els.user.value.trim() || !els.pass.value) {
+    if (needsAdminSetup) {
+      if (!els.pass.value || els.pass.value.length < 10) {
+        showLoginError("Initial admin password must be at least 10 characters.");
+        return;
+      }
+    } else if (!els.user.value.trim() || !els.pass.value) {
       showLoginError("Enter your admin email and password.");
       return;
     }
@@ -445,6 +894,20 @@ if (els.form) {
 }
 
 if (els.logoutBtn) els.logoutBtn.addEventListener("click", logoutAdmin);
+
+if (els.proxyAddAppendBtn) els.proxyAddAppendBtn.addEventListener("click", () => addProxies("append"));
+if (els.proxyAddReplaceBtn) els.proxyAddReplaceBtn.addEventListener("click", () => addProxies("replace"));
+if (els.proxyCheckAllBtn) els.proxyCheckAllBtn.addEventListener("click", () => checkProxies(null));
+if (els.proxyReviveBtn) els.proxyReviveBtn.addEventListener("click", () => reviveProxies());
+if (els.proxyClearBtn) els.proxyClearBtn.addEventListener("click", () => clearCustomProxies());
+if (els.proxyStatusFilter) els.proxyStatusFilter.addEventListener("change", () => loadProxies());
+if (els.proxySearchInput) {
+  let proxySearchTimer = null;
+  els.proxySearchInput.addEventListener("input", () => {
+    if (proxySearchTimer) clearTimeout(proxySearchTimer);
+    proxySearchTimer = setTimeout(() => loadProxies(), 250);
+  });
+}
 
 if (els.diagRefreshBtn) els.diagRefreshBtn.addEventListener("click", () => loadDiagnostics().catch(() => {}));
 if (els.logRefreshBtn) els.logRefreshBtn.addEventListener("click", () => loadSystemLogs().catch(() => {}));
@@ -473,4 +936,6 @@ if (adminToken) {
   els.status.textContent = "Logged in";
   if (els.logoutBtn) els.logoutBtn.classList.remove("hidden");
   loadAll();
+} else {
+  checkBootstrapStatus();
 }

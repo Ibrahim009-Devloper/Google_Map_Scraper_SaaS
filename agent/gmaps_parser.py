@@ -128,6 +128,89 @@ def check_is_unclaimed(b_data: list) -> bool:
     return _scan(b_data)
 
 
+def _clean_text(val: Any) -> str:
+    """Normalizes whitespace and converts None to empty string."""
+    if val is None:
+        return ""
+    return " ".join(str(val).split()).strip()
+
+
+def extract_address_from_bdata(b_data: list, name: str) -> Optional[str]:
+    """
+    Extracts street address from Google Maps b_data using multi-stage fallbacks:
+    1. b_data[39] primary formatted full address
+    2. b_data[2] address lines array
+    3. b_data[183][1] structured address components
+    4. b_data[18] fallback display label with business-name stripping
+    """
+    # 1. Primary formatted full address (b_data[39])
+    primary = _clean_text(safe_get(b_data, [39]))
+    if primary:
+        return primary
+
+    # 2. Address lines array (b_data[2], e.g. ["20 St Thomas St", "London SE1 9RS", "United Kingdom"])
+    addr_lines = safe_get(b_data, [2])
+    if isinstance(addr_lines, list) and addr_lines:
+        parts: List[str] = []
+        for part in addr_lines:
+            txt = _clean_text(part)
+            if txt and not any(p.lower() == txt.lower() for p in parts):
+                parts.append(txt)
+        if parts:
+            return ", ".join(parts)
+
+    # 3. Structured address components (b_data[183][1]: [building, street, sublocality, city, postal, region, country])
+    struct = safe_get(b_data, [183, 1])
+    if isinstance(struct, list) and struct:
+        parts = []
+        for idx in (0, 1, 2, 3, 5, 4, 6):
+            if idx < len(struct):
+                val = _clean_text(struct[idx])
+                if val and not any(p.lower() == val.lower() for p in parts):
+                    parts.append(val)
+        if parts:
+            return ", ".join(parts)
+
+    # 4. Fallback display label (b_data[18], often "Business Name, Street, City")
+    fallback18 = _clean_text(safe_get(b_data, [18]))
+    if fallback18:
+        lower_name = (name or "").lower()
+        if lower_name and fallback18.lower().startswith(f"{lower_name},"):
+            stripped = fallback18[len(name) + 1:].strip()
+            if stripped:
+                return stripped
+        if fallback18.lower() != lower_name:
+            return fallback18
+
+    return None
+
+
+def extract_neighborhood_from_bdata(b_data: list) -> Optional[str]:
+    """
+    Extracts neighborhood/locality from Google Maps b_data:
+    1. b_data[14]
+    2. b_data[166] (UK/European & newer Maps responses)
+    3. b_data[183][1][2] or b_data[183][1][3] structured locality/sublocality
+    """
+    n14 = _clean_text(safe_get(b_data, [14]))
+    if n14:
+        return n14
+
+    n166 = _clean_text(safe_get(b_data, [166]))
+    if n166:
+        return n166
+
+    n183_sub = _clean_text(safe_get(b_data, [183, 1, 2]))
+    if n183_sub:
+        return n183_sub
+
+    n183_city = _clean_text(safe_get(b_data, [183, 1, 3]))
+    if n183_city:
+        return n183_city
+
+    return None
+
+
 def parse_single_business(item: list, source_query: Optional[str] = None, country_code: str = "bd") -> Optional[LeadItem]:
     """
     Parses a single business result item from Google Maps raw results array.
@@ -143,13 +226,17 @@ def parse_single_business(item: list, source_query: Optional[str] = None, countr
     if not name or not place_id:
         return None
 
-    # Categories
+    # Categories & Service Area detection
     categories = safe_get(b_data, [13], [])
-    primary_category = categories[0] if categories and isinstance(categories, list) else None
+    category_list = [_clean_text(c) for c in categories if _clean_text(c)] if isinstance(categories, list) else []
+    primary_category = category_list[0] if category_list else None
+    is_service_area = any("service establishment" in c.lower() for c in category_list)
 
     # Neighborhood & Address
-    neighborhood = safe_get(b_data, [14])
-    full_address = safe_get(b_data, [39]) or safe_get(b_data, [18])
+    neighborhood = extract_neighborhood_from_bdata(b_data)
+    full_address = extract_address_from_bdata(b_data, str(name))
+    if not full_address and is_service_area:
+        full_address = "Service Area Business (Hidden on Maps)"
 
     # Phone numbers (prioritize international formatted, then local, then clean)
     phone = (

@@ -43,12 +43,14 @@ from backend import temp_store
 from backend import security
 from backend import user_store
 from backend import cloud_store
-from proxy_manager import get_proxy_manager
+from proxy_manager import get_proxy_manager, get_job_proxy_stats, get_job_proxy_summary
 import os
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "ibrahim009.developer@gmail.com")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")  # Must be set in environment; never hardcode
 from backend import supabase_db
+from backend import neon_db
 from backend.excel_exporter import generate_leads_excel
+from backend.seo_audit.routes import router as seo_audit_router
 
 
 
@@ -63,11 +65,38 @@ app = FastAPI(
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.include_router(seo_audit_router, prefix="/api")
+
+def _build_cors_origins() -> List[str]:
+    """Builds allowed CORS origins from APP_URL / FRONTEND_ORIGINS / CORS_ORIGINS, or '*' by default."""
+    raw_parts: List[str] = []
+    for env_name in ("APP_URL", "FRONTEND_ORIGINS", "CORS_ORIGINS"):
+        val = os.getenv(env_name, "").strip()
+        if val:
+            raw_parts.extend(part.strip().rstrip("/") for part in val.split(",") if part.strip())
+    if not raw_parts:
+        return ["*"]
+    defaults = [
+        "http://localhost:3000",
+        "http://localhost:5173",
+        "http://localhost:8000",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:8000",
+    ]
+    seen = set()
+    origins: List[str] = []
+    for origin in raw_parts + defaults:
+        if origin and origin not in seen:
+            seen.add(origin)
+            origins.append(origin)
+    return origins
+
 
 # CORS Configuration
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_build_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -138,10 +167,14 @@ if FRONTEND_DIR.exists():
 
 @app.get("/health", tags=["Health"])
 def health_check():
+    neon = neon_db.check_neon_health()
+    supa_ok = user_store.cloud_available()
     return {
         "status": "active",
         "service": "LeadPulse Harvester Pro",
-        "supabase_connected": user_store.cloud_available(),
+        "supabase_connected": supa_ok,
+        "neon_connected": neon["connected"],
+        "database_connected": bool(supa_ok or neon["connected"]),
         "storage": user_store.storage_status().get("mode"),
         "anonymous_lead_limit": ANONYMOUS_LEAD_LIMIT,
     }
@@ -152,16 +185,38 @@ def _public_user(user: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in (user or {}).items() if k != "password_hash"}
 
 
+@app.get("/api/admin/bootstrap-status", tags=["Admin"])
+async def admin_bootstrap_status():
+    return {
+        "needs_setup": not security.is_admin_password_configured(),
+        "admin_username": ADMIN_USERNAME,
+    }
+
+
+@app.post("/api/admin/bootstrap", tags=["Admin"])
+async def admin_bootstrap(payload: dict, request: Request):
+    password = str((payload or {}).get("password") or "")
+    res = security.bootstrap_admin_password(password)
+    if not res.get("ok"):
+        raise HTTPException(
+            status_code=int(res.get("status") or 400),
+            detail=res.get("message") or "Admin bootstrap failed.",
+        )
+    token = security.issue_admin_token()
+    client_ip = request.client.host if request.client else "unknown"
+    temp_store.log_event_sync("SUCCESS", "auth", f"Initial admin password bootstrapped from {client_ip}.", metadata={"client": client_ip})
+    return {"access_token": token, "token_type": "bearer", "expires_in_days": 7}
+
+
 @app.post("/api/admin/login", tags=["Admin"])
 async def admin_login(payload: dict, request: Request):
-    # Admin credentials are environment-based. Supabase availability never
-    # blocks login; users are still served from the local mirror when cloud is down.
-    if not ADMIN_PASSWORD:
+    # Admin credentials are environment-based or one-time bootstrapped.
+    if not security.is_admin_password_configured():
         temp_store.log_event_sync(
             "WARN",
             "auth",
             "Admin login blocked: ADMIN_PASSWORD is not configured in this environment. "
-            "Admin auth uses env credentials, so Supabase availability is irrelevant here.",
+            "Admin auth uses env or bootstrapped credentials, so Supabase availability is irrelevant here.",
             metadata={"local_mirror_users": user_store.count_users()},
         )
         raise HTTPException(
@@ -180,10 +235,8 @@ async def admin_login(payload: dict, request: Request):
 
     username = str((payload or {}).get("username") or "")
     password = str((payload or {}).get("password") or "")
-    username_ok = security.constant_time_equals(username.strip().lower(), ADMIN_USERNAME.strip().lower())
-    password_ok = security.constant_time_equals(password, ADMIN_PASSWORD)
 
-    if not (username_ok and password_ok):
+    if not security.verify_admin_credentials(username, password):
         security.record_admin_login_failure(client_ip)
         temp_store.log_event_sync(
             "WARN",
@@ -428,15 +481,17 @@ class ReviewSubmitRequest(BaseModel):
 @app.post("/api/auth/register", tags=["Auth"])
 async def register_new_user(payload: RegisterRequest):
     clean_email = payload.email.strip().lower()
-    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$", clean_email):
-        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
-    if security.is_disposable_email(clean_email):
+    email_check = security.verify_real_email_domain(clean_email)
+    if not email_check.get("valid"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Temporary / disposable email domains are not permitted.",
+            detail=email_check.get("reason") or "Please enter a valid email address.",
         )
-    if len(payload.password or "") < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+    if security.is_weak_password(payload.password or ""):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password is too weak. Use at least 6 characters and avoid common or repeated passwords.",
+        )
     ok = security.register_local_user(payload.name.strip(), clean_email, payload.password)
     if not ok:
         temp_store.log_event_sync("WARN", "auth", f"Registration rejected: '{clean_email}' already exists.")
@@ -1159,6 +1214,7 @@ async def get_auth_config():
     return {
         "supabase_url": SUPABASE_URL,
         "supabase_anon_key": SUPABASE_ANON_KEY,
+        "mx_verification": True,
     }
 
 
@@ -1349,11 +1405,23 @@ async def get_admin_all_jobs(
     jobs = jobs[:limit]
     audits = {j["job_id"]: j for j in temp_store.get_job_lead_audit_sync(limit=500)}
     for job in jobs:
-        audit = audits.get(job.get("job_id"), {})
+        job_id = job.get("job_id") or ""
+        audit = audits.get(job_id, {})
         job["stored_leads"] = int(audit.get("stored_leads") or 0)
         job["reported_leads"] = int(job.get("leads_count") or 0)
         job["lead_match"] = job["stored_leads"] == job["reported_leads"]
+        job["proxy_summary"] = get_job_proxy_summary(job_id)
     return {"count": len(jobs), "jobs": jobs}
+
+
+@app.get("/api/admin/jobs/{job_id}/proxies", tags=["Admin CRM"])
+async def get_admin_job_proxies(
+    job_id: str,
+    authorization: Optional[str] = Header(None),
+):
+    """Returns per-job proxy telemetry and block audit for a specific job. Admin only."""
+    security.require_admin_user(authorization)
+    return get_job_proxy_stats(job_id)
 
 
 @app.get("/api/admin/storage", tags=["Admin Dashboard"])
@@ -1402,6 +1470,7 @@ async def get_admin_diagnostics(
     diagnostics = temp_store.get_sqlite_diagnostics_sync()
     storage = user_store.storage_status(force=force)
     proxies = get_proxy_manager()
+    plan = proxies.get_execution_plan()
     diagnostics.update(
         {
             "storage": storage,
@@ -1415,7 +1484,7 @@ async def get_admin_diagnostics(
                 "render_detected": bool(os.getenv("RENDER")),
             },
             "env_flags": {
-                "admin_password_configured": bool(ADMIN_PASSWORD),
+                "admin_password_configured": security.is_admin_password_configured(),
                 "groq_api_key_configured": bool(os.getenv("GROQ_API_KEY")),
                 "gemini_api_key_configured": bool(os.getenv("GEMINI_API_KEY")),
                 "supabase_url_configured": bool(os.getenv("SUPABASE_URL")),
@@ -1426,11 +1495,95 @@ async def get_admin_diagnostics(
             "proxy_pool": {
                 "configured": proxies.count > 0,
                 "count": proxies.count,
+                "healthy": plan.get("healthy_proxies", 0),
+                "active_workers": plan.get("active_workers", 1),
+                "execution_mode": plan.get("mode", "direct"),
                 "hosts": proxies.labels,
             },
         }
     )
     return diagnostics
+
+
+@app.get("/api/admin/proxies", tags=["Admin Proxy Pool"])
+async def get_admin_proxies(
+    authorization: Optional[str] = Header(None),
+    limit: int = Query(250, ge=1, le=1000),
+    status: str = Query(""),
+    search: str = Query(""),
+):
+    """Returns Smart Proxy Pool snapshot with optional status and search filtering."""
+    security.require_admin_user(authorization)
+    return get_proxy_manager().get_snapshot(limit=limit, status=status, search=search)
+
+
+@app.post("/api/admin/proxies", tags=["Admin Proxy Pool"])
+async def add_admin_proxies(
+    payload: dict,
+    authorization: Optional[str] = Header(None),
+):
+    """Adds or replaces custom proxies in the Smart Proxy Pool."""
+    security.require_admin_user(authorization)
+    body = payload or {}
+    raw_text = str(body.get("proxies") or body.get("raw_text") or "")
+    mode = str(body.get("mode") or "append")
+    auto_check = bool(body.get("auto_check", True))
+    mgr = get_proxy_manager()
+    result = mgr.add_proxies(raw_text, mode=mode, auto_check=auto_check)
+    return {
+        **result,
+        "background_check_started": bool(auto_check and result.get("added", 0) > 0),
+        "snapshot": mgr.get_snapshot(),
+    }
+
+
+@app.post("/api/admin/proxies/check", tags=["Admin Proxy Pool"])
+async def check_admin_proxies(
+    authorization: Optional[str] = Header(None),
+    payload: Optional[dict] = None,
+):
+    """Runs health & authentication checks on one proxy or the full pool."""
+    security.require_admin_user(authorization)
+    proxy_id = (payload or {}).get("proxy_id") or None
+    mgr = get_proxy_manager()
+    summary = await asyncio.to_thread(mgr.check_proxies, proxy_id=proxy_id)
+    return {"summary": summary, "snapshot": mgr.get_snapshot()}
+
+
+@app.post("/api/admin/proxies/revive", tags=["Admin Proxy Pool"])
+async def revive_admin_proxies(
+    authorization: Optional[str] = Header(None),
+):
+    """Resets all proxies to untested and clears cooldown/error state."""
+    security.require_admin_user(authorization)
+    mgr = get_proxy_manager()
+    revived = mgr.revive_proxies()
+    return {"revived": revived, "snapshot": mgr.get_snapshot()}
+
+
+@app.delete("/api/admin/proxies/{proxy_id}", tags=["Admin Proxy Pool"])
+async def delete_admin_proxy(
+    proxy_id: str,
+    authorization: Optional[str] = Header(None),
+):
+    """Removes a single admin-managed custom proxy from the pool."""
+    security.require_admin_user(authorization)
+    mgr = get_proxy_manager()
+    removed = mgr.remove_proxy(proxy_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Custom proxy not found (or managed via environment).")
+    return {"removed": True, "snapshot": mgr.get_snapshot()}
+
+
+@app.delete("/api/admin/proxies", tags=["Admin Proxy Pool"])
+async def clear_admin_custom_proxies(
+    authorization: Optional[str] = Header(None),
+):
+    """Clears all admin-managed custom proxies from the pool."""
+    security.require_admin_user(authorization)
+    mgr = get_proxy_manager()
+    cleared = mgr.clear_custom_proxies()
+    return {"cleared": cleared, "snapshot": mgr.get_snapshot()}
 
 
 @app.get("/api/admin/lead-audit", tags=["Admin Diagnostics"])
