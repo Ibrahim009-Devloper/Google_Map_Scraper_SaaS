@@ -869,7 +869,7 @@ async def stream_scraping_events(job_id: str):
         raise HTTPException(status_code=404, detail="Scraping job not found.")
 
     async def event_generator():
-        last_seen_id = 0
+        seen_place_ids: set = set()
         while True:
             current_job = await temp_store.get_job(job_id)
             if not current_job:
@@ -877,48 +877,40 @@ async def stream_scraping_events(job_id: str):
                 yield f"data: {json.dumps(payload)}\n\n"
                 break
 
-            # Fetch any new leads added since last stream tick
-            new_leads = []
-            async with aiosqlite.connect(str(TEMP_DB_PATH)) as db:
-                db.row_factory = aiosqlite.Row
-                async with db.execute(
-                    "SELECT id, lead_json FROM temp_leads WHERE job_id = ? AND id > ? ORDER BY id ASC LIMIT 50",
-                    (job_id, last_seen_id),
-                ) as cursor:
-                    rows = await cursor.fetchall()
-                    for row in rows:
-                        last_seen_id = row["id"]
-                        try:
-                            new_leads.append(json.loads(row["lead_json"]))
-                        except Exception:
-                            pass
+            # Fetch leads from active runtime store (Supabase app_leads OR local SQLite temp_leads)
+            all_job_leads = await temp_store.get_temp_leads(job_id)
+            unseen = [l for l in all_job_leads if l.place_id not in seen_place_ids]
+            batch = unseen[:50]
+            for l in batch:
+                seen_place_ids.add(l.place_id)
+            new_leads = [l.model_dump() for l in batch]
+            has_more_unseen = len(unseen) > len(batch)
 
             current_status = current_job["status"]
-            is_done = current_status in ("completed", "stopped", "limit_reached", "failed")
+            is_job_finished = current_status in ("completed", "stopped", "limit_reached", "failed")
+            is_terminal_event = is_job_finished and not has_more_unseen
 
             data = {
                 "job_id": job_id,
                 "status": current_status,
                 "current_area": current_job["current_area"],
-                "leads_count": current_job["leads_count"],
+                "leads_count": max(int(current_job.get("leads_count") or 0), len(all_job_leads)),
                 "target_leads": current_job.get("target_leads", 100),
                 "started_at": current_job.get("started_at"),
                 "duration_seconds": current_job.get("duration_seconds", 0.0),
                 "new_leads": new_leads,
-                "done": is_done,
+                "done": is_terminal_event,
             }
-            yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
-
-            if is_done and len(new_leads) == 0:
+            if is_terminal_event:
                 try:
-                    count = current_job.get("leads_count", 0) if current_job else 0
-                    if count <= 300:
-                        final_leads = await temp_store.get_temp_leads(job_id)
-                        data["final_leads"] = [l.model_dump() for l in final_leads]
-                    data["done"] = True
-                    yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+                    if len(all_job_leads) <= 300:
+                        data["final_leads"] = [l.model_dump() for l in all_job_leads]
                 except Exception:
                     pass
+
+            yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+            if is_terminal_event:
                 break
 
             await asyncio.sleep(0.5)
