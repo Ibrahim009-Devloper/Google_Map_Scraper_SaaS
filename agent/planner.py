@@ -905,6 +905,65 @@ def build_radial_sub_locations(area_label: str, lat: float, lon: float) -> List[
     ]
 
 
+_BUILTIN_CITY_CENTERS: Dict[str, tuple] = {
+    "dallas": ("Dallas, TX", 32.7767, -96.7970, "us"),
+    "austin": ("Austin, TX", 30.2672, -97.7431, "us"),
+    "houston": ("Houston, TX", 29.7604, -95.3698, "us"),
+    "miami": ("Miami, FL", 25.7617, -80.1918, "us"),
+    "chicago": ("Chicago, IL", 41.8781, -87.6298, "us"),
+    "new york": ("New York, NY", 40.7128, -74.0060, "us"),
+    "los angeles": ("Los Angeles, CA", 34.0522, -118.2437, "us"),
+    "san francisco": ("San Francisco, CA", 37.7749, -122.4194, "us"),
+    "seattle": ("Seattle, WA", 47.6062, -122.3321, "us"),
+    "boston": ("Boston, MA", 42.3601, -71.0589, "us"),
+    "atlanta": ("Atlanta, GA", 33.7490, -84.3880, "us"),
+    "denver": ("Denver, CO", 39.7392, -104.9903, "us"),
+    "london": ("London, UK", 51.5074, -0.1278, "gb"),
+    "dhaka": ("Dhaka, Bangladesh", 23.8103, 90.4125, "bd"),
+    "dubai": ("Dubai, UAE", 25.2048, 55.2708, "ae"),
+    "toronto": ("Toronto, ON", 43.6532, -79.3832, "ca"),
+}
+
+
+def _pin_sub_locations_to_prompt_city(
+    user_prompt: str,
+    sub_locations: List[SubLocation],
+    country_code: str,
+    skip_geocode: bool = False,
+) -> tuple:
+    """Ensures sub_locations are centered on an explicitly named city in user_prompt."""
+    city_match = _KNOWN_CITY_PATTERN.search(user_prompt)
+    if not city_match:
+        return sub_locations, country_code
+
+    expected_city = city_match.group(0).strip().lower()
+    ref_info = _BUILTIN_CITY_CENTERS.get(expected_city)
+    if not ref_info and not skip_geocode:
+        geo = geocode_location_phrase(expected_city)
+        if geo:
+            ref_info = (
+                expected_city.title(),
+                geo["lat"],
+                geo["lon"],
+                geo.get("country_code") or country_code,
+            )
+    if not ref_info:
+        return sub_locations, country_code
+
+    label, ref_lat, ref_lon, ref_cc = ref_info
+    matching = [
+        sl for sl in sub_locations
+        if expected_city in (sl.area_name or "").lower()
+        or ((sl.lat - ref_lat) ** 2 + (sl.lon - ref_lon) ** 2) <= 2.5
+    ]
+    if matching and len(matching) == len(sub_locations):
+        return sub_locations, ref_cc
+    if len(matching) >= 3:
+        return matching, ref_cc
+    print(f"[Planner Guard] Sub-locations drifted from '{expected_city}'. Restoring radial zones.", flush=True)
+    return build_radial_sub_locations(label, ref_lat, ref_lon), ref_cc
+
+
 def extract_core_keyword(prompt: str) -> str:
     """Strips filter phrases, trailing location phrases, and conversational lead-ins."""
     cleaned = strip_filter_phrases(prompt)
@@ -959,6 +1018,9 @@ def create_offline_fallback_plan(
         country_code = "bd"
 
     sub_locations = get_default_sub_locations(country_code)
+    sub_locations, country_code = _pin_sub_locations_to_prompt_city(
+        user_prompt, sub_locations, country_code, skip_geocode=skip_geocode
+    )
 
     # Nominatim geocoding fallback for unknown cities not in built-in hubs
     if not skip_geocode and not _KNOWN_CITY_PATTERN.search(user_prompt):
@@ -1179,43 +1241,10 @@ def generate_plan(
             plan.country_code = "ae"
 
         # CRITICAL SAFETY NET: sub_locations MUST NEVER BE EMPTY, and must match explicit city if prompt had injection text!
-        city_match = _KNOWN_CITY_PATTERN.search(user_prompt)
-        if city_match and plan.sub_locations:
-            expected_city = city_match.group(0).strip().lower()
-            _BUILTIN_CITY_CENTERS = {
-                "dallas": ("Dallas, TX", 32.7767, -96.7970, "us"),
-                "austin": ("Austin, TX", 30.2672, -97.7431, "us"),
-                "houston": ("Houston, TX", 29.7604, -95.3698, "us"),
-                "miami": ("Miami, FL", 25.7617, -80.1918, "us"),
-                "chicago": ("Chicago, IL", 41.8781, -87.6298, "us"),
-                "new york": ("New York, NY", 40.7128, -74.0060, "us"),
-                "los angeles": ("Los Angeles, CA", 34.0522, -118.2437, "us"),
-                "san francisco": ("San Francisco, CA", 37.7749, -122.4194, "us"),
-                "seattle": ("Seattle, WA", 47.6062, -122.3321, "us"),
-                "boston": ("Boston, MA", 42.3601, -71.0589, "us"),
-                "atlanta": ("Atlanta, GA", 33.7490, -84.3880, "us"),
-                "denver": ("Denver, CO", 39.7392, -104.9903, "us"),
-                "london": ("London, UK", 51.5074, -0.1278, "gb"),
-                "dhaka": ("Dhaka, Bangladesh", 23.8103, 90.4125, "bd"),
-                "dubai": ("Dubai, UAE", 25.2048, 55.2708, "ae"),
-                "toronto": ("Toronto, ON", 43.6532, -79.3832, "ca"),
-            }
-            ref_info = _BUILTIN_CITY_CENTERS.get(expected_city)
-            if not ref_info:
-                geo = geocode_location_phrase(expected_city)
-                if geo:
-                    ref_info = (expected_city.title(), geo["lat"], geo["lon"], geo.get("country_code") or plan.country_code)
-            if ref_info:
-                label, ref_lat, ref_lon, ref_cc = ref_info
-                has_matching_loc = any(
-                    expected_city in (sl.area_name or "").lower()
-                    or ((sl.lat - ref_lat) ** 2 + (sl.lon - ref_lon) ** 2) <= 2.5
-                    for sl in plan.sub_locations
-                )
-                if not has_matching_loc:
-                    print(f"[Planner Guard] LLM sub_locations drifted from '{expected_city}' (possible prompt injection). Restoring radial zones.", flush=True)
-                    plan.sub_locations = build_radial_sub_locations(label, ref_lat, ref_lon)
-                    plan.country_code = ref_cc
+        if plan.sub_locations:
+            plan.sub_locations, plan.country_code = _pin_sub_locations_to_prompt_city(
+                user_prompt, plan.sub_locations, plan.country_code
+            )
 
         if not plan.sub_locations or len(plan.sub_locations) == 0:
             print(f"[Warning] Plan returned 0 sub_locations for prompt '{user_prompt}'. Auto-generating major micro-zones for '{plan.country_code}'...", flush=True)
