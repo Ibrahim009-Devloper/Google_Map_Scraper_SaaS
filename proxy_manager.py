@@ -227,12 +227,35 @@ def _log_proxy_event(level: str, message: str) -> None:
 
 
 def _load_custom_proxies() -> List[str]:
+    local_proxies: List[str] = []
     try:
         from backend import temp_store
 
-        return temp_store.get_custom_proxies_sync()
+        local_proxies = temp_store.get_custom_proxies_sync()
     except Exception:
-        return []
+        local_proxies = []
+
+    try:
+        from backend import cloud_store
+
+        cloud_proxies = cloud_store.load_custom_proxies()
+        if cloud_proxies is not None:
+            if cloud_proxies:
+                try:
+                    from backend import temp_store
+
+                    temp_store.set_custom_proxies_sync(cloud_proxies)
+                except Exception:
+                    pass
+                return cloud_proxies
+            if local_proxies:
+                # First-time migration: push existing local proxies into Supabase.
+                cloud_store.save_custom_proxies(local_proxies)
+                return local_proxies
+            return []
+    except Exception:
+        pass
+    return local_proxies
 
 
 def _save_custom_proxies(proxies: List[str]) -> None:
@@ -241,7 +264,13 @@ def _save_custom_proxies(proxies: List[str]) -> None:
 
         temp_store.set_custom_proxies_sync(proxies)
     except Exception as exc:
-        logger.warning("Failed to persist custom proxies: %s", redact_proxy_text(exc))
+        logger.warning("Failed to persist custom proxies locally: %s", redact_proxy_text(exc))
+    try:
+        from backend import cloud_store
+
+        cloud_store.save_custom_proxies(proxies)
+    except Exception as exc:
+        logger.warning("Failed to persist custom proxies to Supabase: %s", redact_proxy_text(exc))
 
 
 class ProxyManager:

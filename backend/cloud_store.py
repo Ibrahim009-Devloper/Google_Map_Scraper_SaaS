@@ -182,3 +182,67 @@ def get_cloud_leads(job_id: str, limit: int = 500) -> List[Dict[str, Any]]:
     except Exception as exc:
         print(f"[CloudSync] lead read skipped: {exc}", flush=True)
         return []
+
+
+def load_custom_proxies() -> Optional[List[str]]:
+    """Loads custom proxy URLs from Supabase `public.custom_proxies` (None if unavailable)."""
+    client = _client()
+    if client is None:
+        return None
+    try:
+        resp = (
+            client.table("custom_proxies")
+            .select("proxy_url")
+            .order("created_at")
+            .limit(2500)
+            .execute()
+        )
+        return [
+            str(row["proxy_url"]).strip()
+            for row in (resp.data or [])
+            if row.get("proxy_url")
+        ]
+    except Exception as exc:
+        print(f"[CloudSync] custom_proxies load skipped: {exc}", flush=True)
+        return None
+
+
+def save_custom_proxies(proxies: List[str]) -> bool:
+    """Persists the full custom proxy list to Supabase `public.custom_proxies`."""
+    client = _client()
+    if client is None:
+        return False
+    try:
+        cleaned = [str(p).strip() for p in proxies if str(p).strip()]
+        now = _now()
+        if not cleaned:
+            client.table("custom_proxies").delete().neq("id", "").execute()
+            return True
+
+        rows = [
+            {
+                "id": hashlib.sha256(p.encode("utf-8")).hexdigest()[:24],
+                "proxy_url": p,
+                "updated_at": now,
+            }
+            for p in cleaned
+        ]
+        # Upsert current proxies, then remove any proxies no longer in the list.
+        for i in range(0, len(rows), 200):
+            client.table("custom_proxies").upsert(
+                rows[i : i + 200], on_conflict="id"
+            ).execute()
+        keep_ids = {r["id"] for r in rows}
+        existing_resp = client.table("custom_proxies").select("id").limit(2500).execute()
+        stale_ids = [
+            row["id"]
+            for row in (existing_resp.data or [])
+            if row.get("id") and row["id"] not in keep_ids
+        ]
+        for i in range(0, len(stale_ids), 200):
+            client.table("custom_proxies").delete().in_("id", stale_ids[i : i + 200]).execute()
+        return True
+    except Exception as exc:
+        print(f"[CloudSync] custom_proxies save skipped: {exc}", flush=True)
+        return False
+

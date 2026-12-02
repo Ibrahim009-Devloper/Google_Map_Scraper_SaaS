@@ -126,6 +126,16 @@ create table if not exists public.anonymous_quotas (
 );
 
 -- ---------------------------------------------------------------------------
+-- Admin-managed custom proxies, persisted in Supabase across deploys
+-- ---------------------------------------------------------------------------
+create table if not exists public.custom_proxies (
+    id text primary key,
+    proxy_url text not null unique,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------------------
 -- RLS: no public policies. Only the backend service_role key may read/write.
 -- ---------------------------------------------------------------------------
 alter table public.app_users enable row level security;
@@ -134,6 +144,7 @@ alter table public.app_leads enable row level security;
 alter table public.job_logs enable row level security;
 alter table public.system_logs enable row level security;
 alter table public.anonymous_quotas enable row level security;
+alter table public.custom_proxies enable row level security;
 
 revoke all on public.app_users from anon, authenticated;
 revoke all on public.app_jobs from anon, authenticated;
@@ -141,6 +152,7 @@ revoke all on public.app_leads from anon, authenticated;
 revoke all on public.job_logs from anon, authenticated;
 revoke all on public.system_logs from anon, authenticated;
 revoke all on public.anonymous_quotas from anon, authenticated;
+revoke all on public.custom_proxies from anon, authenticated;
 
 grant all on public.app_users to service_role;
 grant all on public.app_jobs to service_role;
@@ -148,6 +160,7 @@ grant all on public.app_leads to service_role;
 grant all on public.job_logs to service_role;
 grant all on public.system_logs to service_role;
 grant all on public.anonymous_quotas to service_role;
+grant all on public.custom_proxies to service_role;
 
 grant usage, select on sequence public.app_leads_id_seq to service_role;
 grant usage, select on sequence public.job_logs_id_seq to service_role;

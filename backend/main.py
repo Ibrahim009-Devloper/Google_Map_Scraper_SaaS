@@ -986,7 +986,7 @@ def _verify_job_ownership(
     # Allow admin access
     if authorization and authorization.startswith("Bearer "):
         token = authorization[7:].strip()
-        if security.verify_admin_token(token):
+        if security.is_admin_token(token):
             return
     user = security.get_current_user_optional(authorization)
     if user and str(user.get("user_uid") or "") == job_owner:

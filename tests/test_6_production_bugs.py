@@ -157,3 +157,60 @@ def test_planner_pins_dallas_despite_prompt_injection():
     assert "manhattan" not in first_area
 
 
+def test_stream_allows_authenticated_local_token_owner(monkeypatch):
+    """Logged-in user SSE stream must not 500 on Bearer token check and must return 200 to owner."""
+    from backend import security
+
+    temp_store.init_db_sync()
+    jid = "job_auth_stream_1"
+    temp_store.create_job_sync(
+        job_id=jid,
+        session_owner="usr_test_auth_owner",
+        is_authenticated=True,
+        prompt="Plumbers in Dallas, TX",
+        target_leads=5,
+    )
+    temp_store.update_job_sync(jid, status="completed", current_area="Done")
+
+    monkeypatch.setattr(
+        security,
+        "get_current_user_optional",
+        lambda auth=None, supabase_client=None: (
+            {"user_uid": "usr_test_auth_owner", "email": "owner@example.com"}
+            if auth == "Bearer loc_valid_owner_tok"
+            else None
+        ),
+    )
+
+    client = TestClient(app)
+    r_ok = client.get(f"/api/scrape/stream/{jid}?fp=any_fp&token=loc_valid_owner_tok")
+    assert r_ok.status_code == 200
+    assert "completed" in r_ok.text
+
+    r_denied = client.get(f"/api/scrape/stream/{jid}?fp=any_fp&token=loc_other_tok")
+    assert r_denied.status_code == 403
+
+
+def test_custom_proxies_sync_to_supabase(monkeypatch):
+    """_load_custom_proxies and _save_custom_proxies should read/write Supabase when available."""
+    import proxy_manager
+    from backend import cloud_store
+
+    cloud_rows = ["http://user:pass@1.2.3.4:8080"]
+    saved_calls = []
+
+    monkeypatch.setattr(cloud_store, "load_custom_proxies", lambda: list(cloud_rows))
+    monkeypatch.setattr(
+        cloud_store,
+        "save_custom_proxies",
+        lambda proxies: saved_calls.append(list(proxies)) or True,
+    )
+
+    loaded = proxy_manager._load_custom_proxies()
+    assert loaded == cloud_rows
+
+    proxy_manager._save_custom_proxies(["http://user:pass@5.6.7.8:9090"])
+    assert saved_calls == [["http://user:pass@5.6.7.8:9090"]]
+
+
+
