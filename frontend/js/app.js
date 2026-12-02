@@ -820,10 +820,16 @@ function connectStream(jobId) {
 async function stopScraping() {
   if (!currentJobId) return;
   try {
-    await fetch(apiUrl(`/api/scrape/stop/${currentJobId}`), {
+    const { ok, data } = await apiJson(`/api/scrape/stop/${currentJobId}`, {
       method: "POST",
-      headers: { "X-Device-Fingerprint": getDeviceId() }
+      token: authToken
     });
+    if (!ok) {
+      const msg = detailMessage(data, "Failed to stop scraping job.");
+      showToast(msg, "error");
+      log(msg, "ERROR");
+      return;
+    }
     log("Stop signal sent.", "SUCCESS");
   } catch (err) {
     log(err.message, "ERROR");
