@@ -1143,36 +1143,9 @@ function applySiteContent(cfg) {
   if (!cfg || typeof cfg !== "object") return;
   siteContent = cfg;
 
-  const aboutSec = document.getElementById("aboutToolSection");
-  if (aboutSec) {
-    aboutSec.classList.toggle("hidden", cfg.show_about_section === false);
-    const titleEl = document.getElementById("aboutToolTitle");
-    const sumEl = document.getElementById("aboutToolSummary");
-    const srcEl = document.getElementById("aboutToolSources");
-    const srcWrap = document.getElementById("aboutToolSourcesWrap");
-    const featEl = document.getElementById("aboutToolFeatures");
-    const exEl = document.getElementById("aboutToolExamples");
-
-    if (titleEl) titleEl.textContent = cfg.about_tool_title || "About This Tool";
-    if (sumEl) sumEl.textContent = cfg.about_tool_summary || "";
-    if (srcEl) srcEl.textContent = cfg.about_tool_sources || "";
-    if (srcWrap) srcWrap.classList.toggle("hidden", !String(cfg.about_tool_sources || "").trim());
-
-    if (featEl) {
-      const feats = String(cfg.about_tool_features || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-      featEl.innerHTML = feats.map(line => `
-        <li class="flex items-start gap-2">
-          <span class="mt-0.5 shrink-0 w-4 h-4 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-[10px] font-bold">✓</span>
-          <span>${escapeHtml(line)}</span>
-        </li>
-      `).join("");
-    }
-    if (exEl) {
-      const examples = String(cfg.about_tool_examples || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-      exEl.innerHTML = examples.map(ex => `
-        <button type="button" data-example-prompt="${escapeHtml(ex)}" class="px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-xs font-medium text-blue-800 transition-colors cursor-pointer text-left">${escapeHtml(ex)}</button>
-      `).join("");
-    }
+  const aboutBtnTop = document.getElementById("aboutToolBtn");
+  if (aboutBtnTop) {
+    aboutBtnTop.classList.toggle("hidden", cfg.show_about_section === false);
   }
 
   const footer = document.getElementById("siteFooter");
@@ -1198,29 +1171,71 @@ function openInfoModal(kind) {
   const modal = document.getElementById("infoModal");
   const titleEl = document.getElementById("infoModalTitle");
   const bodyEl = document.getElementById("infoModalBody");
-  if (!modal || !titleEl || !bodyEl || !siteContent) return;
+  if (!modal || !titleEl || !bodyEl) return;
+  const cfg = siteContent || {};
 
-  if (kind === "about") {
-    titleEl.textContent = siteContent.about_page_title || "About";
-    const paras = String(siteContent.about_page_body || "").split(/\n+/).map(s => s.trim()).filter(Boolean);
+  if (kind === "about_tool") {
+    titleEl.textContent = cfg.about_tool_title || "About This Tool";
+    const feats = String(cfg.about_tool_features || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const examples = String(cfg.about_tool_examples || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    bodyEl.innerHTML = `
+      <p class="text-sm text-slate-700 leading-relaxed">${escapeHtml(cfg.about_tool_summary || "")}</p>
+      ${cfg.about_tool_sources ? `
+        <div class="rounded-xl bg-blue-50/80 border border-blue-100 px-4 py-3 text-xs text-slate-700 leading-relaxed">
+          ${escapeHtml(cfg.about_tool_sources)}
+        </div>
+      ` : ""}
+      <div class="rounded-xl border border-slate-100 bg-slate-50/80 p-4 space-y-2">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500">How It Works in 3 Simple Steps</p>
+        <p class="text-xs text-slate-700"><strong>1. Type what you need:</strong> Enter the business type and city in plain English (for example, <em>"Plumbers in Dallas, TX"</em>).</p>
+        <p class="text-xs text-slate-700"><strong>2. Choose options:</strong> Pick how many leads you want, and keep <em>Website Deep Scraping</em> on if you want public emails and social links.</p>
+        <p class="text-xs text-slate-700"><strong>3. Download your list:</strong> Watch leads appear live and export them anytime as CSV, JSON, or Excel (XLSX).</p>
+      </div>
+      ${feats.length ? `
+        <div>
+          <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">What You Get</p>
+          <ul class="space-y-1.5 text-xs text-slate-700">
+            ${feats.map(line => `
+              <li class="flex items-start gap-2">
+                <span class="mt-0.5 shrink-0 w-4 h-4 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-[10px] font-bold">✓</span>
+                <span>${escapeHtml(line)}</span>
+              </li>
+            `).join("")}
+          </ul>
+        </div>
+      ` : ""}
+      ${examples.length ? `
+        <div>
+          <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">Try an Example (Click to Fill Search Box)</p>
+          <div id="modalExampleChips" class="flex flex-wrap gap-2">
+            ${examples.map(ex => `
+              <button type="button" data-example-prompt="${escapeHtml(ex)}" class="px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-xs font-medium text-blue-800 transition-colors cursor-pointer text-left">${escapeHtml(ex)}</button>
+            `).join("")}
+          </div>
+        </div>
+      ` : ""}
+    `;
+  } else if (kind === "about") {
+    titleEl.textContent = cfg.about_page_title || "About";
+    const paras = String(cfg.about_page_body || "").split(/\n+/).map(s => s.trim()).filter(Boolean);
     bodyEl.innerHTML = paras.map(p => `<p>${escapeHtml(p)}</p>`).join("") || `<p>LeadPulse Harvester</p>`;
   } else {
-    titleEl.textContent = siteContent.contact_page_title || "Contact Us";
+    titleEl.textContent = cfg.contact_page_title || "Contact Us";
     const rows = [];
-    if (siteContent.contact_email) {
-      rows.push(`<div class="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3"><p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Email</p><a href="mailto:${escapeHtml(siteContent.contact_email)}" class="text-sm font-semibold text-blue-700 hover:underline">${escapeHtml(siteContent.contact_email)}</a></div>`);
+    if (cfg.contact_email) {
+      rows.push(`<div class="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3"><p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Email</p><a href="mailto:${escapeHtml(cfg.contact_email)}" class="text-sm font-semibold text-blue-700 hover:underline">${escapeHtml(cfg.contact_email)}</a></div>`);
     }
-    if (siteContent.contact_phone) {
-      rows.push(`<div class="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3"><p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Phone</p><p class="text-sm font-semibold text-slate-800">${escapeHtml(siteContent.contact_phone)}</p></div>`);
+    if (cfg.contact_phone) {
+      rows.push(`<div class="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3"><p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Phone</p><p class="text-sm font-semibold text-slate-800">${escapeHtml(cfg.contact_phone)}</p></div>`);
     }
-    if (siteContent.contact_whatsapp) {
-      rows.push(`<div class="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3"><p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">WhatsApp</p><p class="text-sm font-semibold text-slate-800">${escapeHtml(siteContent.contact_whatsapp)}</p></div>`);
+    if (cfg.contact_whatsapp) {
+      rows.push(`<div class="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3"><p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">WhatsApp</p><p class="text-sm font-semibold text-slate-800">${escapeHtml(cfg.contact_whatsapp)}</p></div>`);
     }
-    if (siteContent.contact_address) {
-      rows.push(`<div class="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3"><p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Location</p><p class="text-sm font-semibold text-slate-800">${escapeHtml(siteContent.contact_address)}</p></div>`);
+    if (cfg.contact_address) {
+      rows.push(`<div class="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3"><p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Location</p><p class="text-sm font-semibold text-slate-800">${escapeHtml(cfg.contact_address)}</p></div>`);
     }
     bodyEl.innerHTML = `
-      <p>${escapeHtml(siteContent.contact_page_intro || "")}</p>
+      <p>${escapeHtml(cfg.contact_page_intro || "")}</p>
       <div class="grid grid-cols-1 gap-2.5">${rows.join("")}</div>
     `;
   }
@@ -1233,6 +1248,96 @@ function closeInfoModal() {
   if (!modal) return;
   modal.classList.add("hidden");
   modal.setAttribute("aria-hidden", "true");
+}
+
+/* --------------------------------------------------------------------------
+   Interactive Guided Tour ("How It Works")
+   -------------------------------------------------------------------------- */
+
+const TOUR_STEPS = [
+  {
+    selector: "#promptInput",
+    title: "1. Describe Your Lead Search",
+    body: "Type what kind of businesses you want and where in plain English — like \"Plumbers in Dallas, TX\" or \"Marketing agencies in East London\"."
+  },
+  {
+    selector: "#targetInput",
+    title: "2. Set Target Leads",
+    body: "Choose how many businesses you want to collect (for example 50, 200, or 500). Leave Provider on Auto for best results."
+  },
+  {
+    selector: "#scrapeToggle",
+    title: "3. Collect Emails & Social Links",
+    body: "Keep Website Deep Scraping turned on to visit each business's website and grab public emails, Facebook, Instagram, and LinkedIn."
+  },
+  {
+    selector: "#startBtn",
+    title: "4. Start or Stop Anytime",
+    body: "Click Start Scraping to begin. You can click Stop anytime and still keep every lead collected up to that moment."
+  },
+  {
+    selector: "#feedCount",
+    title: "5. Watch Live Leads Stream In",
+    body: "New businesses appear here in real time with their phone number, address, website, rating, and verified emails."
+  },
+  {
+    selector: "#historyList",
+    title: "6. Download & View Past Searches",
+    body: "Export your leads as CSV, JSON, or Excel (XLSX) from the Downloads box, or view and re-download any past search right here."
+  }
+];
+
+let tourIdx = 0;
+let tourActiveEl = null;
+
+function clearTourHighlight() {
+  if (tourActiveEl) {
+    tourActiveEl.classList.remove("tour-highlight");
+    tourActiveEl = null;
+  }
+}
+
+function renderTourStep() {
+  const card = document.getElementById("tourCard");
+  if (!card) return;
+  const step = TOUR_STEPS[tourIdx];
+  if (!step) {
+    endGuidedTour();
+    return;
+  }
+  clearTourHighlight();
+  const target = document.querySelector(step.selector);
+  const highlightTarget = step.selector === "#feedCount" || step.selector === "#scrapeToggle"
+    ? target?.closest(".glass, .rounded-xl") || target
+    : target;
+  if (highlightTarget) {
+    tourActiveEl = highlightTarget;
+    highlightTarget.classList.add("tour-highlight");
+    highlightTarget.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  const badge = document.getElementById("tourStepBadge");
+  const title = document.getElementById("tourTitle");
+  const body = document.getElementById("tourBody");
+  const prevBtn = document.getElementById("tourPrevBtn");
+  const nextBtn = document.getElementById("tourNextBtn");
+  if (badge) badge.textContent = `Step ${tourIdx + 1} of ${TOUR_STEPS.length}`;
+  if (title) title.textContent = step.title;
+  if (body) body.textContent = step.body;
+  if (prevBtn) prevBtn.disabled = tourIdx === 0;
+  if (nextBtn) nextBtn.textContent = tourIdx === TOUR_STEPS.length - 1 ? "Finish" : "Next";
+  card.classList.remove("hidden");
+}
+
+function startGuidedTour() {
+  closeInfoModal();
+  tourIdx = 0;
+  renderTourStep();
+}
+
+function endGuidedTour() {
+  clearTourHighlight();
+  const card = document.getElementById("tourCard");
+  if (card) card.classList.add("hidden");
 }
 
 document.addEventListener("visibilitychange", () => {
@@ -1250,25 +1355,39 @@ checkHealth();
 loadSiteContent();
 fetchGuestQuota();
 refreshAuthStatus().finally(() => loadSearchHistory());
-const exWrap = document.getElementById("aboutToolExamples");
-if (exWrap) {
-  exWrap.addEventListener("click", (e) => {
+const aboutToolBtn = document.getElementById("aboutToolBtn");
+const howItWorksBtn = document.getElementById("howItWorksBtn");
+const footerAboutBtn = document.getElementById("footerAboutBtn");
+const footerContactBtn = document.getElementById("footerContactBtn");
+const infoModalCloseBtn = document.getElementById("infoModalCloseBtn");
+const infoModal = document.getElementById("infoModal");
+const infoModalBody = document.getElementById("infoModalBody");
+if (aboutToolBtn) aboutToolBtn.addEventListener("click", () => openInfoModal("about_tool"));
+if (howItWorksBtn) howItWorksBtn.addEventListener("click", startGuidedTour);
+if (footerAboutBtn) footerAboutBtn.addEventListener("click", () => openInfoModal("about"));
+if (footerContactBtn) footerContactBtn.addEventListener("click", () => openInfoModal("contact"));
+if (infoModalCloseBtn) infoModalCloseBtn.addEventListener("click", closeInfoModal);
+if (infoModal) infoModal.addEventListener("click", (e) => { if (e.target === infoModal) closeInfoModal(); });
+if (infoModalBody) {
+  infoModalBody.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-example-prompt]");
     if (btn && els.prompt) {
       els.prompt.value = btn.dataset.examplePrompt;
+      closeInfoModal();
       els.prompt.focus();
       els.prompt.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   });
 }
-const footerAboutBtn = document.getElementById("footerAboutBtn");
-const footerContactBtn = document.getElementById("footerContactBtn");
-const infoModalCloseBtn = document.getElementById("infoModalCloseBtn");
-const infoModal = document.getElementById("infoModal");
-if (footerAboutBtn) footerAboutBtn.addEventListener("click", () => openInfoModal("about"));
-if (footerContactBtn) footerContactBtn.addEventListener("click", () => openInfoModal("contact"));
-if (infoModalCloseBtn) infoModalCloseBtn.addEventListener("click", closeInfoModal);
-if (infoModal) infoModal.addEventListener("click", (e) => { if (e.target === infoModal) closeInfoModal(); });
+const tourPrevBtn = document.getElementById("tourPrevBtn");
+const tourNextBtn = document.getElementById("tourNextBtn");
+const tourCloseBtn = document.getElementById("tourCloseBtn");
+if (tourPrevBtn) tourPrevBtn.addEventListener("click", () => { if (tourIdx > 0) { tourIdx--; renderTourStep(); } });
+if (tourNextBtn) tourNextBtn.addEventListener("click", () => {
+  if (tourIdx < TOUR_STEPS.length - 1) { tourIdx++; renderTourStep(); }
+  else endGuidedTour();
+});
+if (tourCloseBtn) tourCloseBtn.addEventListener("click", endGuidedTour);
 if (els.refreshHistoryBtn) {
   els.refreshHistoryBtn.addEventListener("click", loadSearchHistory);
 }

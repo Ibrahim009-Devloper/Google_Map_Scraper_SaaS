@@ -56,6 +56,7 @@
     .toast-in { animation: toastIn 0.25s ease-out; }
     .field-error { border-color: #f87171 !important; }
     .field-error:focus { box-shadow: 0 0 0 4px rgba(248,113,113,0.18) !important; }
+    .tour-highlight { position: relative !important; z-index: 45 !important; box-shadow: 0 0 0 4px rgba(37,99,235,0.55), 0 0 0 9999px rgba(15,23,42,0.55) !important; border-radius: 1rem; transition: box-shadow 0.25s ease; }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
     }
@@ -74,6 +75,14 @@
         </div>
       </div>
       <div class="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
+        <button id="howItWorksBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors cursor-pointer">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+          How It Works
+        </button>
+        <button id="aboutToolBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 transition-colors cursor-pointer">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+          About This Tool
+        </button>
         <span id="healthBadge" class="hidden sm:inline-flex px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Checking...</span>
         <span id="quotaBadge" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">200 lead free</span>
         <div id="authControls" class="flex items-center gap-2">
@@ -234,30 +243,24 @@
           <div class="col-span-full py-6 text-center text-xs text-slate-400">No saved searches yet.</div>
         </div>
       </div>
-
-      <!-- About This Tool (Plain English, Admin Editable & Hideable) -->
-      <div id="aboutToolSection" class="glass rounded-2xl shadow-card border border-blue-100 p-6 space-y-4">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <h2 id="aboutToolTitle" class="font-headline text-lg font-bold text-blue-900">About This Tool</h2>
-          <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">Simple Guide</span>
-        </div>
-        <p id="aboutToolSummary" class="text-sm text-slate-600 leading-relaxed"></p>
-        <div id="aboutToolSourcesWrap" class="rounded-xl bg-blue-50/70 border border-blue-100 px-4 py-3 text-xs text-slate-700 leading-relaxed">
-          <span id="aboutToolSources"></span>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-          <div class="rounded-xl border border-slate-100 bg-white/80 p-4">
-            <h3 class="font-headline text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">What You Get</h3>
-            <ul id="aboutToolFeatures" class="space-y-2 text-xs text-slate-700 leading-relaxed"></ul>
-          </div>
-          <div class="rounded-xl border border-slate-100 bg-white/80 p-4">
-            <h3 class="font-headline text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">Try These Examples (Click to Use)</h3>
-            <div id="aboutToolExamples" class="flex flex-wrap gap-2"></div>
-          </div>
-        </div>
-      </div>
     </section>
   </main>
+
+  <!-- Guided Tour Floating Card -->
+  <div id="tourCard" class="hidden fixed bottom-5 right-5 z-50 w-[340px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-2xl border border-blue-200 p-5 space-y-3 animate-fade-in" role="dialog" aria-label="Interactive Guide">
+    <div class="flex items-center justify-between">
+      <span id="tourStepBadge" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">Step 1 of 6</span>
+      <button id="tourCloseBtn" type="button" class="text-xs font-semibold text-slate-400 hover:text-slate-700 cursor-pointer">Skip</button>
+    </div>
+    <div>
+      <h3 id="tourTitle" class="font-headline text-base font-bold text-slate-900"></h3>
+      <p id="tourBody" class="text-xs text-slate-600 leading-relaxed mt-1"></p>
+    </div>
+    <div class="flex items-center justify-between pt-1">
+      <button id="tourPrevBtn" type="button" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 disabled:opacity-40 cursor-pointer">Back</button>
+      <button id="tourNextBtn" type="button" class="px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm cursor-pointer">Next</button>
+    </div>
+  </div>
 
   <!-- Site Footer (Admin Editable & Hideable) -->
   <footer id="siteFooter" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-8 pt-2">
@@ -273,14 +276,14 @@
 
   <!-- About / Contact Us Modal -->
   <div id="infoModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="infoModalTitle" aria-hidden="true">
-    <div class="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden animate-fade-in">
-      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+    <div class="relative w-full max-w-xl max-h-[88vh] flex flex-col bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden animate-fade-in">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
         <h2 id="infoModalTitle" class="font-headline text-lg font-bold text-slate-900">About</h2>
         <button id="infoModalCloseBtn" type="button" aria-label="Close dialog" class="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer">
           <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </div>
-      <div id="infoModalBody" class="px-6 py-5 text-sm text-slate-600 leading-relaxed space-y-4"></div>
+      <div id="infoModalBody" class="px-6 py-5 text-sm text-slate-600 leading-relaxed space-y-4 overflow-y-auto"></div>
     </div>
   </div>
 
