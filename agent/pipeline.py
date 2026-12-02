@@ -40,7 +40,7 @@ def safe_print(*args, **kwargs):
 
 from config import LEADS_DIR, ANONYMOUS_LEAD_LIMIT
 from proxy_manager import get_proxy_manager
-from agent.schemas import ActionPlan, LeadItem, SubLocation
+from agent.schemas import ActionPlan, LeadItem
 from agent.cleaner import clean_lead_item
 from agent.gmaps_client import search_gmaps_sublocation
 from agent.web_enricher import enrich_leads_concurrently
@@ -98,12 +98,20 @@ def is_lead_category_relevant(lead_category: Optional[str], target_keywords: Lis
         target_terms.append(user_prompt)
 
     cat_low = lead_category.strip().lower()
+    cat_words = [w for w in re.split(r"[^a-z0-9]+", cat_low) if len(w) >= 4]
+    from difflib import SequenceMatcher
+
     for kw in target_terms:
         kw_low = kw.strip().lower()
         if matches_category_synonyms(kw_low, cat_low) or matches_category_synonyms(cat_low, kw_low):
             return True
         if kw_low in cat_low or cat_low in kw_low:
             return True
+        kw_words = [w for w in re.split(r"[^a-z0-9]+", kw_low) if len(w) >= 4]
+        for cw in cat_words:
+            for kww in kw_words:
+                if SequenceMatcher(None, cw, kww).ratio() >= 0.72:
+                    return True
 
     return False
 

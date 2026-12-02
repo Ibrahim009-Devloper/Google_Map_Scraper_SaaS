@@ -354,6 +354,49 @@ def test_site_content_public_and_admin_update():
     assert r_reset.json()["show_about_section"] is True
 
 
+def test_is_lead_category_relevant_handles_typos_and_low_rating():
+    """Typos like 'resturent' must still match 'Restaurant' / 'Fast food restaurant'."""
+    from agent.pipeline import is_lead_category_relevant, filter_lead
+    from agent.schemas import ActionPlan, SubLocation, LeadItem, FilterConfig
+
+    assert is_lead_category_relevant("Restaurant", ["resturent"]) is True
+    assert is_lead_category_relevant("Fast food restaurant", ["resturent"]) is True
+
+    anchors = [SubLocation(area_name="Dhaka", lat=23.8103, lon=90.4125, radius=4000.0)]
+    plan = ActionPlan(
+        user_prompt="i need resturent data which have less then 4 star rating in dhaka",
+        keywords=["resturent"],
+        sub_locations=anchors,
+        country_code="bd",
+        filters=FilterConfig(max_rating=4.0),
+    )
+    low_rated = LeadItem(
+        place_id="p_low",
+        name="Test Kitchen",
+        category="Restaurant",
+        phone="+8801711000001",
+        website_status="No Website",
+        rating=3.6,
+        reviews_count=15,
+        lat=23.81,
+        lon=90.41,
+    )
+    high_rated = LeadItem(
+        place_id="p_high",
+        name="Top Kitchen",
+        category="Restaurant",
+        phone="+8801711000002",
+        website_status="No Website",
+        rating=4.7,
+        reviews_count=120,
+        lat=23.81,
+        lon=90.41,
+    )
+    assert filter_lead(low_rated, plan, anchor_locations=anchors) is True
+    assert filter_lead(high_rated, plan, anchor_locations=anchors) is False
+
+
+
 
 
 
