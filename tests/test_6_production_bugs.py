@@ -213,4 +213,83 @@ def test_custom_proxies_sync_to_supabase(monkeypatch):
     assert saved_calls == [["http://user:pass@5.6.7.8:9090"]]
 
 
+def test_filter_lead_rejects_outside_city_and_empty_contacts():
+    """Leads outside the user's requested city/area or with zero contact info must be rejected."""
+    from agent.pipeline import filter_lead
+    from agent.schemas import ActionPlan, SubLocation, LeadItem
+
+    anchors = [
+        SubLocation(area_name="Stratford, London", lat=51.5416, lon=-0.003, radius=3500.0),
+        SubLocation(area_name="Hackney, London", lat=51.5450, lon=-0.055, radius=3500.0),
+    ]
+    plan = ActionPlan(
+        user_prompt="B2B lead generation agencies in east london, uk",
+        keywords=["B2B lead generation agencies"],
+        sub_locations=anchors,
+        country_code="gb",
+    )
+
+    in_london = LeadItem(
+        place_id="p1",
+        name="East London Agency",
+        phone="+44 20 7946 0958",
+        website_status="Has Own Website",
+        website_url="https://eastlondon.co.uk",
+        lat=51.527,
+        lon=-0.02,
+    )
+    birmingham = LeadItem(
+        place_id="p2",
+        name="Birmingham Agency",
+        phone="+44 121 496 0001",
+        website_status="Has Own Website",
+        website_url="https://bham.co.uk",
+        lat=52.4862,
+        lon=-1.8904,
+    )
+    empty_contact = LeadItem(
+        place_id="p3",
+        name="Empty Row",
+        phone=None,
+        website_status="No Website",
+        website_url=None,
+        emails=[],
+        lat=51.53,
+        lon=-0.03,
+    )
+
+    assert filter_lead(in_london, plan, anchor_locations=anchors) is True
+    assert filter_lead(birmingham, plan, anchor_locations=anchors) is False
+    assert filter_lead(empty_contact, plan, anchor_locations=anchors) is False
+
+
+def test_sanitize_phone_rejects_dummy_numbers():
+    from agent.gmaps_parser import sanitize_phone
+
+    assert sanitize_phone("+44 8000 000000") is None
+    assert sanitize_phone("+44 0200 0000000") is None
+    assert sanitize_phone("+44 20 7946 0958") == "+44 20 7946 0958"
+
+
+def test_expand_sub_locations_respects_city_radius_cap():
+    from agent.planner import expand_sub_locations_for_target, haversine_km
+    from agent.schemas import SubLocation
+
+    anchors = [
+        SubLocation(area_name="Stratford, London", lat=51.5416, lon=-0.003, radius=3500.0),
+        SubLocation(area_name="Hackney, London", lat=51.5450, lon=-0.055, radius=3500.0),
+    ]
+    expanded = expand_sub_locations_for_target(
+        base_sub_locations=anchors,
+        target_leads=5000,
+        keywords=["B2B lead generation agencies"],
+        country_code="gb",
+        anchor_locations=anchors,
+    )
+    for loc in expanded:
+        min_km = min(haversine_km(loc.lat, loc.lon, a.lat, a.lon) for a in anchors)
+        assert min_km <= 18.0
+
+
+
 

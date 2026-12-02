@@ -135,7 +135,11 @@ def is_non_business_pin(lead: LeadItem) -> bool:
     return False
 
 
-def filter_lead(lead: LeadItem, plan: ActionPlan) -> bool:
+def filter_lead(
+    lead: LeadItem,
+    plan: ActionPlan,
+    anchor_locations: Optional[List[SubLocation]] = None,
+) -> bool:
     """
     Applies criteria from plan.filters to a parsed LeadItem.
     Returns True if lead passes all criteria, False otherwise.
@@ -144,7 +148,30 @@ def filter_lead(lead: LeadItem, plan: ActionPlan) -> bool:
     if is_non_business_pin(lead):
         return False
 
+    # 0b. Strict Geographic Boundary Check (never select leads outside the user's requested city/area)
+    anchors = anchor_locations if anchor_locations else (plan.sub_locations or [])
+    if anchors and lead.lat is not None and lead.lon is not None:
+        from agent.planner import haversine_km
+
+        c_lat = sum(s.lat for s in anchors) / len(anchors)
+        c_lon = sum(s.lon for s in anchors) / len(anchors)
+        spread_km = max(haversine_km(c_lat, c_lon, s.lat, s.lon) for s in anchors)
+        if spread_km <= 60.0:
+            prompt_low = (plan.user_prompt or "").lower()
+            is_subcity = bool(
+                re.search(r"\b(?:east|west|north|south|central|downtown|midtown)\b", prompt_low)
+            ) or spread_km <= 20.0
+            max_dist_km = 18.0 if is_subcity else 30.0
+            min_dist = min(haversine_km(lead.lat, lead.lon, s.lat, s.lon) for s in anchors)
+            if min_dist > max_dist_km:
+                return False
+
     filters = plan.filters
+
+    # 0c. Drop completely contact-less rows unless user explicitly requested no_website
+    if filters.website_requirement != "no_website":
+        if not lead.phone and not lead.website_url and not lead.emails:
+            return False
 
     # 1. Website Requirement Filter
     if filters.website_requirement == "no_website":
@@ -323,6 +350,8 @@ def run_pipeline(
         if effective_limit is None or effective_limit > ANONYMOUS_LEAD_LIMIT:
             effective_limit = ANONYMOUS_LEAD_LIMIT
 
+    anchor_locations = list(plan.sub_locations)
+
     # For large target goals, ensure full 6-page scrolling (120 leads/query) and multi-location expansion
     if effective_limit and effective_limit > 100:
         plan.filters.max_pages_per_search = 6
@@ -332,6 +361,7 @@ def run_pipeline(
             target_leads=effective_limit,
             keywords=plan.keywords,
             country_code=plan.country_code or "bd",
+            anchor_locations=anchor_locations,
         )
 
     if session_owner and not is_authenticated:
@@ -661,7 +691,7 @@ def run_pipeline(
                             seen_root_domains.add(root_dom)
 
                     all_raw_leads.append(lead)
-                    if filter_lead(lead, plan):
+                    if filter_lead(lead, plan, anchor_locations=anchor_locations):
                         batch_candidates.append(lead)
 
             if not batch_candidates:
@@ -819,6 +849,7 @@ def run_pipeline(
             keywords=plan.keywords,
             country_code=plan.country_code or "bd",
             min_additional_locations=6 * expansion_round,
+            anchor_locations=anchor_locations,
         )
         new_locs = expanded_locs[current_count:]
         if not new_locs:

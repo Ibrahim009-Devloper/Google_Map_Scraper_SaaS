@@ -646,6 +646,18 @@ def is_strict_filter_active(filters: FilterConfig) -> bool:
     )
 
 
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Returns great-circle distance in kilometers between two WGS84 points."""
+    r = 6371.0
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = (
+        math.sin(dlat / 2.0) ** 2
+        + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2.0) ** 2
+    )
+    return 2.0 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
 def expand_sub_locations_for_target(
     base_sub_locations: List[SubLocation],
     target_leads: Optional[int],
@@ -654,6 +666,7 @@ def expand_sub_locations_for_target(
     min_additional_locations: int = 0,
     strict_filter: bool = False,
     allow_country_hubs: bool = False,
+    anchor_locations: Optional[List[SubLocation]] = None,
 ) -> List[SubLocation]:
     """
     Dynamically scales sub-locations to ensure sufficient geographic coverage
@@ -698,13 +711,23 @@ def expand_sub_locations_for_target(
         return expanded
 
     # Step 2: Geometric radial grid expansion (Hexagonal spatial rings matching 3500m radius)
+    anchors = list(anchor_locations) if anchor_locations else list(base_sub_locations)
+    max_ring_km: Optional[float] = None
+    if not allow_country_hubs and anchors:
+        c_lat = sum(s.lat for s in anchors) / len(anchors)
+        c_lon = sum(s.lon for s in anchors) / len(anchors)
+        spread_km = max(haversine_km(c_lat, c_lon, s.lat, s.lon) for s in anchors)
+        if spread_km <= 60.0:
+            max_ring_km = 18.0 if spread_km <= 20.0 else 25.0
+
     ring = 1
-    base_seeds = list(expanded)
+    base_seeds = list(anchors)
     while len(expanded) < needed_locations and ring <= 35:
         step_lat = 0.030 * ring
         step_lon = 0.033 * ring
         num_points = 6 * ring
         angle_step = 360.0 / num_points
+        added_this_ring = 0
 
         for seed in base_seeds:
             if len(expanded) >= needed_locations:
@@ -718,9 +741,15 @@ def expand_sub_locations_for_target(
                 new_lat = round(seed.lat + d_lat, 5)
                 new_lon = round(seed.lon + d_lon, 5)
 
+                if max_ring_km is not None:
+                    min_anchor_km = min(haversine_km(new_lat, new_lon, a.lat, a.lon) for a in anchors)
+                    if min_anchor_km > max_ring_km:
+                        continue
+
                 coord_key = (round(new_lat, 3), round(new_lon, 3))
                 if coord_key not in existing_coords:
                     existing_coords.add(coord_key)
+                    added_this_ring += 1
                     base_name = seed.area_name.split(",")[0].strip()
                     parent_city = seed.area_name.split(",")[-1].strip() if "," in seed.area_name else ""
                     city_suffix = f", {parent_city}" if parent_city else ""
@@ -732,6 +761,8 @@ def expand_sub_locations_for_target(
                             radius=3500.0,
                         )
                     )
+        if max_ring_km is not None and added_this_ring == 0:
+            break
         ring += 1
 
     return expanded

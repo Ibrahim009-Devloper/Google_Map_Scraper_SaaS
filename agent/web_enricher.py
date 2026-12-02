@@ -379,6 +379,13 @@ def is_valid_email(email: str) -> bool:
         return False
     if "." not in domain_part:
         return False
+    if (
+        user_part.startswith((".", "-", "_"))
+        or user_part.endswith((".", "-", "_"))
+        or ".." in user_part
+        or ".." in domain_part
+    ):
+        return False
 
     # Check for phone numbers or dashes/dots in domain (e.g. 302.221.4200 or 708-633-9614)
     if re.search(r"\d{3}[\.\-_]\d{3}", domain_part) or re.search(r"\d{3,}[-_]\d{3,}", domain_part):
@@ -431,6 +438,8 @@ def is_valid_email(email: str) -> bool:
     # Reject technical / load-balancer / tracker / hash-bearing / 3+ nested subdomains
     labels = domain_part.split(".")
     if len(labels) < 2:
+        return False
+    if any(not lbl or lbl.startswith("-") or lbl.endswith("-") for lbl in labels):
         return False
     last_two = f"{labels[-2]}.{labels[-1]}"
     is_two_part_tld = bool(re.match(r"^(?:co|com|org|net|ac|gov|edu)\.[a-z]{2}$", last_two))

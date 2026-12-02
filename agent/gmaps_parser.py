@@ -6,6 +6,7 @@ using tested index mappings.
 
 import json
 import logging
+import re
 from typing import Any, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -220,6 +221,25 @@ def extract_neighborhood_from_bdata(b_data: list) -> Optional[str]:
     return None
 
 
+def sanitize_phone(raw_phone: Any) -> Optional[str]:
+    """Validates and cleans a raw phone number, rejecting dummy/placeholder patterns like +44 8000 000000."""
+    if not raw_phone:
+        return None
+    s = _clean_text(raw_phone)
+    if not s:
+        return None
+    digits = re.sub(r"\D", "", s)
+    if len(digits) < 7 or len(digits) > 15:
+        return None
+    if "000000" in digits or "111111" in digits or "999999" in digits:
+        return None
+    if len(set(digits[-7:])) <= 2:
+        return None
+    if digits.endswith(("123456", "654321", "012345")):
+        return None
+    return s
+
+
 def parse_single_business(item: list, source_query: Optional[str] = None, country_code: str = "bd") -> Optional[LeadItem]:
     """
     Parses a single business result item from Google Maps raw results array.
@@ -248,11 +268,12 @@ def parse_single_business(item: list, source_query: Optional[str] = None, countr
         full_address = "Service Area Business (Hidden on Maps)"
 
     # Phone numbers (prioritize international formatted, then local, then clean)
-    phone = (
+    raw_phone = (
         safe_get(b_data, [178, 0, 1, 1, 0])
         or safe_get(b_data, [178, 0, 0])
         or safe_get(b_data, [178, 0, 3])
     )
+    phone = sanitize_phone(raw_phone)
 
     # Website classification (check primary [7, 0] and fallback [7, 1])
     raw_website_url = safe_get(b_data, [7, 0]) or safe_get(b_data, [7, 1])
