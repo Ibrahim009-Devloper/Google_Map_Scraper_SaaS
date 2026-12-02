@@ -888,6 +888,32 @@ async def get_active_scraping_job(
     return {"job": None}
 
 
+@app.get("/api/scrape/history", tags=["Scraper"])
+async def get_scraping_history(
+    request: Request,
+    limit: int = Query(20, ge=1, le=50),
+    authorization: Optional[str] = Header(None),
+):
+    """Returns the caller's recent scraping jobs so they can view or re-download past searches."""
+    user = security.get_current_user_optional(authorization)
+    owner = str(user["user_uid"]) if user else security.get_client_identifier(request)
+    jobs = await asyncio.to_thread(temp_store.get_all_recent_jobs_sync, 100)
+    mine = [
+        {
+            "job_id": j.get("job_id"),
+            "prompt": j.get("prompt"),
+            "status": j.get("status"),
+            "leads_count": int(j.get("leads_count") or 0),
+            "target_leads": int(j.get("target_leads") or 0),
+            "created_at": j.get("created_at"),
+            "duration_seconds": float(j.get("duration_seconds") or 0.0),
+        }
+        for j in jobs
+        if str(j.get("session_owner") or "") == owner
+    ]
+    return {"jobs": mine[:limit]}
+
+
 @app.get("/api/scrape/stream/{job_id}", tags=["Scraper"])
 async def stream_scraping_events(
     job_id: str,

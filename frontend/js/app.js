@@ -33,7 +33,10 @@ const els = {
   clearLog: document.getElementById("clearLogBtn"),
   pageInfo: document.getElementById("pageInfo"),
   prevPage: document.getElementById("prevPage"),
-  nextPage: document.getElementById("nextPage")
+  nextPage: document.getElementById("nextPage"),
+  historyList: document.getElementById("historyList"),
+  historyCount: document.getElementById("historyCount"),
+  refreshHistoryBtn: document.getElementById("refreshHistoryBtn")
 };
 
 const authEls = {
@@ -113,19 +116,19 @@ function storageGet(key) {
   try { return localStorage.getItem(key) || null; } catch { return null; }
 }
 function storageSet(key, value) {
-  try { localStorage.setItem(key, value); } catch {}
+  try { localStorage.setItem(key, value); } catch { }
 }
 function storageRemove(key) {
-  try { localStorage.removeItem(key); } catch {}
+  try { localStorage.removeItem(key); } catch { }
 }
 function sessionStorageGet(key) {
   try { return sessionStorage.getItem(key) || null; } catch { return null; }
 }
 function sessionStorageSet(key, value) {
-  try { sessionStorage.setItem(key, value); } catch {}
+  try { sessionStorage.setItem(key, value); } catch { }
 }
 function sessionStorageRemove(key) {
-  try { sessionStorage.removeItem(key); } catch {}
+  try { sessionStorage.removeItem(key); } catch { }
 }
 
 function escapeHtml(value) {
@@ -311,7 +314,7 @@ async function fetchGuestQuota() {
     const remaining = Math.max(0, limit - used);
     els.quota.textContent = data.is_limit_reached ? "Free limit reached" : `${remaining} free leads left`;
     els.quota.title = `Guest access — no sign-in needed. ${remaining} of ${limit} free leads remaining.`;
-  } catch {}
+  } catch { }
 }
 
 async function fetchQuota() {
@@ -596,7 +599,7 @@ async function handleAuthSubmit(event) {
     renderAuthUI();
 
     // Fire-and-forget: registers the approval request for the admin console.
-    apiJson("/api/request-approval", { method: "POST", token }).catch(() => {});
+    apiJson("/api/request-approval", { method: "POST", token }).catch(() => { });
     await refreshAuthStatus();
 
     if (isApproved) {
@@ -806,6 +809,7 @@ function connectStream(jobId) {
       }
       if (authToken) refreshAuthStatus();
       else fetchGuestQuota();
+      loadSearchHistory();
     }
   };
   stream.onerror = () => {
@@ -836,15 +840,16 @@ async function stopScraping() {
   }
 }
 
-async function download(format) {
-  if (!currentJobId) {
+async function download(format, jobIdOverride = null) {
+  const targetJobId = jobIdOverride || currentJobId;
+  if (!targetJobId) {
     showToast("No job to download yet. Run a scrape first.", "warning");
     return;
   }
   try {
     const dlHeaders = { "X-Device-Fingerprint": getDeviceId() };
     if (authToken) dlHeaders["Authorization"] = `Bearer ${authToken}`;
-    const res = await fetch(apiUrl(`/api/scrape/download/${currentJobId}?format=${format}`), {
+    const res = await fetch(apiUrl(`/api/scrape/download/${targetJobId}?format=${format}`), {
       headers: dlHeaders
     });
     if (!res.ok) {
@@ -855,7 +860,7 @@ async function download(format) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `leads_${currentJobId}.${format}`;
+    a.download = `leads_${targetJobId}.${format}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -864,6 +869,81 @@ async function download(format) {
   } catch (err) {
     log(err.message, "ERROR");
   }
+}
+
+async function viewHistoryJob(jobId, jobStatus = "completed") {
+  if (!jobId) return;
+  try {
+    const dlHeaders = { "X-Device-Fingerprint": getDeviceId() };
+    if (authToken) dlHeaders["Authorization"] = `Bearer ${authToken}`;
+    const res = await fetch(apiUrl(`/api/scrape/download/${jobId}?format=json`), {
+      headers: dlHeaders
+    });
+    if (!res.ok) {
+      showToast("Could not load leads for that search.", "error");
+      return;
+    }
+    const leads = await res.json();
+    if (!Array.isArray(leads)) return;
+    currentJobId = jobId;
+    sessionStorageSet(CURRENT_JOB_KEY, jobId);
+    allLeads = leads;
+    currentPage = 1;
+    updateKpis();
+    renderPage();
+    els.leadsCount.textContent = String(leads.length);
+    els.targetCount.textContent = String(leads.length || 0);
+    els.status.textContent = jobStatus || "completed";
+    els.kpiStatus.textContent = jobStatus || "completed";
+    els.progress.style.width = "100%";
+    log(`Loaded ${leads.length} saved leads from ${jobId}.`, "SUCCESS");
+    if (els.feedCount) {
+      els.feedCount.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  } catch (err) {
+    showToast(err.message || "Failed to load saved leads.", "error");
+  }
+}
+
+async function loadSearchHistory() {
+  if (!els.historyList) return;
+  const { ok, data } = await apiJson("/api/scrape/history?limit=15", { token: authToken });
+  if (!ok || !data || !Array.isArray(data.jobs)) return;
+  const jobs = data.jobs;
+  if (els.historyCount) els.historyCount.textContent = `${jobs.length} search${jobs.length === 1 ? "" : "es"}`;
+  if (!jobs.length) {
+    els.historyList.innerHTML = `<div class="px-5 py-6 text-center text-xs text-slate-400">No saved searches yet.</div>`;
+    return;
+  }
+  els.historyList.innerHTML = jobs.map(j => {
+    const st = String(j.status || "completed");
+    const badgeCls = st === "completed"
+      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+      : st === "running"
+        ? "bg-blue-50 text-blue-700 border-blue-200"
+        : st === "failed"
+          ? "bg-rose-50 text-rose-700 border-rose-200"
+          : "bg-slate-100 text-slate-700 border-slate-200";
+    const created = j.created_at ? new Date(j.created_at).toLocaleString() : "";
+    const countText = `${Number(j.leads_count || 0)} / ${Number(j.target_leads || 0)} leads`;
+    return `
+      <div class="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:bg-blue-50/40 transition-colors">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <p class="text-sm font-semibold text-slate-800 truncate max-w-md" title="${escapeHtml(j.prompt || "")}">${escapeHtml(j.prompt || j.job_id)}</p>
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold border ${badgeCls}">${escapeHtml(st)}</span>
+          </div>
+          <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(countText)}${created ? ` · ${escapeHtml(created)}` : ""}</p>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" data-hist-view="${escapeHtml(j.job_id)}" data-hist-status="${escapeHtml(st)}" class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer">View</button>
+          <button type="button" data-hist-dl="csv" data-hist-job="${escapeHtml(j.job_id)}" class="px-2 py-1 rounded-lg border border-blue-200 bg-white hover:bg-blue-50 text-xs font-semibold text-blue-800 cursor-pointer">CSV</button>
+          <button type="button" data-hist-dl="json" data-hist-job="${escapeHtml(j.job_id)}" class="px-2 py-1 rounded-lg border border-blue-200 bg-white hover:bg-blue-50 text-xs font-semibold text-blue-800 cursor-pointer">JSON</button>
+          <button type="button" data-hist-dl="xlsx" data-hist-job="${escapeHtml(j.job_id)}" class="px-2 py-1 rounded-lg border border-blue-200 bg-white hover:bg-blue-50 text-xs font-semibold text-blue-800 cursor-pointer">XLSX</button>
+        </div>
+      </div>
+    `;
+  }).join("");
 }
 
 /* --------------------------------------------------------------------------
@@ -995,7 +1075,7 @@ if (authEls.togglePassword) {
   input.addEventListener("input", () => {
     const errorEl = input === authEls.emailInput ? authEls.emailError
       : input === authEls.passwordInput ? authEls.passwordError
-      : authEls.nameError;
+        : authEls.nameError;
     setFieldError(input, errorEl, "");
   });
 });
@@ -1033,7 +1113,23 @@ window.openLoginModal = openLoginModal;
 renderAuthUI();
 checkHealth();
 fetchGuestQuota();
-refreshAuthStatus();
+refreshAuthStatus().finally(() => loadSearchHistory());
+if (els.refreshHistoryBtn) {
+  els.refreshHistoryBtn.addEventListener("click", loadSearchHistory);
+}
+if (els.historyList) {
+  els.historyList.addEventListener("click", (e) => {
+    const viewBtn = e.target.closest("[data-hist-view]");
+    if (viewBtn) {
+      viewHistoryJob(viewBtn.dataset.histView, viewBtn.dataset.histStatus);
+      return;
+    }
+    const dlBtn = e.target.closest("[data-hist-dl]");
+    if (dlBtn) {
+      download(dlBtn.dataset.histDl, dlBtn.dataset.histJob);
+    }
+  });
+}
 if (currentJobId) {
   log(`Restoring job ${currentJobId} and its lead feed...`);
   connectStream(currentJobId);

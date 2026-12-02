@@ -291,5 +291,31 @@ def test_expand_sub_locations_respects_city_radius_cap():
         assert min_km <= 18.0
 
 
+def test_scrape_history_returns_only_callers_jobs():
+    """GET /api/scrape/history must only return jobs owned by the caller's fingerprint/account."""
+    temp_store.init_db_sync()
+    temp_store.create_job_sync(
+        job_id="job_hist_mine_1",
+        session_owner="anon_hist_fp_A",
+        is_authenticated=False,
+        prompt="Plumbers in Dallas, TX",
+        target_leads=5,
+    )
+    temp_store.create_job_sync(
+        job_id="job_hist_other_1",
+        session_owner="anon_hist_fp_B",
+        is_authenticated=False,
+        prompt="Dentists in Austin, TX",
+        target_leads=5,
+    )
+    client = TestClient(app)
+    r = client.get("/api/scrape/history", headers={"X-Device-Fingerprint": "hist_fp_A"})
+    assert r.status_code == 200
+    ids = [j["job_id"] for j in r.json()["jobs"]]
+    assert "job_hist_mine_1" in ids
+    assert "job_hist_other_1" not in ids
+
+
+
 
 
