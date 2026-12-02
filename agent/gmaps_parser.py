@@ -72,19 +72,28 @@ def classify_website(raw_url: Optional[str]) -> Tuple[str, Optional[str], Social
         return "No Website", None, socials
 
     url_str = str(raw_url).strip()
+    # Fix malformed triple-slash Google redirect wrappers like "https:///url?q=..."
+    if url_str.lower().startswith("https:///url?") or url_str.lower().startswith("http:///url?"):
+        url_str = "/" + url_str.split(":///", 1)[1]
     url_lower = url_str.lower()
 
-    # Unwrap Google redirect if present
-    if "google." in url_lower and "/url" in url_lower:
+    # Unwrap Google redirect if present (handles both full https://www.google.com/url?q=... and relative /url?q=...)
+    if ("google." in url_lower and "/url" in url_lower) or url_lower.startswith("/url?") or "/url?q=" in url_lower:
         try:
-            from urllib.parse import urlparse, parse_qs
-            parsed_g = urlparse(url_str if url_str.startswith(("http://", "https://")) else "https://" + url_str)
+            from urllib.parse import urlparse, parse_qs, unquote
+            norm_g = url_str if url_str.startswith(("http://", "https://")) else "https://www.google.com" + (url_str if url_str.startswith("/") else "/" + url_str)
+            parsed_g = urlparse(norm_g)
             qs = parse_qs(parsed_g.query)
-            if "q" in qs and qs["q"]:
-                url_str = qs["q"][0]
+            extracted = (qs.get("q") or qs.get("url") or [None])[0]
+            if extracted:
+                url_str = unquote(extracted).strip()
                 url_lower = url_str.lower()
         except Exception:
             pass
+
+    if url_str and not url_lower.startswith(("http://", "https://")):
+        url_str = "https://" + url_str.lstrip("/")
+        url_lower = url_str.lower()
 
     # Check for social or directory domains
     is_social = any(d in url_lower for d in SOCIAL_OR_DIRECTORY_DOMAINS)
@@ -245,8 +254,8 @@ def parse_single_business(item: list, source_query: Optional[str] = None, countr
         or safe_get(b_data, [178, 0, 3])
     )
 
-    # Website classification
-    raw_website_url = safe_get(b_data, [7, 0])
+    # Website classification (check primary [7, 0] and fallback [7, 1])
+    raw_website_url = safe_get(b_data, [7, 0]) or safe_get(b_data, [7, 1])
     website_status, clean_website_url, social_links = classify_website(raw_website_url)
 
     # Ratings & Reviews

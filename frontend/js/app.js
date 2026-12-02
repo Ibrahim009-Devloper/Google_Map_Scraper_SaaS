@@ -665,6 +665,7 @@ async function startScraping() {
   updateKpis();
   renderPage();
   els.leadsCount.textContent = "0";
+  if (els.targetCount) els.targetCount.textContent = String(target);
   els.area.textContent = "Initializing AI planner...";
   if (els.planSummary) {
     els.planSummary.textContent = "";
@@ -742,7 +743,9 @@ function connectStream(jobId) {
   currentJobId = jobId;
   sessionStorageSet(CURRENT_JOB_KEY, jobId);
   if (eventSource) eventSource.close();
-  const stream = new EventSource(apiUrl(`/api/scrape/stream/${jobId}`));
+  const streamParams = new URLSearchParams({ fp: getDeviceId() });
+  if (authToken) streamParams.set("token", authToken);
+  const stream = new EventSource(apiUrl(`/api/scrape/stream/${jobId}?${streamParams.toString()}`));
   eventSource = stream;
   setScrapingState(true);
   els.status.textContent = "Connecting";
@@ -791,11 +794,12 @@ function connectStream(jobId) {
         log("Scraping job failed. Check the current status and try again.", "ERROR");
         showToast("Scraping job failed. Please try again.", "error", 7000);
       } else if (leadCount === 0) {
+        const zeroMsg = data.message || "0 leads found matching your search criteria. Try broadening your location, category, or filters.";
         if (els.empty) {
-          els.empty.textContent = "0 leads found matching your search criteria. Try broadening your location, category, or filters.";
+          els.empty.textContent = zeroMsg;
         }
         log("Job finished, but no leads matched the search filters.", "INFO");
-        showToast("No matching leads found. Try a broader search or turn off Must Have Email.", "warning", 7000);
+        showToast(zeroMsg, "warning", 7000);
       } else {
         log(`Job finished: ${leadCount} leads (${finalStatus}).`, "SUCCESS");
         showToast(`${leadCount} leads collected. CSV, JSON and XLSX downloads are ready.`, "success");
@@ -1028,5 +1032,14 @@ if (currentJobId) {
   log(`Restoring job ${currentJobId} and its lead feed...`);
   connectStream(currentJobId);
 } else {
-  log("Dashboard ready. Enter a prompt and start scraping.");
+  apiJson("/api/scrape/active", { token: authToken }).then(({ ok, data }) => {
+    if (ok && data && data.job && data.job.job_id) {
+      log(`Re-attaching to running job ${data.job.job_id}...`);
+      connectStream(data.job.job_id);
+    } else {
+      log("Dashboard ready. Enter a prompt and start scraping.");
+    }
+  }).catch(() => {
+    log("Dashboard ready. Enter a prompt and start scraping.");
+  });
 }

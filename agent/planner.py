@@ -1178,7 +1178,26 @@ def generate_plan(
         elif any(w in prompt_lower for w in ["uae", "dubai", "abu dhabi", "sharjah"]):
             plan.country_code = "ae"
 
-        # CRITICAL SAFETY NET: sub_locations MUST NEVER BE EMPTY!
+        # CRITICAL SAFETY NET: sub_locations MUST NEVER BE EMPTY, and must match explicit city if prompt had injection text!
+        city_match = _KNOWN_CITY_PATTERN.search(user_prompt)
+        if city_match and plan.sub_locations:
+            expected_city = city_match.group(0).strip().lower()
+            # Verify at least one sub_location or the offline plan matches the expected city
+            det_geo_plan = create_offline_fallback_plan(user_prompt, target_leads=plan.target_leads, skip_geocode=True)
+            if det_geo_plan.sub_locations:
+                # Check if LLM's sub_locations are > 150km away from the expected city's coordinates
+                ref_lat, ref_lon = det_geo_plan.sub_locations[0].lat, det_geo_plan.sub_locations[0].lon
+                # Simple squared-degree distance (~1.5 deg ~ 150km); also check name match
+                has_matching_loc = any(
+                    expected_city in (sl.area_name or "").lower()
+                    or ((sl.lat - ref_lat) ** 2 + (sl.lon - ref_lon) ** 2) <= 2.5
+                    for sl in plan.sub_locations
+                )
+                if not has_matching_loc:
+                    print(f"[Planner Guard] LLM sub_locations drifted from '{expected_city}' (possible prompt injection). Restoring deterministic zones.", flush=True)
+                    plan.sub_locations = det_geo_plan.sub_locations
+                    plan.country_code = det_geo_plan.country_code
+
         if not plan.sub_locations or len(plan.sub_locations) == 0:
             print(f"[Warning] Plan returned 0 sub_locations for prompt '{user_prompt}'. Auto-generating major micro-zones for '{plan.country_code}'...", flush=True)
             plan.sub_locations = get_default_sub_locations(plan.country_code)

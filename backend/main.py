@@ -754,6 +754,8 @@ async def start_scraping_job(
         user_email=user_email,
         target_leads=action_plan.target_leads or 100,
     )
+    if not is_authenticated:
+        await temp_store.record_anonymous_job_start(session_owner)
 
     await temp_store.add_job_log(job_id, f"Scraper job initialized for user: {user_email or session_owner}", "INFO")
     await temp_store.add_job_log(job_id, f"Search prompt: '{payload.prompt}'", "PLAN")
@@ -871,19 +873,39 @@ async def start_scraping_job(
     }
 
 
+@app.get("/api/scrape/active", tags=["Scraper"])
+async def get_active_scraping_job(
+    request: Request,
+    authorization: Optional[str] = Header(None),
+):
+    """Returns the caller's currently running job (if any) so page reloads mid-run can re-attach."""
+    user = security.get_current_user_optional(authorization)
+    owner = str(user["user_uid"]) if user else security.get_client_identifier(request)
+    jobs = await asyncio.to_thread(temp_store.get_all_recent_jobs_sync, 25)
+    for j in jobs:
+        if str(j.get("session_owner") or "") == owner and j.get("status") == "running":
+            return {"job": j}
+    return {"job": None}
+
+
 @app.get("/api/scrape/stream/{job_id}", tags=["Scraper"])
-async def stream_scraping_events(job_id: str):
+async def stream_scraping_events(
+    job_id: str,
+    request: Request,
+    fp: Optional[str] = Query(None),
+    token: Optional[str] = Query(None),
+    authorization: Optional[str] = Header(None),
+):
     """
     Server-Sent Events (SSE) live streaming endpoint:
-    Streams live progress every ~800ms with:
-    - job status ('running', 'completed', 'stopped', 'limit_reached')
-    - current sub-location being searched
-    - total leads count
-    - batch of newly parsed unique leads
+    Streams live progress every ~500ms with ownership enforcement.
     """
     job = await temp_store.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Scraping job not found.")
+
+    eff_auth = authorization or (f"Bearer {token}" if token else None)
+    _verify_job_ownership(job, request, eff_auth, fp_override=fp)
 
     async def event_generator():
         seen_place_ids: set = set()
@@ -925,6 +947,8 @@ async def stream_scraping_events(job_id: str):
                 "done": is_terminal_event,
             }
             if is_terminal_event:
+                if len(all_job_leads) == 0 and current_status != "failed":
+                    data["message"] = "0 leads found matching your search criteria. Try broadening your location, category, or filters."
                 try:
                     if len(all_job_leads) <= 300:
                         data["final_leads"] = [l.model_dump() for l in all_job_leads]
@@ -949,8 +973,13 @@ async def stream_scraping_events(job_id: str):
     )
 
 
-def _verify_job_ownership(job: Dict[str, Any], request: Request, authorization: Optional[str]) -> None:
-    """Enforces job ownership on download/stop so another account cannot access someone else's leads."""
+def _verify_job_ownership(
+    job: Dict[str, Any],
+    request: Request,
+    authorization: Optional[str],
+    fp_override: Optional[str] = None,
+) -> None:
+    """Enforces job ownership on stream/download/stop so another account cannot access someone else's leads."""
     job_owner = str(job.get("session_owner") or "").strip()
     if not job_owner:
         return
@@ -961,6 +990,8 @@ def _verify_job_ownership(job: Dict[str, Any], request: Request, authorization: 
             return
     user = security.get_current_user_optional(authorization)
     if user and str(user.get("user_uid") or "") == job_owner:
+        return
+    if fp_override and f"anon_{fp_override.strip()}" == job_owner:
         return
     caller_id = security.get_client_identifier(request)
     if caller_id == job_owner:

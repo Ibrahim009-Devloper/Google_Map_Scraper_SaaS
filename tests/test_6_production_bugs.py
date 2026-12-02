@@ -95,3 +95,52 @@ def test_owner_daily_quota_never_drops_on_job_cleanup():
 
     usage_after = temp_store.get_owner_usage_today_sync(owner)
     assert usage_after["total_leads_scraped"] >= usage_before["total_leads_scraped"]
+
+
+def test_classify_website_unwraps_relative_and_malformed_google_redirect():
+    """Relative /url?q=... and https:///url?q=... must unwrap cleanly to the real website URL."""
+    from agent.gmaps_parser import classify_website
+
+    st1, url1, _ = classify_website("/url?q=https%3A%2F%2Fkainosroofing.com%2F&opi=79508299")
+    assert st1 == "Has Own Website"
+    assert url1 == "https://kainosroofing.com/"
+
+    st2, url2, _ = classify_website("https:///url?q=https%3A%2F%2Fmonarchroofing.com&sa=U")
+    assert st2 == "Has Own Website"
+    assert url2 == "https://monarchroofing.com"
+
+
+def test_stream_enforces_ownership_and_active_endpoint():
+    """SSE stream must return 403 to another fingerprint and 200 to owner via ?fp=."""
+    temp_store.init_db_sync()
+    jid = "job_stream_own_test_1"
+    temp_store.create_job_sync(
+        job_id=jid,
+        session_owner="anon_stream_owner_A",
+        is_authenticated=False,
+        prompt="Plumbers in Dallas, TX",
+        target_leads=5,
+    )
+    temp_store.update_job_sync(jid, status="completed", current_area="Done")
+
+    client = TestClient(app)
+    r_other = client.get(f"/api/scrape/stream/{jid}?fp=other_user_B")
+    assert r_other.status_code == 403
+
+    r_owner = client.get(f"/api/scrape/stream/{jid}?fp=stream_owner_A")
+    assert r_owner.status_code == 200
+    assert "0 leads found" in r_owner.text
+
+    # Running job returned by /api/scrape/active
+    jid_run = "job_active_run_1"
+    temp_store.create_job_sync(
+        job_id=jid_run,
+        session_owner="anon_stream_owner_A",
+        is_authenticated=False,
+        prompt="Plumbers in Dallas, TX",
+        target_leads=5,
+    )
+    r_act = client.get("/api/scrape/active", headers={"X-Device-Fingerprint": "stream_owner_A"})
+    assert r_act.status_code == 200
+    assert r_act.json()["job"]["job_id"] == jid_run
+
