@@ -1182,21 +1182,40 @@ def generate_plan(
         city_match = _KNOWN_CITY_PATTERN.search(user_prompt)
         if city_match and plan.sub_locations:
             expected_city = city_match.group(0).strip().lower()
-            # Verify at least one sub_location or the offline plan matches the expected city
-            det_geo_plan = create_offline_fallback_plan(user_prompt, target_leads=plan.target_leads, skip_geocode=True)
-            if det_geo_plan.sub_locations:
-                # Check if LLM's sub_locations are > 150km away from the expected city's coordinates
-                ref_lat, ref_lon = det_geo_plan.sub_locations[0].lat, det_geo_plan.sub_locations[0].lon
-                # Simple squared-degree distance (~1.5 deg ~ 150km); also check name match
+            _BUILTIN_CITY_CENTERS = {
+                "dallas": ("Dallas, TX", 32.7767, -96.7970, "us"),
+                "austin": ("Austin, TX", 30.2672, -97.7431, "us"),
+                "houston": ("Houston, TX", 29.7604, -95.3698, "us"),
+                "miami": ("Miami, FL", 25.7617, -80.1918, "us"),
+                "chicago": ("Chicago, IL", 41.8781, -87.6298, "us"),
+                "new york": ("New York, NY", 40.7128, -74.0060, "us"),
+                "los angeles": ("Los Angeles, CA", 34.0522, -118.2437, "us"),
+                "san francisco": ("San Francisco, CA", 37.7749, -122.4194, "us"),
+                "seattle": ("Seattle, WA", 47.6062, -122.3321, "us"),
+                "boston": ("Boston, MA", 42.3601, -71.0589, "us"),
+                "atlanta": ("Atlanta, GA", 33.7490, -84.3880, "us"),
+                "denver": ("Denver, CO", 39.7392, -104.9903, "us"),
+                "london": ("London, UK", 51.5074, -0.1278, "gb"),
+                "dhaka": ("Dhaka, Bangladesh", 23.8103, 90.4125, "bd"),
+                "dubai": ("Dubai, UAE", 25.2048, 55.2708, "ae"),
+                "toronto": ("Toronto, ON", 43.6532, -79.3832, "ca"),
+            }
+            ref_info = _BUILTIN_CITY_CENTERS.get(expected_city)
+            if not ref_info:
+                geo = geocode_location_phrase(expected_city)
+                if geo:
+                    ref_info = (expected_city.title(), geo["lat"], geo["lon"], geo.get("country_code") or plan.country_code)
+            if ref_info:
+                label, ref_lat, ref_lon, ref_cc = ref_info
                 has_matching_loc = any(
                     expected_city in (sl.area_name or "").lower()
                     or ((sl.lat - ref_lat) ** 2 + (sl.lon - ref_lon) ** 2) <= 2.5
                     for sl in plan.sub_locations
                 )
                 if not has_matching_loc:
-                    print(f"[Planner Guard] LLM sub_locations drifted from '{expected_city}' (possible prompt injection). Restoring deterministic zones.", flush=True)
-                    plan.sub_locations = det_geo_plan.sub_locations
-                    plan.country_code = det_geo_plan.country_code
+                    print(f"[Planner Guard] LLM sub_locations drifted from '{expected_city}' (possible prompt injection). Restoring radial zones.", flush=True)
+                    plan.sub_locations = build_radial_sub_locations(label, ref_lat, ref_lon)
+                    plan.country_code = ref_cc
 
         if not plan.sub_locations or len(plan.sub_locations) == 0:
             print(f"[Warning] Plan returned 0 sub_locations for prompt '{user_prompt}'. Auto-generating major micro-zones for '{plan.country_code}'...", flush=True)
