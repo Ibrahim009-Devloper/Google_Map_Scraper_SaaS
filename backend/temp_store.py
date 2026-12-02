@@ -1848,14 +1848,16 @@ DEFAULT_SITE_CONTENT: Dict[str, Any] = {
     ),
     "about_tool_examples": (
         "Roofing contractors in Austin, TX 100 leads\n"
-        "Dentists in Miami with email\n"
+        "Plumbers in Dallas rating below 4.0\n"
+        "Dentists in Miami under 20 reviews\n"
         "Cafes in Brooklyn without website\n"
         "B2B lead generation agencies in East London"
     ),
     "about_tool_features": (
         "Plain-English Search — Type what you need naturally, no filters or code required\n"
+        "Low Rating & Low Review Finder — Just write \"rating below 4.0\" or \"under 20 reviews\" to find businesses that need help\n"
         "Email & Social Finder — Checks business websites for public emails, Facebook, Instagram & LinkedIn\n"
-        "Smart Quality Filters — Filter by rating, reviews, website status, or must-have email\n"
+        "Website Status Filter — Find businesses without a website, or only those with their own website\n"
         "One-Click Export — Download clean CSV, JSON, or Excel (XLSX) spreadsheets anytime\n"
         "Saved Search History — View or re-download your past lead searches directly from the dashboard"
     ),

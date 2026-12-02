@@ -37,92 +37,123 @@
       font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
       background: radial-gradient(circle at top, #eef2ff 0%, #f8fafc 45%, #f1f5f9 100%);
     }
-    .glass { background: rgba(255, 255, 255, 0.78); backdrop-filter: blur(14px); }
+    .glass { background: rgba(255, 255, 255, 0.82); backdrop-filter: blur(14px); }
   </style>
 </head>
-<body class="min-h-screen text-slate-800 antialiased">
+<body class="min-h-screen text-slate-800 antialiased text-base">
   <!-- Top Navigation -->
   <header class="sticky top-0 z-30 border-b border-blue-100/80 bg-white/85 backdrop-filter backdrop-blur-xl">
     <div class="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
       <a href="./index.html" class="flex items-center gap-3 group">
-        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-700 to-blue-500 text-white flex items-center justify-center shadow-soft font-headline font-bold">LP</div>
+        <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-blue-700 to-blue-500 text-white flex items-center justify-center shadow-soft font-headline font-bold text-base">LP</div>
         <div>
-          <span class="font-headline text-lg font-bold text-blue-900 group-hover:text-blue-700 transition-colors">LeadPulse Harvester</span>
-          <span class="block text-[11px] font-medium text-slate-500">Plain-English Business Lead Finder</span>
+          <span class="font-headline text-lg sm:text-xl font-bold text-blue-900 group-hover:text-blue-700 transition-colors">LeadPulse Harvester</span>
+          <span class="block text-xs sm:text-sm font-medium text-slate-500">Plain-English Business Lead Finder</span>
         </div>
       </a>
       <div class="flex items-center gap-2.5">
-        <a href="./index.html" class="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-700 transition-colors">← Back to Dashboard</a>
-        <a href="./index.html" class="px-4 py-2 rounded-xl text-xs font-bold text-white bg-gradient-to-r from-blue-700 to-indigo-600 hover:from-blue-800 hover:to-indigo-700 shadow-sm transition-all">Start Finding Leads</a>
+        <a href="./index.html" class="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-700 transition-colors">← Back to Dashboard</a>
+        <a href="./index.html" class="hidden sm:inline-flex px-4 py-2.5 rounded-xl text-sm font-bold text-white bg-gradient-to-r from-blue-700 to-indigo-600 hover:from-blue-800 hover:to-indigo-700 shadow-sm transition-all">Start Finding Leads</a>
       </div>
     </div>
   </header>
 
   <main class="max-w-6xl mx-auto px-4 sm:px-6 py-10 space-y-10">
     <!-- Hero Section -->
-    <section class="glass rounded-3xl border border-blue-100 shadow-soft p-7 sm:p-10 relative overflow-hidden">
-      <div class="max-w-3xl space-y-4">
-        <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
+    <section class="glass rounded-3xl border border-blue-100 shadow-soft p-7 sm:p-11 relative overflow-hidden">
+      <div class="max-w-3xl space-y-5">
+        <span class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-sm font-bold bg-blue-50 text-blue-700 border border-blue-200">
           Simple Guide · No Technical Setup Needed
         </span>
-        <h1 id="aboutHeroTitle" class="font-headline text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight leading-tight">
+        <h1 id="aboutHeroTitle" class="font-headline text-3xl sm:text-5xl font-extrabold text-slate-900 tracking-tight leading-tight">
           About This Tool
         </h1>
-        <p id="aboutHeroSummary" class="text-base sm:text-lg text-slate-600 leading-relaxed">
+        <p id="aboutHeroSummary" class="text-lg sm:text-xl text-slate-600 leading-relaxed">
           LeadPulse Harvester helps you find real local business leads in seconds without manual copy-pasting. Just describe the businesses and city you want in plain English — and it builds a clean, ready-to-use contact list.
         </p>
-        <div class="flex flex-wrap gap-2.5 pt-2">
-          <span class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700">✓ Up to 200 free leads without sign-in</span>
-          <span class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700">✓ Public emails &amp; social links</span>
-          <span class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700">✓ CSV, JSON &amp; Excel (XLSX) export</span>
+        <div class="flex flex-wrap gap-3 pt-1">
+          <span class="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-sm font-semibold text-slate-700">✓ Up to 200 free leads without sign-in</span>
+          <span class="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-sm font-semibold text-slate-700">✓ Low-rating &amp; low-review filtering</span>
+          <span class="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-sm font-semibold text-slate-700">✓ Public emails &amp; CSV/Excel export</span>
         </div>
       </div>
     </section>
 
     <!-- Where Data Comes From & Full Overview -->
     <section class="grid grid-cols-1 md:grid-cols-2 gap-6">
-      <div class="glass rounded-2xl border border-blue-100 shadow-card p-6 space-y-3">
-        <div class="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 text-blue-700 flex items-center justify-center font-bold text-lg">1</div>
-        <h2 class="font-headline text-xl font-bold text-slate-900">What Does LeadPulse Do?</h2>
-        <p id="aboutOverviewBody" class="text-sm text-slate-600 leading-relaxed">
-          Instead of spending hours searching Google Maps, opening dozens of tabs, and copying phone numbers or emails into a spreadsheet by hand, LeadPulse does the entire job automatically. You type one simple sentence — like "Roofing contractors in Austin, TX" — and watch verified business leads stream onto your screen in real time.
+      <div class="glass rounded-2xl border border-blue-100 shadow-card p-7 space-y-3">
+        <div class="w-11 h-11 rounded-xl bg-blue-50 border border-blue-100 text-blue-700 flex items-center justify-center font-bold text-lg">1</div>
+        <h2 class="font-headline text-xl sm:text-2xl font-bold text-slate-900">What Does LeadPulse Do?</h2>
+        <p id="aboutOverviewBody" class="text-base text-slate-600 leading-relaxed">
+          Instead of spending hours searching Google Maps, opening dozens of tabs, and copying phone numbers or emails into a spreadsheet by hand, LeadPulse does the entire job automatically. You type one simple sentence — like "Roofing contractors in Austin, TX" or "Plumbers in Dallas with rating below 4.0" — and watch verified business leads stream onto your screen in real time.
         </p>
       </div>
 
-      <div class="glass rounded-2xl border border-blue-100 shadow-card p-6 space-y-3">
-        <div class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-lg">2</div>
-        <h2 class="font-headline text-xl font-bold text-slate-900">Where Does the Data Come From?</h2>
-        <p id="aboutSourcesText" class="text-sm text-slate-600 leading-relaxed">
+      <div class="glass rounded-2xl border border-blue-100 shadow-card p-7 space-y-3">
+        <div class="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-lg">2</div>
+        <h2 class="font-headline text-xl sm:text-2xl font-bold text-slate-900">Where Does the Data Come From?</h2>
+        <p id="aboutSourcesText" class="text-base text-slate-600 leading-relaxed">
           Where the data comes from: Public business listings on Google Maps (name, category, phone, address, rating, reviews, website), plus public contact pages on each business's official website for emails and social links.
         </p>
+      </div>
+    </section>
+
+    <!-- Smart Plain-English Filters (Including Low Rating & Low Reviews) -->
+    <section class="glass rounded-3xl border border-blue-100 shadow-card p-7 sm:p-8 space-y-5">
+      <div>
+        <h2 class="font-headline text-2xl sm:text-3xl font-extrabold text-slate-900">Smart Filters in Plain English</h2>
+        <p class="text-base text-slate-500 mt-1.5">You don't need dropdown menus to filter leads — just say what you want inside your search sentence.</p>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div class="rounded-2xl bg-white border border-slate-100 p-5 space-y-2">
+          <span class="inline-block px-3 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold">Low Rating &amp; Low Reviews</span>
+          <h3 class="font-headline text-lg font-bold text-slate-900">Find Businesses That Need Help</h3>
+          <p class="text-sm sm:text-base text-slate-600 leading-relaxed">
+            Want businesses with poor ratings or few reviews for reputation or marketing outreach? Just write <span class="font-semibold text-slate-900">"rating below 4.0"</span> or <span class="font-semibold text-slate-900">"under 20 reviews"</span>.
+          </p>
+        </div>
+        <div class="rounded-2xl bg-white border border-slate-100 p-5 space-y-2">
+          <span class="inline-block px-3 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-xs font-bold">Website Status</span>
+          <h3 class="font-headline text-lg font-bold text-slate-900">No Website or Has Website</h3>
+          <p class="text-sm sm:text-base text-slate-600 leading-relaxed">
+            Selling web design? Write <span class="font-semibold text-slate-900">"without website"</span> to find businesses with no site. Or write <span class="font-semibold text-slate-900">"with website"</span> for established businesses.
+          </p>
+        </div>
+        <div class="rounded-2xl bg-white border border-slate-100 p-5 space-y-2">
+          <span class="inline-block px-3 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold">Email &amp; High Rating</span>
+          <h3 class="font-headline text-lg font-bold text-slate-900">Verified Contacts Only</h3>
+          <p class="text-sm sm:text-base text-slate-600 leading-relaxed">
+            Turn on <span class="font-semibold text-slate-900">Must Have Email</span> (or write <span class="font-semibold text-slate-900">"with email"</span>) and add rating rules like <span class="font-semibold text-slate-900">"rating above 4.5"</span> anytime.
+          </p>
+        </div>
       </div>
     </section>
 
     <!-- Step-by-Step How It Works -->
     <section class="space-y-4">
       <div>
-        <h2 class="font-headline text-2xl font-extrabold text-slate-900">How It Works in 3 Easy Steps</h2>
-        <p class="text-sm text-slate-500 mt-1">Anyone can use it — no coding, no proxies to configure, and no complicated menus.</p>
+        <h2 class="font-headline text-2xl sm:text-3xl font-extrabold text-slate-900">How It Works in 3 Easy Steps</h2>
+        <p class="text-base text-slate-500 mt-1">Anyone can use it — no coding, no proxies to configure, and no complicated menus.</p>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
-        <div class="glass rounded-2xl border border-blue-100 shadow-card p-6 space-y-2.5">
-          <span class="inline-block px-2.5 py-1 rounded-lg bg-blue-600 text-white text-xs font-bold">Step 1</span>
-          <h3 class="font-headline text-base font-bold text-slate-900">Write What You Want</h3>
-          <p class="text-xs text-slate-600 leading-relaxed">
-            Type the business type and city in the search box. For example: <span class="font-semibold text-slate-800">"Dentists in Miami with email"</span> or <span class="font-semibold text-slate-800">"Cafes in Brooklyn without website"</span>.
+        <div class="glass rounded-2xl border border-blue-100 shadow-card p-6 space-y-3">
+          <span class="inline-block px-3 py-1 rounded-lg bg-blue-600 text-white text-sm font-bold">Step 1</span>
+          <h3 class="font-headline text-lg font-bold text-slate-900">Write What You Want</h3>
+          <p class="text-sm sm:text-base text-slate-600 leading-relaxed">
+            Type the business type, city, and any filter you want. For example: <span class="font-semibold text-slate-800">"Plumbers in Dallas rating below 4.0"</span> or <span class="font-semibold text-slate-800">"Cafes in Brooklyn without website"</span>.
           </p>
         </div>
-        <div class="glass rounded-2xl border border-blue-100 shadow-card p-6 space-y-2.5">
-          <span class="inline-block px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold">Step 2</span>
-          <h3 class="font-headline text-base font-bold text-slate-900">Pick Your Target &amp; Options</h3>
-          <p class="text-xs text-slate-600 leading-relaxed">
+        <div class="glass rounded-2xl border border-blue-100 shadow-card p-6 space-y-3">
+          <span class="inline-block px-3 py-1 rounded-lg bg-indigo-600 text-white text-sm font-bold">Step 2</span>
+          <h3 class="font-headline text-lg font-bold text-slate-900">Pick Your Target &amp; Options</h3>
+          <p class="text-sm sm:text-base text-slate-600 leading-relaxed">
             Choose how many leads you want (e.g. 50 or 500). Keep <span class="font-semibold text-slate-800">Website Deep Scraping</span> checked if you want public emails and social media links from their websites.
           </p>
         </div>
-        <div class="glass rounded-2xl border border-blue-100 shadow-card p-6 space-y-2.5">
-          <span class="inline-block px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Step 3</span>
-          <h3 class="font-headline text-base font-bold text-slate-900">Watch Live &amp; Download</h3>
-          <p class="text-xs text-slate-600 leading-relaxed">
+        <div class="glass rounded-2xl border border-blue-100 shadow-card p-6 space-y-3">
+          <span class="inline-block px-3 py-1 rounded-lg bg-emerald-600 text-white text-sm font-bold">Step 3</span>
+          <h3 class="font-headline text-lg font-bold text-slate-900">Watch Live &amp; Download</h3>
+          <p class="text-sm sm:text-base text-slate-600 leading-relaxed">
             Leads appear live in your feed as they are verified. Click <span class="font-semibold text-slate-800">Stop</span> anytime without losing anything, and export cleanly to <span class="font-semibold text-slate-800">CSV, JSON, or Excel (XLSX)</span>.
           </p>
         </div>
@@ -130,81 +161,81 @@
     </section>
 
     <!-- What You Get in Every Lead -->
-    <section class="glass rounded-3xl border border-blue-100 shadow-card p-7 space-y-5">
+    <section class="glass rounded-3xl border border-blue-100 shadow-card p-7 sm:p-8 space-y-5">
       <div>
-        <h2 class="font-headline text-2xl font-extrabold text-slate-900">What Information Is Collected?</h2>
-        <p class="text-sm text-slate-500 mt-1">Every business row is cleaned, checked for duplicates, and organized into clear columns.</p>
+        <h2 class="font-headline text-2xl sm:text-3xl font-extrabold text-slate-900">What Information Is Collected?</h2>
+        <p class="text-base text-slate-500 mt-1">Every business row is cleaned, checked for duplicates, and organized into clear columns.</p>
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        <div class="rounded-2xl bg-white border border-slate-100 p-4 space-y-1">
-          <p class="text-sm font-bold text-slate-900">Business Name &amp; Category</p>
-          <p class="text-xs text-slate-600 leading-relaxed">Official listing title and primary business category straight from Google Maps.</p>
+        <div class="rounded-2xl bg-white border border-slate-100 p-5 space-y-1.5">
+          <p class="text-base font-bold text-slate-900">Business Name &amp; Category</p>
+          <p class="text-sm text-slate-600 leading-relaxed">Official listing title and primary business category straight from Google Maps.</p>
         </div>
-        <div class="rounded-2xl bg-white border border-slate-100 p-4 space-y-1">
-          <p class="text-sm font-bold text-slate-900">Verified Phone Number</p>
-          <p class="text-xs text-slate-600 leading-relaxed">Formatted phone numbers with fake/placeholder patterns automatically removed.</p>
+        <div class="rounded-2xl bg-white border border-slate-100 p-5 space-y-1.5">
+          <p class="text-base font-bold text-slate-900">Verified Phone Number</p>
+          <p class="text-sm text-slate-600 leading-relaxed">Formatted phone numbers with fake/placeholder patterns automatically removed.</p>
         </div>
-        <div class="rounded-2xl bg-white border border-slate-100 p-4 space-y-1">
-          <p class="text-sm font-bold text-slate-900">Full Address &amp; Location</p>
-          <p class="text-xs text-slate-600 leading-relaxed">Street address, neighborhood, and exact coordinates — strictly inside your chosen city.</p>
+        <div class="rounded-2xl bg-white border border-slate-100 p-5 space-y-1.5">
+          <p class="text-base font-bold text-slate-900">Full Address &amp; Location</p>
+          <p class="text-sm text-slate-600 leading-relaxed">Street address, neighborhood, and exact coordinates — strictly inside your chosen city.</p>
         </div>
-        <div class="rounded-2xl bg-white border border-slate-100 p-4 space-y-1">
-          <p class="text-sm font-bold text-slate-900">Website &amp; Platform (CMS)</p>
-          <p class="text-xs text-slate-600 leading-relaxed">Detects whether they have their own site, only a social page, or no website at all (plus WordPress/Shopify/Wix).</p>
+        <div class="rounded-2xl bg-white border border-slate-100 p-5 space-y-1.5">
+          <p class="text-base font-bold text-slate-900">Website &amp; Platform (CMS)</p>
+          <p class="text-sm text-slate-600 leading-relaxed">Detects whether they have their own site, only a social page, or no website at all (plus WordPress/Shopify/Wix).</p>
         </div>
-        <div class="rounded-2xl bg-white border border-slate-100 p-4 space-y-1">
-          <p class="text-sm font-bold text-slate-900">Public Contact Emails</p>
-          <p class="text-xs text-slate-600 leading-relaxed">Visits the business's website &amp; contact page to find real, verified public email addresses.</p>
+        <div class="rounded-2xl bg-white border border-slate-100 p-5 space-y-1.5">
+          <p class="text-base font-bold text-slate-900">Public Contact Emails</p>
+          <p class="text-sm text-slate-600 leading-relaxed">Visits the business's website &amp; contact page to find real, verified public email addresses.</p>
         </div>
-        <div class="rounded-2xl bg-white border border-slate-100 p-4 space-y-1">
-          <p class="text-sm font-bold text-slate-900">Social Links &amp; Ratings</p>
-          <p class="text-xs text-slate-600 leading-relaxed">Facebook, Instagram, LinkedIn, WhatsApp links, star rating, and total review count.</p>
+        <div class="rounded-2xl bg-white border border-slate-100 p-5 space-y-1.5">
+          <p class="text-base font-bold text-slate-900">Social Links &amp; Ratings</p>
+          <p class="text-sm text-slate-600 leading-relaxed">Facebook, Instagram, LinkedIn, WhatsApp links, star rating, and total review count.</p>
         </div>
       </div>
     </section>
 
     <!-- Key Features + Interactive Examples -->
     <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <div class="glass rounded-2xl border border-blue-100 shadow-card p-6 space-y-4">
-        <h2 class="font-headline text-xl font-bold text-slate-900">Key Features</h2>
-        <ul id="aboutFeaturesList" class="space-y-2.5 text-sm text-slate-700 leading-relaxed"></ul>
+      <div class="glass rounded-2xl border border-blue-100 shadow-card p-7 space-y-4">
+        <h2 class="font-headline text-xl sm:text-2xl font-bold text-slate-900">Key Features</h2>
+        <ul id="aboutFeaturesList" class="space-y-3 text-base text-slate-700 leading-relaxed"></ul>
       </div>
 
-      <div class="glass rounded-2xl border border-blue-100 shadow-card p-6 space-y-4">
+      <div class="glass rounded-2xl border border-blue-100 shadow-card p-7 space-y-4">
         <div>
-          <h2 class="font-headline text-xl font-bold text-slate-900">Real Examples You Can Try</h2>
-          <p class="text-xs text-slate-500 mt-1">Click any example below to open it directly in the dashboard.</p>
+          <h2 class="font-headline text-xl sm:text-2xl font-bold text-slate-900">Real Examples You Can Try</h2>
+          <p class="text-sm text-slate-500 mt-1">Click any example below to open it directly in the dashboard.</p>
         </div>
-        <div id="aboutExamplesList" class="flex flex-col gap-2.5"></div>
+        <div id="aboutExamplesList" class="flex flex-col gap-3"></div>
       </div>
     </section>
 
     <!-- Plain-English FAQ -->
-    <section class="glass rounded-3xl border border-blue-100 shadow-card p-7 space-y-4">
-      <h2 class="font-headline text-2xl font-extrabold text-slate-900">Common Questions</h2>
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-        <div class="rounded-2xl bg-white border border-slate-100 p-4 space-y-1.5">
-          <p class="font-bold text-slate-900">Do I have to create an account?</p>
-          <p class="text-xs text-slate-600 leading-relaxed">No! You can collect up to 200 leads completely free without signing in. Sign in only if you need larger daily limits (like 500 or 5,000 leads).</p>
+    <section class="glass rounded-3xl border border-blue-100 shadow-card p-7 sm:p-8 space-y-5">
+      <h2 class="font-headline text-2xl sm:text-3xl font-extrabold text-slate-900">Common Questions</h2>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="rounded-2xl bg-white border border-slate-100 p-5 space-y-2">
+          <p class="text-base font-bold text-slate-900">Do I have to create an account?</p>
+          <p class="text-sm sm:text-base text-slate-600 leading-relaxed">No! You can collect up to 200 leads completely free without signing in. Sign in only if you need larger daily limits (like 500 or 5,000 leads).</p>
         </div>
-        <div class="rounded-2xl bg-white border border-slate-100 p-4 space-y-1.5">
-          <p class="font-bold text-slate-900">What happens if I click Stop early?</p>
-          <p class="text-xs text-slate-600 leading-relaxed">Every lead already collected is safely saved. You can immediately download them as CSV, JSON, or Excel.</p>
+        <div class="rounded-2xl bg-white border border-slate-100 p-5 space-y-2">
+          <p class="text-base font-bold text-slate-900">Can I search for low-rating or low-review businesses?</p>
+          <p class="text-sm sm:text-base text-slate-600 leading-relaxed">Yes! Just include phrases like "rating below 4.0" or "under 25 reviews" in your search prompt and LeadPulse will filter for them automatically.</p>
         </div>
-        <div class="rounded-2xl bg-white border border-slate-100 p-4 space-y-1.5">
-          <p class="font-bold text-slate-900">Will my past searches disappear if I refresh?</p>
-          <p class="text-xs text-slate-600 leading-relaxed">No. Your Recent Searches appear at the bottom of the dashboard so you can view or re-download them anytime.</p>
+        <div class="rounded-2xl bg-white border border-slate-100 p-5 space-y-2">
+          <p class="text-base font-bold text-slate-900">What happens if I click Stop early?</p>
+          <p class="text-sm sm:text-base text-slate-600 leading-relaxed">Every lead already collected is safely saved. You can immediately download them as CSV, JSON, or Excel.</p>
         </div>
-        <div class="rounded-2xl bg-white border border-slate-100 p-4 space-y-1.5">
-          <p class="font-bold text-slate-900">Why do some businesses have no email?</p>
-          <p class="text-xs text-slate-600 leading-relaxed">Some businesses do not publish an email address on their website (they may only use a contact form or phone). Turn on "Must Have Email" if you only want rows with an email.</p>
+        <div class="rounded-2xl bg-white border border-slate-100 p-5 space-y-2">
+          <p class="text-base font-bold text-slate-900">Will my past searches disappear if I refresh?</p>
+          <p class="text-sm sm:text-base text-slate-600 leading-relaxed">No. Your Recent Searches appear at the bottom of the dashboard so you can view or re-download them anytime (and they clear cleanly if you sign out).</p>
         </div>
       </div>
     </section>
   </main>
 
   <footer id="aboutPageFooter" class="max-w-6xl mx-auto px-4 sm:px-6 pb-10 pt-2">
-    <div class="glass rounded-2xl border border-blue-100 px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+    <div class="glass rounded-2xl border border-blue-100 px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-sm text-slate-500">
       <p id="aboutFooterTagline" class="font-medium text-slate-600 text-center sm:text-left">LeadPulse Harvester — Fast, accurate local business leads in plain English.</p>
       <div class="flex items-center gap-4 shrink-0">
         <a href="./index.html" class="font-semibold text-blue-700 hover:underline">Dashboard</a>
@@ -248,7 +279,7 @@
           if (featsEl && cfg.about_tool_features) {
             const feats = String(cfg.about_tool_features).split(/\r?\n/).map(x => x.trim()).filter(Boolean);
             featsEl.innerHTML = feats.map(line => `
-              <li class="flex items-start gap-2.5">
+              <li class="flex items-start gap-3">
                 <span class="mt-0.5 shrink-0 w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs font-bold">✓</span>
                 <span>${esc(line)}</span>
               </li>
@@ -257,7 +288,7 @@
           if (exEl && cfg.about_tool_examples) {
             const exs = String(cfg.about_tool_examples).split(/\r?\n/).map(x => x.trim()).filter(Boolean);
             exEl.innerHTML = exs.map(ex => `
-              <a href="./index.html?prompt=${encodeURIComponent(ex)}" class="group flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-white hover:bg-blue-50 px-4 py-3 text-xs font-semibold text-blue-900 transition-colors">
+              <a href="./index.html?prompt=${encodeURIComponent(ex)}" class="group flex items-center justify-between gap-3 rounded-xl border border-blue-200 bg-white hover:bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-900 transition-colors">
                 <span>"${esc(ex)}"</span>
                 <span class="text-blue-600 group-hover:translate-x-0.5 transition-transform shrink-0">Try →</span>
               </a>
