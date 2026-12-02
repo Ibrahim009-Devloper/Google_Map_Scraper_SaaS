@@ -363,6 +363,7 @@ async function refreshAuthStatus({ notifyExpiry = false } = {}) {
 
     if (status === 401 || !data || data.authenticated === false) {
       clearSession();
+      resetWorkspaceOnSignOut();
       renderAuthUI();
       await fetchGuestQuota();
       if (notifyExpiry) showToast("Your session expired. Please sign in again with the same email and password.", "warning", 7000);
@@ -395,8 +396,41 @@ async function refreshAuthStatus({ notifyExpiry = false } = {}) {
   }
 }
 
+function resetWorkspaceOnSignOut() {
+  if (eventSource) {
+    eventSource.close();
+    eventSource = null;
+  }
+  currentJobId = null;
+  sessionStorageRemove(CURRENT_JOB_KEY);
+  allLeads = [];
+  currentPage = 1;
+  if (els.tbody) els.tbody.innerHTML = "";
+  if (els.empty) els.empty.textContent = "No leads yet. Start a scraping job to see results.";
+  updateKpis();
+  renderPage();
+  if (els.leadsCount) els.leadsCount.textContent = "0";
+  if (els.targetCount) els.targetCount.textContent = String(parseInt(els.target?.value || "50", 10) || 50);
+  if (els.area) els.area.textContent = "No active job";
+  if (els.status) els.status.textContent = "Idle";
+  if (els.kpiStatus) els.kpiStatus.textContent = "Idle";
+  if (els.progress) els.progress.style.width = "0%";
+  if (els.planSummary) {
+    els.planSummary.textContent = "";
+    els.planSummary.classList.add("hidden");
+  }
+  if (els.log) els.log.innerHTML = "";
+  if (els.historyList) {
+    els.historyList.innerHTML = `<div class="col-span-full py-6 text-center text-xs text-slate-400">No saved searches yet.</div>`;
+  }
+  if (els.historyCount) els.historyCount.textContent = "0 searches";
+  setScrapingState(false);
+  loadSearchHistory();
+}
+
 function logout() {
   clearSession();
+  resetWorkspaceOnSignOut();
   closeLoginModal();
   renderAuthUI();
   fetchGuestQuota();
@@ -1250,177 +1284,6 @@ function closeInfoModal() {
   modal.setAttribute("aria-hidden", "true");
 }
 
-/* --------------------------------------------------------------------------
-   Interactive Guided Tour ("How It Works")
-   -------------------------------------------------------------------------- */
-
-const TOUR_STEPS = [
-  {
-    selector: "#promptInput",
-    title: "Search Prompt Box",
-    body: "Tell the tool what kind of businesses you want and which city or area to search.",
-    action: "Type naturally in plain English — e.g. \"Plumbers in Dallas, TX\" or \"Marketing agencies in East London\"."
-  },
-  {
-    selector: "#targetInput",
-    title: "Target Leads",
-    body: "Controls how many businesses the scraper will try to collect for this search.",
-    action: "Enter any number (e.g. 50 for a quick test, or 500+ when signed in)."
-  },
-  {
-    selector: "#providerSelect",
-    title: "AI Search Planner",
-    body: "Breaks your city into neighborhood zones so you get maximum local coverage.",
-    action: "Leave on Auto for best results, or pick Gemini / Groq manually."
-  },
-  {
-    selector: "#scrapeToggle",
-    closest: ".rounded-xl",
-    title: "Website Deep Scraping",
-    body: "Visits each business's official website to extract public emails, social media links, and CMS.",
-    action: "Keep this checked whenever you want email addresses and social profiles."
-  },
-  {
-    selector: "#mustEmailToggle",
-    closest: ".rounded-xl",
-    title: "Must Have Email Filter",
-    body: "Filters out businesses that do not have a verified public email on their website.",
-    action: "Check this box only if you want 100% email-ready leads."
-  },
-  {
-    selector: "#startBtn",
-    closest: ".grid",
-    title: "Start & Stop Controls",
-    body: "Launches your scraping job or safely stops it early without losing collected leads.",
-    action: "Click Start Scraping to begin. Click Stop anytime to pause and keep all leads found so far."
-  },
-  {
-    selector: "#statusText",
-    closest: ".rounded-xl",
-    title: "Live Status & Progress",
-    body: "Shows the current neighborhood being searched, progress bar, and live lead count.",
-    action: "Watch here to track real-time scraping progress."
-  },
-  {
-    selector: ".downloadBtn",
-    closest: ".glass",
-    title: "Export & Downloads",
-    body: "Exports your collected leads into clean, ready-to-use spreadsheet or data files.",
-    action: "Click CSV, JSON, or XLSX anytime after leads appear."
-  },
-  {
-    selector: "#feedCount",
-    closest: ".glass",
-    title: "Live Leads Feed",
-    body: "Displays every collected business live with phone, address, website, rating, and emails.",
-    action: "Use Prev / Next at the bottom of the table to browse pages."
-  },
-  {
-    selector: "#historyList",
-    closest: ".glass",
-    title: "Recent Searches History",
-    body: "Keeps your past searches saved on the server so nothing is lost if you refresh.",
-    action: "Click View Leads to reload a past search, or click CSV / JSON / XLSX to download directly."
-  }
-];
-
-let tourIdx = 0;
-let tourActiveEl = null;
-
-function clearTourHighlight() {
-  if (tourActiveEl) {
-    tourActiveEl.classList.remove("tour-highlight");
-    tourActiveEl = null;
-  }
-}
-
-function positionTourCard(targetEl) {
-  const card = document.getElementById("tourCard");
-  if (!card) return;
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const margin = 16;
-  const cardW = Math.min(350, vw - margin * 2);
-  const cardH = card.offsetHeight || 230;
-
-  if (!targetEl || vw < 640) {
-    card.style.left = `${Math.max(margin, (vw - cardW) / 2)}px`;
-    card.style.top = `${Math.max(margin, vh - cardH - margin)}px`;
-    return;
-  }
-
-  const r = targetEl.getBoundingClientRect();
-  let left = r.right + 16;
-  let top = r.top;
-
-  // If no room on the right, try left; otherwise place below or above
-  if (left + cardW > vw - margin) {
-    if (r.left - 16 - cardW >= margin) {
-      left = r.left - 16 - cardW;
-    } else {
-      left = Math.min(Math.max(margin, r.left), vw - cardW - margin);
-      top = (r.bottom + 16 + cardH <= vh - margin) ? r.bottom + 16 : Math.max(margin, r.top - cardH - 16);
-    }
-  }
-  top = Math.min(Math.max(margin, top), vh - cardH - margin);
-  card.style.left = `${Math.round(left)}px`;
-  card.style.top = `${Math.round(top)}px`;
-}
-
-function renderTourStep() {
-  const card = document.getElementById("tourCard");
-  if (!card) return;
-  const step = TOUR_STEPS[tourIdx];
-  if (!step) {
-    endGuidedTour();
-    return;
-  }
-  clearTourHighlight();
-  const raw = document.querySelector(step.selector);
-  const highlightTarget = (step.closest && raw) ? (raw.closest(step.closest) || raw) : raw;
-  if (highlightTarget) {
-    tourActiveEl = highlightTarget;
-    highlightTarget.classList.add("tour-highlight");
-    highlightTarget.scrollIntoView({ behavior: "smooth", block: "center" });
-  }
-  const badge = document.getElementById("tourStepBadge");
-  const prog = document.getElementById("tourProgressBar");
-  const title = document.getElementById("tourTitle");
-  const body = document.getElementById("tourBody");
-  const actText = document.getElementById("tourActionText");
-  const nextBtn = document.getElementById("tourNextBtn");
-  const isLast = tourIdx >= TOUR_STEPS.length - 1;
-
-  if (badge) badge.textContent = `Step ${tourIdx + 1} of ${TOUR_STEPS.length}`;
-  if (prog) prog.style.width = `${Math.round(((tourIdx + 1) / TOUR_STEPS.length) * 100)}%`;
-  if (title) title.textContent = step.title;
-  if (body) body.textContent = step.body;
-  if (actText) actText.textContent = step.action || "";
-  if (nextBtn) nextBtn.classList.toggle("hidden", isLast);
-
-  card.classList.remove("hidden");
-  positionTourCard(highlightTarget);
-  setTimeout(() => positionTourCard(highlightTarget), 280);
-}
-
-function startGuidedTour() {
-  closeInfoModal();
-  tourIdx = 0;
-  renderTourStep();
-}
-
-function endGuidedTour() {
-  clearTourHighlight();
-  const card = document.getElementById("tourCard");
-  if (card) card.classList.add("hidden");
-}
-
-window.addEventListener("resize", () => {
-  if (tourActiveEl && !document.getElementById("tourCard")?.classList.contains("hidden")) {
-    positionTourCard(tourActiveEl);
-  }
-});
-
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   loadSiteContent();
@@ -1436,36 +1299,21 @@ checkHealth();
 loadSiteContent();
 fetchGuestQuota();
 refreshAuthStatus().finally(() => loadSearchHistory());
-const aboutToolBtn = document.getElementById("aboutToolBtn");
-const howItWorksBtn = document.getElementById("howItWorksBtn");
 const footerAboutBtn = document.getElementById("footerAboutBtn");
 const footerContactBtn = document.getElementById("footerContactBtn");
 const infoModalCloseBtn = document.getElementById("infoModalCloseBtn");
 const infoModal = document.getElementById("infoModal");
-const infoModalBody = document.getElementById("infoModalBody");
-if (aboutToolBtn) aboutToolBtn.addEventListener("click", () => openInfoModal("about_tool"));
-if (howItWorksBtn) howItWorksBtn.addEventListener("click", startGuidedTour);
 if (footerAboutBtn) footerAboutBtn.addEventListener("click", () => openInfoModal("about"));
 if (footerContactBtn) footerContactBtn.addEventListener("click", () => openInfoModal("contact"));
 if (infoModalCloseBtn) infoModalCloseBtn.addEventListener("click", closeInfoModal);
 if (infoModal) infoModal.addEventListener("click", (e) => { if (e.target === infoModal) closeInfoModal(); });
-if (infoModalBody) {
-  infoModalBody.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-example-prompt]");
-    if (btn && els.prompt) {
-      els.prompt.value = btn.dataset.examplePrompt;
-      closeInfoModal();
-      els.prompt.focus();
-      els.prompt.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-  });
-}
-const tourNextBtn = document.getElementById("tourNextBtn");
-const tourCloseBtn = document.getElementById("tourCloseBtn");
-if (tourNextBtn) tourNextBtn.addEventListener("click", () => {
-  if (tourIdx < TOUR_STEPS.length - 1) { tourIdx++; renderTourStep(); }
-});
-if (tourCloseBtn) tourCloseBtn.addEventListener("click", endGuidedTour);
+try {
+  const urlPrompt = new URLSearchParams(window.location.search).get("prompt");
+  if (urlPrompt && els.prompt) {
+    els.prompt.value = urlPrompt;
+    els.prompt.focus();
+  }
+} catch (_) {}
 if (els.refreshHistoryBtn) {
   els.refreshHistoryBtn.addEventListener("click", loadSearchHistory);
 }

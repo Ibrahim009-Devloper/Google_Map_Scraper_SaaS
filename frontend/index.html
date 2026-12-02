@@ -76,14 +76,10 @@
         </div>
       </div>
       <div class="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
-        <button id="howItWorksBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors cursor-pointer">
-          <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
-          How It Works
-        </button>
-        <button id="aboutToolBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 transition-colors cursor-pointer">
+        <a id="aboutToolBtn" href="./about.html" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 transition-colors cursor-pointer">
           <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
           About This Tool
-        </button>
+        </a>
         <span id="healthBadge" class="hidden sm:inline-flex px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Checking...</span>
         <span id="quotaBadge" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">200 lead free</span>
         <div id="authControls" class="flex items-center gap-2">
@@ -246,31 +242,6 @@
       </div>
     </section>
   </main>
-
-  <!-- Guided Tour Anchored Popover -->
-  <div id="tourCard" class="hidden fixed z-50 w-[350px] max-w-[calc(100vw-2rem)] bg-white/95 backdrop-blur-xl rounded-2xl shadow-2xl border border-blue-200/90 overflow-hidden" role="dialog" aria-label="Interactive Guide">
-    <div class="h-1 bg-slate-100 w-full">
-      <div id="tourProgressBar" class="h-full bg-gradient-to-r from-blue-600 to-indigo-600 transition-all duration-300" style="width: 10%"></div>
-    </div>
-    <div class="p-5 space-y-3">
-      <div class="flex items-center justify-between gap-2">
-        <span id="tourStepBadge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">Step 1 of 10</span>
-        <span class="text-[11px] font-semibold text-slate-400">Interactive Guide</span>
-      </div>
-      <div>
-        <h3 id="tourTitle" class="font-headline text-[15px] font-bold text-slate-900"></h3>
-        <p id="tourBody" class="text-xs text-slate-600 leading-relaxed mt-1.5"></p>
-      </div>
-      <div id="tourActionBox" class="rounded-xl bg-blue-50/80 border border-blue-100 px-3 py-2 text-[11px] text-blue-900 leading-snug">
-        <span class="font-bold uppercase tracking-wider text-[10px] text-blue-600 block mb-0.5">How to use</span>
-        <span id="tourActionText"></span>
-      </div>
-      <div class="flex items-center justify-between gap-2 pt-1">
-        <button id="tourCloseBtn" type="button" class="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-600 transition-colors cursor-pointer">Skip</button>
-        <button id="tourNextBtn" type="button" class="px-4 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold shadow-sm transition-all cursor-pointer">Next →</button>
-      </div>
-    </div>
-  </div>
 
   <!-- Site Footer (Admin Editable & Hideable) -->
   <footer id="siteFooter" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-8 pt-2">

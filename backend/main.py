@@ -164,6 +164,11 @@ if FRONTEND_DIR.exists():
     async def serve_admin():
         return FileResponse(str(FRONTEND_DIR / "admin.html"))
 
+    @app.get("/about", tags=["Frontend"])
+    @app.get("/about.html", tags=["Frontend"])
+    async def serve_about():
+        return FileResponse(str(FRONTEND_DIR / "about.html"))
+
 
 @app.get("/health", tags=["Health"])
 def health_check():
