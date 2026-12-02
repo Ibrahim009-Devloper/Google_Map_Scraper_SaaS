@@ -1257,33 +1257,70 @@ function closeInfoModal() {
 const TOUR_STEPS = [
   {
     selector: "#promptInput",
-    title: "1. Describe Your Lead Search",
-    body: "Type what kind of businesses you want and where in plain English — like \"Plumbers in Dallas, TX\" or \"Marketing agencies in East London\"."
+    title: "Search Prompt Box",
+    body: "Tell the tool what kind of businesses you want and which city or area to search.",
+    action: "Type naturally in plain English — e.g. \"Plumbers in Dallas, TX\" or \"Marketing agencies in East London\"."
   },
   {
     selector: "#targetInput",
-    title: "2. Set Target Leads",
-    body: "Choose how many businesses you want to collect (for example 50, 200, or 500). Leave Provider on Auto for best results."
+    title: "Target Leads",
+    body: "Controls how many businesses the scraper will try to collect for this search.",
+    action: "Enter any number (e.g. 50 for a quick test, or 500+ when signed in)."
+  },
+  {
+    selector: "#providerSelect",
+    title: "AI Search Planner",
+    body: "Breaks your city into neighborhood zones so you get maximum local coverage.",
+    action: "Leave on Auto for best results, or pick Gemini / Groq manually."
   },
   {
     selector: "#scrapeToggle",
-    title: "3. Collect Emails & Social Links",
-    body: "Keep Website Deep Scraping turned on to visit each business's website and grab public emails, Facebook, Instagram, and LinkedIn."
+    closest: ".rounded-xl",
+    title: "Website Deep Scraping",
+    body: "Visits each business's official website to extract public emails, social media links, and CMS.",
+    action: "Keep this checked whenever you want email addresses and social profiles."
+  },
+  {
+    selector: "#mustEmailToggle",
+    closest: ".rounded-xl",
+    title: "Must Have Email Filter",
+    body: "Filters out businesses that do not have a verified public email on their website.",
+    action: "Check this box only if you want 100% email-ready leads."
   },
   {
     selector: "#startBtn",
-    title: "4. Start or Stop Anytime",
-    body: "Click Start Scraping to begin. You can click Stop anytime and still keep every lead collected up to that moment."
+    closest: ".grid",
+    title: "Start & Stop Controls",
+    body: "Launches your scraping job or safely stops it early without losing collected leads.",
+    action: "Click Start Scraping to begin. Click Stop anytime to pause and keep all leads found so far."
+  },
+  {
+    selector: "#statusText",
+    closest: ".rounded-xl",
+    title: "Live Status & Progress",
+    body: "Shows the current neighborhood being searched, progress bar, and live lead count.",
+    action: "Watch here to track real-time scraping progress."
+  },
+  {
+    selector: ".downloadBtn",
+    closest: ".glass",
+    title: "Export & Downloads",
+    body: "Exports your collected leads into clean, ready-to-use spreadsheet or data files.",
+    action: "Click CSV, JSON, or XLSX anytime after leads appear."
   },
   {
     selector: "#feedCount",
-    title: "5. Watch Live Leads Stream In",
-    body: "New businesses appear here in real time with their phone number, address, website, rating, and verified emails."
+    closest: ".glass",
+    title: "Live Leads Feed",
+    body: "Displays every collected business live with phone, address, website, rating, and emails.",
+    action: "Use Prev / Next at the bottom of the table to browse pages."
   },
   {
     selector: "#historyList",
-    title: "6. Download & View Past Searches",
-    body: "Export your leads as CSV, JSON, or Excel (XLSX) from the Downloads box, or view and re-download any past search right here."
+    closest: ".glass",
+    title: "Recent Searches History",
+    body: "Keeps your past searches saved on the server so nothing is lost if you refresh.",
+    action: "Click View Leads to reload a past search, or click CSV / JSON / XLSX to download directly."
   }
 ];
 
@@ -1297,6 +1334,39 @@ function clearTourHighlight() {
   }
 }
 
+function positionTourCard(targetEl) {
+  const card = document.getElementById("tourCard");
+  if (!card) return;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const margin = 16;
+  const cardW = Math.min(350, vw - margin * 2);
+  const cardH = card.offsetHeight || 230;
+
+  if (!targetEl || vw < 640) {
+    card.style.left = `${Math.max(margin, (vw - cardW) / 2)}px`;
+    card.style.top = `${Math.max(margin, vh - cardH - margin)}px`;
+    return;
+  }
+
+  const r = targetEl.getBoundingClientRect();
+  let left = r.right + 16;
+  let top = r.top;
+
+  // If no room on the right, try left; otherwise place below or above
+  if (left + cardW > vw - margin) {
+    if (r.left - 16 - cardW >= margin) {
+      left = r.left - 16 - cardW;
+    } else {
+      left = Math.min(Math.max(margin, r.left), vw - cardW - margin);
+      top = (r.bottom + 16 + cardH <= vh - margin) ? r.bottom + 16 : Math.max(margin, r.top - cardH - 16);
+    }
+  }
+  top = Math.min(Math.max(margin, top), vh - cardH - margin);
+  card.style.left = `${Math.round(left)}px`;
+  card.style.top = `${Math.round(top)}px`;
+}
+
 function renderTourStep() {
   const card = document.getElementById("tourCard");
   if (!card) return;
@@ -1306,26 +1376,31 @@ function renderTourStep() {
     return;
   }
   clearTourHighlight();
-  const target = document.querySelector(step.selector);
-  const highlightTarget = step.selector === "#feedCount" || step.selector === "#scrapeToggle"
-    ? target?.closest(".glass, .rounded-xl") || target
-    : target;
+  const raw = document.querySelector(step.selector);
+  const highlightTarget = (step.closest && raw) ? (raw.closest(step.closest) || raw) : raw;
   if (highlightTarget) {
     tourActiveEl = highlightTarget;
     highlightTarget.classList.add("tour-highlight");
     highlightTarget.scrollIntoView({ behavior: "smooth", block: "center" });
   }
   const badge = document.getElementById("tourStepBadge");
+  const prog = document.getElementById("tourProgressBar");
   const title = document.getElementById("tourTitle");
   const body = document.getElementById("tourBody");
-  const prevBtn = document.getElementById("tourPrevBtn");
+  const actText = document.getElementById("tourActionText");
   const nextBtn = document.getElementById("tourNextBtn");
+  const isLast = tourIdx >= TOUR_STEPS.length - 1;
+
   if (badge) badge.textContent = `Step ${tourIdx + 1} of ${TOUR_STEPS.length}`;
+  if (prog) prog.style.width = `${Math.round(((tourIdx + 1) / TOUR_STEPS.length) * 100)}%`;
   if (title) title.textContent = step.title;
   if (body) body.textContent = step.body;
-  if (prevBtn) prevBtn.disabled = tourIdx === 0;
-  if (nextBtn) nextBtn.textContent = tourIdx === TOUR_STEPS.length - 1 ? "Finish" : "Next";
+  if (actText) actText.textContent = step.action || "";
+  if (nextBtn) nextBtn.classList.toggle("hidden", isLast);
+
   card.classList.remove("hidden");
+  positionTourCard(highlightTarget);
+  setTimeout(() => positionTourCard(highlightTarget), 280);
 }
 
 function startGuidedTour() {
@@ -1339,6 +1414,12 @@ function endGuidedTour() {
   const card = document.getElementById("tourCard");
   if (card) card.classList.add("hidden");
 }
+
+window.addEventListener("resize", () => {
+  if (tourActiveEl && !document.getElementById("tourCard")?.classList.contains("hidden")) {
+    positionTourCard(tourActiveEl);
+  }
+});
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
@@ -1379,13 +1460,10 @@ if (infoModalBody) {
     }
   });
 }
-const tourPrevBtn = document.getElementById("tourPrevBtn");
 const tourNextBtn = document.getElementById("tourNextBtn");
 const tourCloseBtn = document.getElementById("tourCloseBtn");
-if (tourPrevBtn) tourPrevBtn.addEventListener("click", () => { if (tourIdx > 0) { tourIdx--; renderTourStep(); } });
 if (tourNextBtn) tourNextBtn.addEventListener("click", () => {
   if (tourIdx < TOUR_STEPS.length - 1) { tourIdx++; renderTourStep(); }
-  else endGuidedTour();
 });
 if (tourCloseBtn) tourCloseBtn.addEventListener("click", endGuidedTour);
 if (els.refreshHistoryBtn) {
