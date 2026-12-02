@@ -895,22 +895,35 @@ async def get_scraping_history(
     authorization: Optional[str] = Header(None),
 ):
     """Returns the caller's recent scraping jobs so they can view or re-download past searches."""
+    from agent.planner import extract_raw_keyword_from_prompt, extract_core_keyword
+
     user = security.get_current_user_optional(authorization)
     owner = str(user["user_uid"]) if user else security.get_client_identifier(request)
     jobs = await asyncio.to_thread(temp_store.get_all_recent_jobs_sync, 100)
-    mine = [
-        {
+    mine = []
+    for j in jobs:
+        if str(j.get("session_owner") or "") != owner:
+            continue
+        prompt_text = str(j.get("prompt") or "")
+        kw = extract_raw_keyword_from_prompt(prompt_text) or extract_core_keyword(prompt_text) or prompt_text
+        dur = float(j.get("duration_seconds") or 0.0)
+        if dur <= 0.0 and j.get("created_at") and j.get("updated_at"):
+            try:
+                t0 = datetime.datetime.fromisoformat(str(j["created_at"]).replace("Z", "+00:00"))
+                t1 = datetime.datetime.fromisoformat(str(j["updated_at"]).replace("Z", "+00:00"))
+                dur = max(0.0, round((t1 - t0).total_seconds(), 1))
+            except Exception:
+                pass
+        mine.append({
             "job_id": j.get("job_id"),
-            "prompt": j.get("prompt"),
+            "keyword": kw,
+            "prompt": prompt_text,
             "status": j.get("status"),
             "leads_count": int(j.get("leads_count") or 0),
             "target_leads": int(j.get("target_leads") or 0),
             "created_at": j.get("created_at"),
-            "duration_seconds": float(j.get("duration_seconds") or 0.0),
-        }
-        for j in jobs
-        if str(j.get("session_owner") or "") == owner
-    ]
+            "duration_seconds": dur,
+        })
     return {"jobs": mine[:limit]}
 
 

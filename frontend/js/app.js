@@ -905,6 +905,17 @@ async function viewHistoryJob(jobId, jobStatus = "completed") {
   }
 }
 
+function formatDuration(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds || 0)));
+  if (!s) return "—";
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  if (m < 60) return rem ? `${m}m ${rem}s` : `${m}m`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${m % 60}m`;
+}
+
 async function loadSearchHistory() {
   if (!els.historyList) return;
   const { ok, data } = await apiJson("/api/scrape/history?limit=15", { token: authToken });
@@ -912,7 +923,7 @@ async function loadSearchHistory() {
   const jobs = data.jobs;
   if (els.historyCount) els.historyCount.textContent = `${jobs.length} search${jobs.length === 1 ? "" : "es"}`;
   if (!jobs.length) {
-    els.historyList.innerHTML = `<div class="px-5 py-6 text-center text-xs text-slate-400">No saved searches yet.</div>`;
+    els.historyList.innerHTML = `<div class="col-span-full py-6 text-center text-xs text-slate-400">No saved searches yet.</div>`;
     return;
   }
   els.historyList.innerHTML = jobs.map(j => {
@@ -924,22 +935,47 @@ async function loadSearchHistory() {
         : st === "failed"
           ? "bg-rose-50 text-rose-700 border-rose-200"
           : "bg-slate-100 text-slate-700 border-slate-200";
-    const created = j.created_at ? new Date(j.created_at).toLocaleString() : "";
-    const countText = `${Number(j.leads_count || 0)} / ${Number(j.target_leads || 0)} leads`;
+    const dotCls = st === "completed"
+      ? "bg-emerald-500"
+      : st === "running"
+        ? "bg-blue-500 animate-pulse"
+        : st === "failed"
+          ? "bg-rose-500"
+          : "bg-slate-400";
+    const created = j.created_at
+      ? new Date(j.created_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+      : "";
+    const keyword = j.keyword || j.prompt || j.job_id;
+    const durText = formatDuration(j.duration_seconds);
     return `
-      <div class="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:bg-blue-50/40 transition-colors">
-        <div class="min-w-0">
-          <div class="flex items-center gap-2 flex-wrap">
-            <p class="text-sm font-semibold text-slate-800 truncate max-w-md" title="${escapeHtml(j.prompt || "")}">${escapeHtml(j.prompt || j.job_id)}</p>
-            <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold border ${badgeCls}">${escapeHtml(st)}</span>
+      <div class="group rounded-2xl border border-blue-100/90 bg-white/95 p-4 shadow-sm hover:border-blue-300 hover:shadow-soft hover:-translate-y-0.5 transition-all duration-200 flex flex-col justify-between gap-3.5">
+        <div>
+          <div class="flex items-start justify-between gap-2">
+            <h3 class="font-headline text-[15px] font-bold text-slate-900 leading-snug line-clamp-2" title="${escapeHtml(j.prompt || keyword)}">${escapeHtml(keyword)}</h3>
+            <span class="shrink-0 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${badgeCls}">
+              <span class="w-1.5 h-1.5 rounded-full ${dotCls}"></span>
+              ${escapeHtml(st)}
+            </span>
           </div>
-          <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(countText)}${created ? ` · ${escapeHtml(created)}` : ""}</p>
+          <p class="text-[11px] font-medium text-slate-400 mt-1.5">${escapeHtml(created || "Recent")}</p>
         </div>
-        <div class="flex items-center gap-1.5 shrink-0">
-          <button type="button" data-hist-view="${escapeHtml(j.job_id)}" data-hist-status="${escapeHtml(st)}" class="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer">View</button>
-          <button type="button" data-hist-dl="csv" data-hist-job="${escapeHtml(j.job_id)}" class="px-2 py-1 rounded-lg border border-blue-200 bg-white hover:bg-blue-50 text-xs font-semibold text-blue-800 cursor-pointer">CSV</button>
-          <button type="button" data-hist-dl="json" data-hist-job="${escapeHtml(j.job_id)}" class="px-2 py-1 rounded-lg border border-blue-200 bg-white hover:bg-blue-50 text-xs font-semibold text-blue-800 cursor-pointer">JSON</button>
-          <button type="button" data-hist-dl="xlsx" data-hist-job="${escapeHtml(j.job_id)}" class="px-2 py-1 rounded-lg border border-blue-200 bg-white hover:bg-blue-50 text-xs font-semibold text-blue-800 cursor-pointer">XLSX</button>
+
+        <div class="grid grid-cols-2 gap-2 rounded-xl bg-slate-50/90 border border-slate-100 px-3 py-2.5">
+          <div>
+            <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Leads</p>
+            <p class="font-headline text-base font-extrabold text-blue-700 mt-0.5">${Number(j.leads_count || 0)}</p>
+          </div>
+          <div>
+            <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Duration</p>
+            <p class="font-mono text-xs font-semibold text-slate-700 mt-1">${escapeHtml(durText)}</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button type="button" data-hist-view="${escapeHtml(j.job_id)}" data-hist-status="${escapeHtml(st)}" class="flex-1 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer">View Leads</button>
+          <button type="button" data-hist-dl="csv" data-hist-job="${escapeHtml(j.job_id)}" class="px-2.5 py-2 rounded-xl border border-blue-200 bg-white hover:bg-blue-50 text-[11px] font-bold text-blue-800 transition-colors cursor-pointer">CSV</button>
+          <button type="button" data-hist-dl="json" data-hist-job="${escapeHtml(j.job_id)}" class="px-2.5 py-2 rounded-xl border border-blue-200 bg-white hover:bg-blue-50 text-[11px] font-bold text-blue-800 transition-colors cursor-pointer">JSON</button>
+          <button type="button" data-hist-dl="xlsx" data-hist-job="${escapeHtml(j.job_id)}" class="px-2.5 py-2 rounded-xl border border-blue-200 bg-white hover:bg-blue-50 text-[11px] font-bold text-blue-800 transition-colors cursor-pointer">XLSX</button>
         </div>
       </div>
     `;
