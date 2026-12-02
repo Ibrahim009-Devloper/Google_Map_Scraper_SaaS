@@ -40,7 +40,7 @@ def safe_print(*args, **kwargs):
 
 from config import LEADS_DIR, ANONYMOUS_LEAD_LIMIT
 from proxy_manager import get_proxy_manager
-from agent.schemas import ActionPlan, LeadItem
+from agent.schemas import ActionPlan, LeadItem, SubLocation
 from agent.cleaner import clean_lead_item
 from agent.gmaps_client import search_gmaps_sublocation
 from agent.web_enricher import enrich_leads_concurrently
