@@ -661,6 +661,7 @@ async function startScraping() {
     eventSource = null;
   }
   if (els.tbody) els.tbody.innerHTML = "";
+  if (els.empty) els.empty.textContent = "Scraping in progress... Waiting for matching leads.";
   updateKpis();
   renderPage();
   els.leadsCount.textContent = "0";
@@ -790,6 +791,9 @@ function connectStream(jobId) {
         log("Scraping job failed. Check the current status and try again.", "ERROR");
         showToast("Scraping job failed. Please try again.", "error", 7000);
       } else if (leadCount === 0) {
+        if (els.empty) {
+          els.empty.textContent = "0 leads found matching your search criteria. Try broadening your location, category, or filters.";
+        }
         log("Job finished, but no leads matched the search filters.", "INFO");
         showToast("No matching leads found. Try a broader search or turn off Must Have Email.", "warning", 7000);
       } else {
@@ -828,8 +832,10 @@ async function download(format) {
     return;
   }
   try {
+    const dlHeaders = { "X-Device-Fingerprint": getDeviceId() };
+    if (authToken) dlHeaders["Authorization"] = `Bearer ${authToken}`;
     const res = await fetch(apiUrl(`/api/scrape/download/${currentJobId}?format=${format}`), {
-      headers: { "X-Device-Fingerprint": getDeviceId() }
+      headers: dlHeaders
     });
     if (!res.ok) {
       showToast("Download failed. Please try again.", "error");

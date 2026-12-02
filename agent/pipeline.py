@@ -713,7 +713,7 @@ def run_pipeline(
                     detect_cms_opt=plan.enrichment.detect_cms,
                     audit_seo_opt=bool(getattr(plan.enrichment, "audit_seo", False)),
                     max_workers=max(max_subloc_workers, 6),
-                    max_pages_per_site=1,
+                    max_pages_per_site=3,
                     stop_event=stop_event,
                     on_lead_completed=save_and_stream_lead,
                     default_target_city=batch_default_city,

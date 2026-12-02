@@ -700,10 +700,11 @@ async def start_scraping_job(
             },
         )
 
-    # Step 1: AI Planner
+    # Step 1: AI Planner (run in worker thread so parallel /api/scrape/start requests never block the event loop)
     try:
         target_to_use = effective_limit_for_job or payload.target_leads
-        action_plan = generate_plan(
+        action_plan = await asyncio.to_thread(
+            generate_plan,
             payload.prompt,
             provider=payload.provider,
             target_leads=target_to_use,
@@ -948,6 +949,28 @@ async def stream_scraping_events(job_id: str):
     )
 
 
+def _verify_job_ownership(job: Dict[str, Any], request: Request, authorization: Optional[str]) -> None:
+    """Enforces job ownership on download/stop so another account cannot access someone else's leads."""
+    job_owner = str(job.get("session_owner") or "").strip()
+    if not job_owner:
+        return
+    # Allow admin access
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization[7:].strip()
+        if security.verify_admin_token(token):
+            return
+    user = security.get_current_user_optional(authorization)
+    if user and str(user.get("user_uid") or "") == job_owner:
+        return
+    caller_id = security.get_client_identifier(request)
+    if caller_id == job_owner:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="You do not have permission to access this scraping job.",
+    )
+
+
 @app.post("/api/scrape/stop/{job_id}", tags=["Scraper"])
 async def stop_scraping_job(
     job_id: str,
@@ -961,6 +984,7 @@ async def stop_scraping_job(
     job = await temp_store.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found.")
+    _verify_job_ownership(job, request, authorization)
 
     stopped = await job_manager.stop(job_id)
     
@@ -1009,8 +1033,10 @@ async def stop_scraping_job(
 @app.get("/api/scrape/download/{job_id}", tags=["Scraper"])
 async def download_scraped_leads(
     job_id: str,
+    request: Request,
     format: str = Query("csv", pattern="^(csv|json|xlsx)$"),
     include_seo: bool = Query(False),
+    authorization: Optional[str] = Header(None),
 ):
     """
     Downloads all leads scraped during the specified job session.
@@ -1018,14 +1044,16 @@ async def download_scraped_leads(
     - CSV format includes UTF-8 BOM (\ufeff) for flawless opening in Microsoft Excel.
     - JSON format provides full structured LeadItem objects.
     """
+    job = await temp_store.get_job(job_id)
+    if job:
+        _verify_job_ownership(job, request, authorization)
+
     leads = await temp_store.get_temp_leads(job_id)
     if not leads:
         raise HTTPException(
             status_code=404,
             detail="No leads found for this job ID. Job may still be initializing or returned zero results.",
         )
-
-    job = await temp_store.get_job(job_id)
     is_job_enrichment = bool(job and job.get("scrape_website"))
     has_data_enrichment = (
         any(bool(l.emails) for l in leads) or

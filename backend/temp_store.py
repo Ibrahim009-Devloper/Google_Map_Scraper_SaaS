@@ -257,6 +257,15 @@ CREATE TABLE IF NOT EXISTS custom_proxies (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS owner_daily_quotas (
+    session_owner TEXT NOT NULL,
+    quota_date TEXT NOT NULL,
+    leads_count INTEGER DEFAULT 0,
+    jobs_count INTEGER DEFAULT 0,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (session_owner, quota_date)
+);
+
 CREATE TABLE IF NOT EXISTS job_proxy_stats (
     job_id TEXT NOT NULL,
     bucket_key TEXT NOT NULL,
@@ -444,6 +453,16 @@ def get_owner_usage_today_sync(identifier: str) -> Dict[str, int]:
             _cloud_error("owner usage read", exc)
     with get_sync_connection() as conn:
         cursor = conn.cursor()
+        today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+        cursor.execute(
+            """
+            SELECT leads_count, jobs_count
+            FROM owner_daily_quotas
+            WHERE session_owner = ? AND quota_date = ?
+            """,
+            (identifier, today_str),
+        )
+        qrow = cursor.fetchone()
         cursor.execute(
             """
             SELECT COALESCE(SUM(leads_count), 0) AS leads,
@@ -455,9 +474,13 @@ def get_owner_usage_today_sync(identifier: str) -> Dict[str, int]:
             (identifier,),
         )
         row = cursor.fetchone()
+        q_leads = int(qrow["leads_count"] or 0) if qrow else 0
+        q_jobs = int(qrow["jobs_count"] or 0) if qrow else 0
+        j_leads = int(row["leads"] or 0) if row else 0
+        j_jobs = int(row["jobs"] or 0) if row else 0
         return {
-            "total_leads_scraped": int(row["leads"] or 0) if row else 0,
-            "jobs_count": int(row["jobs"] or 0) if row else 0,
+            "total_leads_scraped": max(q_leads, j_leads),
+            "jobs_count": max(q_jobs, j_jobs),
         }
 
 
@@ -1341,9 +1364,25 @@ def save_temp_leads_batch_sync(job_id: str, leads: List[Union[LeadItem, Dict[str
             )
             cursor.execute("SELECT COUNT(*) FROM temp_leads WHERE job_id = ?", (job_id,))
             count_after = cursor.fetchone()[0]
+            added_count = max(0, count_after - count_before)
             cursor.execute("UPDATE active_jobs SET leads_count = ? WHERE job_id = ?", (count_after, job_id))
+            if added_count > 0:
+                cursor.execute("SELECT session_owner FROM active_jobs WHERE job_id = ?", (job_id,))
+                owner_row = cursor.fetchone()
+                if owner_row and owner_row[0]:
+                    today_str = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+                    cursor.execute(
+                        """
+                        INSERT INTO owner_daily_quotas (session_owner, quota_date, leads_count, jobs_count, updated_at)
+                        VALUES (?, ?, ?, 1, CURRENT_TIMESTAMP)
+                        ON CONFLICT(session_owner, quota_date) DO UPDATE SET
+                            leads_count = owner_daily_quotas.leads_count + excluded.leads_count,
+                            updated_at = CURRENT_TIMESTAMP
+                        """,
+                        (owner_row[0], today_str, added_count),
+                    )
             conn.commit()
-            return max(0, count_after - count_before)
+            return added_count
 
 
 async def save_temp_leads_batch(job_id: str, leads: List[Union[LeadItem, Dict[str, Any]]]) -> int:

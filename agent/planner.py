@@ -653,6 +653,7 @@ def expand_sub_locations_for_target(
     country_code: str = "bd",
     min_additional_locations: int = 0,
     strict_filter: bool = False,
+    allow_country_hubs: bool = False,
 ) -> List[SubLocation]:
     """
     Dynamically scales sub-locations to ensure sufficient geographic coverage
@@ -682,15 +683,16 @@ def expand_sub_locations_for_target(
     expanded: List[SubLocation] = list(base_sub_locations)
     existing_coords = {(round(loc.lat, 3), round(loc.lon, 3)) for loc in expanded}
 
-    # Step 1: Incorporate additional verified regional hubs for the country
-    regional_pool = get_comprehensive_country_hubs(country_code)
-    for hub in regional_pool:
-        if len(expanded) >= needed_locations:
-            break
-        coord_key = (round(hub.lat, 3), round(hub.lon, 3))
-        if coord_key not in existing_coords:
-            existing_coords.add(coord_key)
-            expanded.append(hub)
+    # Step 1: Incorporate additional regional hubs ONLY for country-wide searches (never pollute city searches like Nome, Alaska with NY/CA)
+    if allow_country_hubs:
+        regional_pool = get_comprehensive_country_hubs(country_code)
+        for hub in regional_pool:
+            if len(expanded) >= needed_locations:
+                break
+            coord_key = (round(hub.lat, 3), round(hub.lon, 3))
+            if coord_key not in existing_coords:
+                existing_coords.add(coord_key)
+                expanded.append(hub)
 
     if len(expanded) >= needed_locations:
         return expanded
@@ -747,7 +749,7 @@ def create_offline_fallback_plan(user_prompt: str, target_leads: Optional[int] =
         country_code = "in"
     elif any(w in prompt_lower for w in ["canada", "toronto", "vancouver", "montreal", "calgary", "ottawa", "ontario", "quebec", "alberta"]):
         country_code = "ca"
-    elif any(w in prompt_lower for w in ["usa", "united states", "new york", "los angeles", "chicago", "miami", "houston", "texas", "california", "florida"]):
+    elif any(w in prompt_lower for w in ["usa", "united states", "new york", "los angeles", "chicago", "miami", "houston", "austin", "dallas", "seattle", "boston", "denver", "atlanta", "texas", "california", "florida", "alaska", "nome", "arkansas"]) or _STATE_ABBR_PATTERN.search(user_prompt):
         country_code = "us"
     elif any(w in prompt_lower for w in ["uk", "united kingdom", "london", "manchester", "birmingham", "england"]):
         country_code = "gb"
@@ -945,7 +947,7 @@ def create_offline_fallback_plan(
         country_code = "in"
     elif any(w in prompt_lower for w in ["canada", "toronto", "vancouver", "montreal", "calgary", "ottawa", "ontario", "quebec", "alberta"]):
         country_code = "ca"
-    elif any(w in prompt_lower for w in ["usa", "united states", "new york", "los angeles", "chicago", "miami", "houston", "texas", "california", "florida"]):
+    elif any(w in prompt_lower for w in ["usa", "united states", "new york", "los angeles", "chicago", "miami", "houston", "austin", "dallas", "seattle", "boston", "denver", "atlanta", "texas", "california", "florida", "alaska", "nome", "arkansas"]) or _STATE_ABBR_PATTERN.search(user_prompt):
         country_code = "us"
     elif any(w in prompt_lower for w in ["uk", "united kingdom", "london", "manchester", "birmingham", "england"]):
         country_code = "gb"
