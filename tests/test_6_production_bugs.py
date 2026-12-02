@@ -316,6 +316,45 @@ def test_scrape_history_returns_only_callers_jobs():
     assert "job_hist_other_1" not in ids
 
 
+def test_site_content_public_and_admin_update():
+    """Admin CRM site content updates must persist and reflect on public GET /api/site-content."""
+    from backend import security
+
+    client = TestClient(app)
+    r_pub = client.get("/api/site-content")
+    assert r_pub.status_code == 200
+    assert "about_tool_title" in r_pub.json()
+
+    # Unauthenticated PUT must be rejected
+    r_unauth = client.put("/api/admin/site-content", json={"about_tool_title": "Hacked"})
+    assert r_unauth.status_code in (401, 403)
+
+    tok = security.issue_admin_token()
+    r_upd = client.put(
+        "/api/admin/site-content",
+        headers={"Authorization": f"Bearer {tok}"},
+        json={"about_tool_title": "Custom About Title", "show_about_section": False},
+    )
+    assert r_upd.status_code == 200
+    assert r_upd.json()["about_tool_title"] == "Custom About Title"
+    assert r_upd.json()["show_about_section"] is False
+
+    r_pub2 = client.get("/api/site-content")
+    assert r_pub2.status_code == 200
+    assert r_pub2.json()["about_tool_title"] == "Custom About Title"
+    assert r_pub2.json()["show_about_section"] is False
+
+    # Reset defaults cleanly
+    r_reset = client.put(
+        "/api/admin/site-content",
+        headers={"Authorization": f"Bearer {tok}"},
+        json={"reset_defaults": True},
+    )
+    assert r_reset.status_code == 200
+    assert r_reset.json()["show_about_section"] is True
+
+
+
 
 
 

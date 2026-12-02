@@ -234,8 +234,55 @@
           <div class="col-span-full py-6 text-center text-xs text-slate-400">No saved searches yet.</div>
         </div>
       </div>
+
+      <!-- About This Tool (Plain English, Admin Editable & Hideable) -->
+      <div id="aboutToolSection" class="glass rounded-2xl shadow-card border border-blue-100 p-6 space-y-4">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <h2 id="aboutToolTitle" class="font-headline text-lg font-bold text-blue-900">About This Tool</h2>
+          <span class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">Simple Guide</span>
+        </div>
+        <p id="aboutToolSummary" class="text-sm text-slate-600 leading-relaxed"></p>
+        <div id="aboutToolSourcesWrap" class="rounded-xl bg-blue-50/70 border border-blue-100 px-4 py-3 text-xs text-slate-700 leading-relaxed">
+          <span id="aboutToolSources"></span>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+          <div class="rounded-xl border border-slate-100 bg-white/80 p-4">
+            <h3 class="font-headline text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">What You Get</h3>
+            <ul id="aboutToolFeatures" class="space-y-2 text-xs text-slate-700 leading-relaxed"></ul>
+          </div>
+          <div class="rounded-xl border border-slate-100 bg-white/80 p-4">
+            <h3 class="font-headline text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">Try These Examples (Click to Use)</h3>
+            <div id="aboutToolExamples" class="flex flex-wrap gap-2"></div>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
+
+  <!-- Site Footer (Admin Editable & Hideable) -->
+  <footer id="siteFooter" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-8 pt-2">
+    <div class="glass rounded-2xl border border-blue-100 px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+      <p id="footerTagline" class="font-medium text-slate-600 text-center sm:text-left">LeadPulse Harvester — Fast, accurate local business leads in plain English.</p>
+      <div class="flex items-center gap-4 shrink-0">
+        <button id="footerAboutBtn" type="button" class="font-semibold text-blue-700 hover:underline cursor-pointer">About</button>
+        <button id="footerContactBtn" type="button" class="font-semibold text-blue-700 hover:underline cursor-pointer">Contact Us</button>
+        <span class="text-slate-400">&copy; <span id="footerYear">2026</span> LeadPulse</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- About / Contact Us Modal -->
+  <div id="infoModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="infoModalTitle" aria-hidden="true">
+    <div class="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden animate-fade-in">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <h2 id="infoModalTitle" class="font-headline text-lg font-bold text-slate-900">About</h2>
+        <button id="infoModalCloseBtn" type="button" aria-label="Close dialog" class="w-9 h-9 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer">
+          <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="infoModalBody" class="px-6 py-5 text-sm text-slate-600 leading-relaxed space-y-4"></div>
+    </div>
+  </div>
 
   <!-- Auth Modal -->
   <div id="loginModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="loginTitle" aria-hidden="true">

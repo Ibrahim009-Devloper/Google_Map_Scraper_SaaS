@@ -1832,6 +1832,96 @@ async def get_job_proxy_summary(job_id: str) -> Dict[str, Any]:
     return await asyncio.to_thread(get_job_proxy_summary_sync, job_id)
 
 
+DEFAULT_SITE_CONTENT: Dict[str, Any] = {
+    "show_about_section": True,
+    "show_footer": True,
+    "show_about_page": True,
+    "show_contact_page": True,
+    "about_tool_title": "About This Tool",
+    "about_tool_summary": (
+        "LeadPulse Harvester helps you find real local business leads in seconds without manual copy-pasting. "
+        "Just describe the businesses and city you want in plain English — and it builds a clean, ready-to-use contact list."
+    ),
+    "about_tool_sources": (
+        "Where the data comes from: Public business listings on Google Maps (name, category, phone, address, rating, reviews, website), "
+        "plus public contact pages on each business's official website for emails and social links."
+    ),
+    "about_tool_examples": (
+        "Roofing contractors in Austin, TX 100 leads\n"
+        "Dentists in Miami with email\n"
+        "Cafes in Brooklyn without website\n"
+        "B2B lead generation agencies in East London"
+    ),
+    "about_tool_features": (
+        "Plain-English Search — Type what you need naturally, no filters or code required\n"
+        "Email & Social Finder — Checks business websites for public emails, Facebook, Instagram & LinkedIn\n"
+        "Smart Quality Filters — Filter by rating, reviews, website status, or must-have email\n"
+        "One-Click Export — Download clean CSV, JSON, or Excel (XLSX) spreadsheets anytime\n"
+        "Saved Search History — View or re-download your past lead searches directly from the dashboard"
+    ),
+    "about_page_title": "About LeadPulse Harvester",
+    "about_page_body": (
+        "LeadPulse Harvester is built for agencies, freelancers, and sales teams who need accurate local business leads fast. "
+        "Instead of spending hours clicking through map listings and opening websites one by one, you simply enter a plain-English request "
+        "and receive a clean, verified contact sheet ready for outreach."
+    ),
+    "contact_page_title": "Contact Us",
+    "contact_page_intro": "Have a question, need higher daily lead limits, or want custom agency support? Reach out anytime.",
+    "contact_email": "support@leadpulseharvester.com",
+    "contact_phone": "",
+    "contact_whatsapp": "",
+    "contact_address": "Remote / Global Support",
+    "footer_tagline": "LeadPulse Harvester — Fast, accurate local business leads in plain English.",
+}
+
+
+def get_site_content_sync() -> Dict[str, Any]:
+    """Returns the customizable site content & visibility settings from SQLite app_settings."""
+    init_db_sync()
+    merged = dict(DEFAULT_SITE_CONTENT)
+    try:
+        with _sync_db_lock:
+            with get_sync_connection() as conn:
+                row = conn.execute(
+                    "SELECT value FROM app_settings WHERE key = 'site_content'"
+                ).fetchone()
+                if row and row[0]:
+                    saved = json.loads(row[0])
+                    if isinstance(saved, dict):
+                        for k, v in saved.items():
+                            if k in merged:
+                                merged[k] = v
+    except Exception as exc:
+        print(f"[TempStore] get_site_content_sync error: {exc}", flush=True)
+    return merged
+
+
+def set_site_content_sync(updates: Dict[str, Any]) -> Dict[str, Any]:
+    """Saves customizable site content & visibility settings to SQLite app_settings."""
+    init_db_sync()
+    current = get_site_content_sync()
+    for k, default_val in DEFAULT_SITE_CONTENT.items():
+        if k in updates:
+            if isinstance(default_val, bool):
+                current[k] = bool(updates[k])
+            else:
+                current[k] = str(updates[k] if updates[k] is not None else "")
+    with _sync_db_lock:
+        with get_sync_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at)
+                VALUES ('site_content', ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (json.dumps(current, ensure_ascii=False),),
+            )
+            conn.commit()
+    return current
+
+
 # Ensure tables and migrations exist on load
 try:
     init_db_sync()

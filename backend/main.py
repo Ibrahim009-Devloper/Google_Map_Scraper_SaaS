@@ -1619,6 +1619,36 @@ async def get_admin_diagnostics(
     return diagnostics
 
 
+@app.get("/api/site-content", tags=["Public"])
+async def get_public_site_content():
+    """Returns admin-editable About This Tool, About, Contact Us, and visibility settings."""
+    return await asyncio.to_thread(temp_store.get_site_content_sync)
+
+
+@app.get("/api/admin/site-content", tags=["Admin"])
+async def get_admin_site_content(authorization: Optional[str] = Header(None)):
+    """Admin-only: returns current editable site content & visibility settings."""
+    security.require_admin_user(authorization)
+    return await asyncio.to_thread(temp_store.get_site_content_sync)
+
+
+@app.put("/api/admin/site-content", tags=["Admin"])
+async def update_admin_site_content(
+    payload: dict,
+    authorization: Optional[str] = Header(None),
+):
+    """Admin-only: updates About This Tool, About, Contact Us, and visibility toggles."""
+    security.require_admin_user(authorization)
+    body = payload or {}
+    if body.get("reset_defaults"):
+        updated = await asyncio.to_thread(
+            temp_store.set_site_content_sync, temp_store.DEFAULT_SITE_CONTENT
+        )
+    else:
+        updated = await asyncio.to_thread(temp_store.set_site_content_sync, body)
+    return updated
+
+
 @app.get("/api/admin/proxies", tags=["Admin Proxy Pool"])
 async def get_admin_proxies(
     authorization: Optional[str] = Header(None),

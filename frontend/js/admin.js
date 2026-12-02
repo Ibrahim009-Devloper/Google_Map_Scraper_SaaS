@@ -856,11 +856,91 @@ function setLogAutoRefresh(enabled) {
   }
 }
 
+async function loadSiteContentAdmin() {
+  try {
+    const res = await fetch(apiUrl("/api/admin/site-content"), { headers: authHeaders() });
+    if (!res.ok) return;
+    const c = await res.json();
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ""; };
+    const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = v !== false; };
+    setChk("scShowAboutSection", c.show_about_section);
+    setChk("scShowFooter", c.show_footer);
+    setChk("scShowAboutPage", c.show_about_page);
+    setChk("scShowContactPage", c.show_contact_page);
+    setVal("scAboutToolTitle", c.about_tool_title);
+    setVal("scAboutToolSummary", c.about_tool_summary);
+    setVal("scAboutToolSources", c.about_tool_sources);
+    setVal("scAboutToolFeatures", c.about_tool_features);
+    setVal("scAboutToolExamples", c.about_tool_examples);
+    setVal("scAboutPageTitle", c.about_page_title);
+    setVal("scAboutPageBody", c.about_page_body);
+    setVal("scContactTitle", c.contact_page_title);
+    setVal("scContactIntro", c.contact_page_intro);
+    setVal("scContactEmail", c.contact_email);
+    setVal("scContactPhone", c.contact_phone);
+    setVal("scContactWhatsapp", c.contact_whatsapp);
+    setVal("scContactAddress", c.contact_address);
+    setVal("scFooterTagline", c.footer_tagline);
+  } catch (_) {}
+}
+
+async function saveSiteContentAdmin(resetDefaults = false) {
+  const msgEl = document.getElementById("siteContentMsg");
+  const getVal = (id) => (document.getElementById(id)?.value ?? "");
+  const getChk = (id) => Boolean(document.getElementById(id)?.checked);
+  const payload = resetDefaults
+    ? { reset_defaults: true }
+    : {
+        show_about_section: getChk("scShowAboutSection"),
+        show_footer: getChk("scShowFooter"),
+        show_about_page: getChk("scShowAboutPage"),
+        show_contact_page: getChk("scShowContactPage"),
+        about_tool_title: getVal("scAboutToolTitle"),
+        about_tool_summary: getVal("scAboutToolSummary"),
+        about_tool_sources: getVal("scAboutToolSources"),
+        about_tool_features: getVal("scAboutToolFeatures"),
+        about_tool_examples: getVal("scAboutToolExamples"),
+        about_page_title: getVal("scAboutPageTitle"),
+        about_page_body: getVal("scAboutPageBody"),
+        contact_page_title: getVal("scContactTitle"),
+        contact_page_intro: getVal("scContactIntro"),
+        contact_email: getVal("scContactEmail"),
+        contact_phone: getVal("scContactPhone"),
+        contact_whatsapp: getVal("scContactWhatsapp"),
+        contact_address: getVal("scContactAddress"),
+        footer_tagline: getVal("scFooterTagline"),
+      };
+  try {
+    const res = await fetch(apiUrl("/api/admin/site-content"), {
+      method: "PUT",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "Failed to save site content.");
+    if (resetDefaults) await loadSiteContentAdmin();
+    if (msgEl) {
+      msgEl.textContent = resetDefaults
+        ? "Reset to default copy and applied live!"
+        : "Saved! Changes are now live on the public dashboard.";
+      msgEl.className = "rounded-xl px-3.5 py-2.5 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200";
+      msgEl.classList.remove("hidden");
+    }
+  } catch (err) {
+    if (msgEl) {
+      msgEl.textContent = err.message || "Save failed.";
+      msgEl.className = "rounded-xl px-3.5 py-2.5 text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200";
+      msgEl.classList.remove("hidden");
+    }
+  }
+}
+
 async function loadAll() {
   try {
     await Promise.all([
       loadStorage(), loadOverview(), loadPending(), loadUsers(), loadJobs(),
-      loadProxies(), loadDiagnostics(), loadLeadAudit(), loadSystemLogs()
+      loadProxies(), loadDiagnostics(), loadLeadAudit(), loadSystemLogs(),
+      loadSiteContentAdmin()
     ]);
     setLogAutoRefresh(!!els.logAutoRefresh?.checked);
   } catch (err) {
@@ -929,6 +1009,10 @@ if (els.logSearch) {
 if (els.logAutoRefresh) {
   els.logAutoRefresh.addEventListener("change", () => setLogAutoRefresh(els.logAutoRefresh.checked));
 }
+const saveSiteContentBtn = document.getElementById("saveSiteContentBtn");
+const resetSiteContentBtn = document.getElementById("resetSiteContentBtn");
+if (saveSiteContentBtn) saveSiteContentBtn.addEventListener("click", () => saveSiteContentAdmin(false));
+if (resetSiteContentBtn) resetSiteContentBtn.addEventListener("click", () => saveSiteContentAdmin(true));
 
 if (adminToken) {
   els.loginCard.classList.add("hidden");

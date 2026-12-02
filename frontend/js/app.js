@@ -1137,8 +1137,107 @@ setInterval(() => {
   else fetchGuestQuota();
 }, 5000);
 
+let siteContent = null;
+
+function applySiteContent(cfg) {
+  if (!cfg || typeof cfg !== "object") return;
+  siteContent = cfg;
+
+  const aboutSec = document.getElementById("aboutToolSection");
+  if (aboutSec) {
+    aboutSec.classList.toggle("hidden", cfg.show_about_section === false);
+    const titleEl = document.getElementById("aboutToolTitle");
+    const sumEl = document.getElementById("aboutToolSummary");
+    const srcEl = document.getElementById("aboutToolSources");
+    const srcWrap = document.getElementById("aboutToolSourcesWrap");
+    const featEl = document.getElementById("aboutToolFeatures");
+    const exEl = document.getElementById("aboutToolExamples");
+
+    if (titleEl) titleEl.textContent = cfg.about_tool_title || "About This Tool";
+    if (sumEl) sumEl.textContent = cfg.about_tool_summary || "";
+    if (srcEl) srcEl.textContent = cfg.about_tool_sources || "";
+    if (srcWrap) srcWrap.classList.toggle("hidden", !String(cfg.about_tool_sources || "").trim());
+
+    if (featEl) {
+      const feats = String(cfg.about_tool_features || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      featEl.innerHTML = feats.map(line => `
+        <li class="flex items-start gap-2">
+          <span class="mt-0.5 shrink-0 w-4 h-4 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-[10px] font-bold">✓</span>
+          <span>${escapeHtml(line)}</span>
+        </li>
+      `).join("");
+    }
+    if (exEl) {
+      const examples = String(cfg.about_tool_examples || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      exEl.innerHTML = examples.map(ex => `
+        <button type="button" data-example-prompt="${escapeHtml(ex)}" class="px-3 py-1.5 rounded-xl border border-blue-200 bg-blue-50/70 hover:bg-blue-100 text-xs font-medium text-blue-800 transition-colors cursor-pointer text-left">${escapeHtml(ex)}</button>
+      `).join("");
+    }
+  }
+
+  const footer = document.getElementById("siteFooter");
+  if (footer) {
+    footer.classList.toggle("hidden", cfg.show_footer === false);
+    const tagEl = document.getElementById("footerTagline");
+    const aboutBtn = document.getElementById("footerAboutBtn");
+    const contactBtn = document.getElementById("footerContactBtn");
+    const yrEl = document.getElementById("footerYear");
+    if (tagEl) tagEl.textContent = cfg.footer_tagline || "";
+    if (aboutBtn) aboutBtn.classList.toggle("hidden", cfg.show_about_page === false);
+    if (contactBtn) contactBtn.classList.toggle("hidden", cfg.show_contact_page === false);
+    if (yrEl) yrEl.textContent = String(new Date().getFullYear());
+  }
+}
+
+async function loadSiteContent() {
+  const { ok, data } = await apiJson("/api/site-content");
+  if (ok && data) applySiteContent(data);
+}
+
+function openInfoModal(kind) {
+  const modal = document.getElementById("infoModal");
+  const titleEl = document.getElementById("infoModalTitle");
+  const bodyEl = document.getElementById("infoModalBody");
+  if (!modal || !titleEl || !bodyEl || !siteContent) return;
+
+  if (kind === "about") {
+    titleEl.textContent = siteContent.about_page_title || "About";
+    const paras = String(siteContent.about_page_body || "").split(/\n+/).map(s => s.trim()).filter(Boolean);
+    bodyEl.innerHTML = paras.map(p => `<p>${escapeHtml(p)}</p>`).join("") || `<p>LeadPulse Harvester</p>`;
+  } else {
+    titleEl.textContent = siteContent.contact_page_title || "Contact Us";
+    const rows = [];
+    if (siteContent.contact_email) {
+      rows.push(`<div class="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3"><p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Email</p><a href="mailto:${escapeHtml(siteContent.contact_email)}" class="text-sm font-semibold text-blue-700 hover:underline">${escapeHtml(siteContent.contact_email)}</a></div>`);
+    }
+    if (siteContent.contact_phone) {
+      rows.push(`<div class="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3"><p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Phone</p><p class="text-sm font-semibold text-slate-800">${escapeHtml(siteContent.contact_phone)}</p></div>`);
+    }
+    if (siteContent.contact_whatsapp) {
+      rows.push(`<div class="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3"><p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">WhatsApp</p><p class="text-sm font-semibold text-slate-800">${escapeHtml(siteContent.contact_whatsapp)}</p></div>`);
+    }
+    if (siteContent.contact_address) {
+      rows.push(`<div class="rounded-xl border border-slate-100 bg-slate-50 px-4 py-3"><p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Location</p><p class="text-sm font-semibold text-slate-800">${escapeHtml(siteContent.contact_address)}</p></div>`);
+    }
+    bodyEl.innerHTML = `
+      <p>${escapeHtml(siteContent.contact_page_intro || "")}</p>
+      <div class="grid grid-cols-1 gap-2.5">${rows.join("")}</div>
+    `;
+  }
+  modal.classList.remove("hidden");
+  modal.setAttribute("aria-hidden", "false");
+}
+
+function closeInfoModal() {
+  const modal = document.getElementById("infoModal");
+  if (!modal) return;
+  modal.classList.add("hidden");
+  modal.setAttribute("aria-hidden", "true");
+}
+
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
+  loadSiteContent();
   if (authToken) refreshAuthStatus();
   else fetchGuestQuota();
 });
@@ -1148,8 +1247,28 @@ window.openLoginModal = openLoginModal;
 
 renderAuthUI();
 checkHealth();
+loadSiteContent();
 fetchGuestQuota();
 refreshAuthStatus().finally(() => loadSearchHistory());
+const exWrap = document.getElementById("aboutToolExamples");
+if (exWrap) {
+  exWrap.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-example-prompt]");
+    if (btn && els.prompt) {
+      els.prompt.value = btn.dataset.examplePrompt;
+      els.prompt.focus();
+      els.prompt.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  });
+}
+const footerAboutBtn = document.getElementById("footerAboutBtn");
+const footerContactBtn = document.getElementById("footerContactBtn");
+const infoModalCloseBtn = document.getElementById("infoModalCloseBtn");
+const infoModal = document.getElementById("infoModal");
+if (footerAboutBtn) footerAboutBtn.addEventListener("click", () => openInfoModal("about"));
+if (footerContactBtn) footerContactBtn.addEventListener("click", () => openInfoModal("contact"));
+if (infoModalCloseBtn) infoModalCloseBtn.addEventListener("click", closeInfoModal);
+if (infoModal) infoModal.addEventListener("click", (e) => { if (e.target === infoModal) closeInfoModal(); });
 if (els.refreshHistoryBtn) {
   els.refreshHistoryBtn.addEventListener("click", loadSearchHistory);
 }
