@@ -436,10 +436,11 @@ def run_pipeline(
             batch_to_save = pending_db_leads
             pending_db_leads = []
             leads_count_snapshot = len(filtered_leads)
-            save_temp_leads_batch_sync(job_id, batch_to_save)
-            update_job_sync(job_id, leads_count=leads_count_snapshot)
-            if session_owner and not is_authenticated:
-                increment_anonymous_quota_sync(session_owner, len(batch_to_save))
+        # Perform SQLite I/O outside state_lock so parallel workers never block each other
+        save_temp_leads_batch_sync(job_id, batch_to_save)
+        update_job_sync(job_id, leads_count=leads_count_snapshot)
+        if session_owner and not is_authenticated:
+            increment_anonymous_quota_sync(session_owner, len(batch_to_save))
 
     # Helper: Clean, filter, commit in batches to SQLite, and stream live to user
     def save_and_stream_lead(lead: LeadItem) -> bool:
@@ -711,6 +712,7 @@ def run_pipeline(
                     extract_social_opt=plan.enrichment.extract_socials,
                     detect_cms_opt=plan.enrichment.detect_cms,
                     audit_seo_opt=bool(getattr(plan.enrichment, "audit_seo", False)),
+                    max_workers=max(max_subloc_workers, 6),
                     max_pages_per_site=1,
                     stop_event=stop_event,
                     on_lead_completed=save_and_stream_lead,

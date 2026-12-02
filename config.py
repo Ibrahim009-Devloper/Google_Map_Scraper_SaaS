@@ -24,6 +24,7 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 # Database & Quota Settings
 TEMP_DB_PATH = DATA_DIR / "temp_cache.db"
+STORE_LEADS_IN_SUPABASE = os.getenv("STORE_LEADS_IN_SUPABASE", "false").lower().strip() == "true"
 ANONYMOUS_LEAD_LIMIT = int(os.getenv("ANONYMOUS_LEAD_LIMIT", "200"))
 ANONYMOUS_JOB_LIMIT = int(os.getenv("ANONYMOUS_JOB_LIMIT", "1000000"))
 
@@ -78,7 +79,7 @@ if not SUPABASE_ANON_KEY and SUPABASE_KEY:
 DEFAULT_IMPERSONATE = "chrome124"
 DEFAULT_TIMEOUT = 15
 WEB_TIMEOUT = 5
-MAX_ENRICHMENT_WORKERS = int(os.getenv("MAX_ENRICHMENT_WORKERS", "6"))
+MAX_ENRICHMENT_WORKERS = int(os.getenv("MAX_ENRICHMENT_WORKERS", "10"))
 MAX_CONCURRENT_ENRICHMENT = MAX_ENRICHMENT_WORKERS
 
 # Pagination Defaults

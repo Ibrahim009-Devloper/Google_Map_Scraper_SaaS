@@ -543,8 +543,18 @@ def extract_raw_keyword_from_prompt(user_prompt: str) -> Optional[str]:
     if not user_prompt:
         return None
     clean = user_prompt.strip()
-    clean = re.sub(r'^(?:please\s+)?(?:can\s+you\s+)?(?:find|get|scrape|give\s+me|search\s+for|collect|need|i\s+want|top)\s+', '', clean, flags=re.I).strip()
-    match = re.search(r'^(.+?)\s+\b(?:in|at|near|around|of)\b', clean, re.I)
+    lead_in_re = re.compile(
+        r'^(?:please\s+)?(?:can\s+you\s+)?(?:i(?:\'m|\s+am)?\s+)?'
+        r'(?:looking\s+for|find(?:\s+me)?|get(?:\s+me)?|give(?:\s+me)?|search(?:\s+for)?|'
+        r'scrape|extract|collect|fetch|show(?:\s+me)?|list(?:\s+of)?|i\s+need|i\s+want|need|want|top)\s+',
+        re.I,
+    )
+    for _ in range(3):
+        nxt = lead_in_re.sub('', clean).strip()
+        if nxt == clean:
+            break
+        clean = nxt
+    match = re.search(r'^(.+?)\s+\b(?:in|at|near|around|within|of)\b', clean, re.I)
     if match:
         cand = match.group(1).strip()
         cand = re.sub(r'^\d+\s*(?:ta|ti|leads?|entities|companies)?\s*', '', cand, flags=re.I).strip()
@@ -982,7 +992,7 @@ def create_offline_fallback_plan(
 
     filters = FilterConfig(
         website_requirement="no_website" if is_no_website else ("has_real_website" if is_has_website else "any"),
-        must_have_phone=must_have_phone or True,
+        must_have_phone=must_have_phone,
         must_have_email=must_have_email,
         min_rating=fb_min_r if fb_min_r is not None else 0.0,
         max_rating=fb_max_r,
@@ -1097,10 +1107,12 @@ def generate_plan(
     """
     chosen_provider = (provider or DEFAULT_LLM_PROVIDER).lower().strip()
     plan: Optional[ActionPlan] = None
+    used_ai = False
 
     if chosen_provider == "gemini" and GEMINI_API_KEY:
         try:
             plan = plan_with_gemini(user_prompt, GEMINI_API_KEY)
+            used_ai = bool(plan)
         except Exception as e:
             print(f"[Warning] Gemini planning failed: {e}. Trying fallback...")
 
@@ -1108,12 +1120,14 @@ def generate_plan(
         if GROQ_API_KEY:
             try:
                 plan = plan_with_groq(user_prompt, GROQ_API_KEY)
+                used_ai = bool(plan)
             except Exception as e:
                 print(f"[Warning] Groq planning failed: {e}. Trying fallback...")
 
     if not plan and GEMINI_API_KEY and chosen_provider != "gemini":
         try:
             plan = plan_with_gemini(user_prompt, GEMINI_API_KEY)
+            used_ai = bool(plan)
         except Exception as e:
             print(f"[Warning] Gemini planning failed: {e}...")
 
@@ -1128,8 +1142,16 @@ def generate_plan(
         effective_target = target_leads or plan.target_leads or extract_target_count(user_prompt)
         plan.target_leads = effective_target
 
-        # 1. CRITICAL KEYWORD PRESERVATION: Always preserve user's core requested business category at index 0
-        plan.keywords = detect_and_preserve_core_keyword(user_prompt, plan.keywords)
+        # Hybrid Keyword Preservation:
+        # - When AI succeeded, trust its conversational-filler-stripped keyword(s) and enforce single-category mode unless user asked for multiple.
+        # - When offline fallback was used, run deterministic core keyword extraction.
+        if used_ai and plan.keywords:
+            if not has_explicit_multiple_categories(user_prompt):
+                plan.keywords = [plan.keywords[0].strip()]
+            else:
+                plan.keywords = [k.strip() for k in plan.keywords if k and k.strip()][:4]
+        else:
+            plan.keywords = detect_and_preserve_core_keyword(user_prompt, plan.keywords)
 
         # Smart Enrichment: If user did NOT say "no website", enable website enrichment by default
         prompt_lower = user_prompt.lower()

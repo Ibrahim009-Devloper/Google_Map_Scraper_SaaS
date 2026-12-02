@@ -715,9 +715,9 @@ async def start_scraping_job(
         if target_to_use and target_to_use > 0:
             action_plan.target_leads = target_to_use
 
-        # SEO feature removed: never run SEO audits; website scraping is driven only by explicit website scraping/enrichment
+        # Respect explicit frontend scrape_website toggle (unless must_have_email requires website scraping)
         should_audit_seo = False
-        should_scrape_web = bool(payload.scrape_website or action_plan.enrichment.enabled)
+        should_scrape_web = bool(payload.scrape_website or payload.must_have_email)
 
         if not should_scrape_web:
             action_plan.enrichment.enabled = False
@@ -766,15 +766,17 @@ async def start_scraping_job(
         metadata={"job_id": job_id, "target": action_plan.target_leads, "authenticated": is_authenticated},
     )
 
-    # Mirror the job to Supabase when a valid project is configured.
-    await asyncio.to_thread(
-        cloud_store.sync_job_start,
-        job_id,
-        user_email,
-        payload.prompt,
-        action_plan.target_leads or 100,
-        should_scrape_web,
-    )
+    # Mirror the job to Supabase only when STORE_LEADS_IN_SUPABASE=true (users always stay in Supabase).
+    from config import STORE_LEADS_IN_SUPABASE
+    if STORE_LEADS_IN_SUPABASE:
+        await asyncio.to_thread(
+            cloud_store.sync_job_start,
+            job_id,
+            user_email,
+            payload.prompt,
+            action_plan.target_leads or 100,
+            should_scrape_web,
+        )
 
     # Step 2: Background Task Worker
     async def _run_scraper_task():
@@ -810,13 +812,14 @@ async def start_scraping_job(
                 job_id=job_id,
                 metadata={"status": final_status, "leads": len(final_leads), "raw": result.get("total_raw", 0)},
             )
-            await asyncio.to_thread(
-                cloud_store.sync_job_finish,
-                job_id,
-                user_email,
-                final_status,
-                final_leads,
-            )
+            if STORE_LEADS_IN_SUPABASE:
+                await asyncio.to_thread(
+                    cloud_store.sync_job_finish,
+                    job_id,
+                    user_email,
+                    final_status,
+                    final_leads,
+                )
         except Exception as exc:
             tb_str = traceback.format_exc()
             print(f"[Worker Error] Job {job_id} failed: {exc}", flush=True)
@@ -840,14 +843,15 @@ async def start_scraping_job(
                 duration_seconds=dur_sec,
                 leads_count=partial_leads,
             )
-            await asyncio.to_thread(
-                cloud_store.sync_job_update,
-                job_id,
-                "failed",
-                partial_leads,
-                f"Error: {str(exc)[:100]}",
-                str(exc)[:1000],
-            )
+            if STORE_LEADS_IN_SUPABASE:
+                await asyncio.to_thread(
+                    cloud_store.sync_job_update,
+                    job_id,
+                    "failed",
+                    partial_leads,
+                    f"Error: {str(exc)[:100]}",
+                    str(exc)[:1000],
+                )
         finally:
             await job_manager.release(job_id, session_owner)
 
@@ -984,13 +988,15 @@ async def stop_scraping_job(
         job_id=job_id,
         metadata={"leads": int(job.get("leads_count") or 0), "duration_seconds": dur_sec},
     )
-    await asyncio.to_thread(
-        cloud_store.sync_job_update,
-        job_id,
-        "stopped",
-        int(job.get("leads_count") or 0),
-        "Stopped by user",
-    )
+    from config import STORE_LEADS_IN_SUPABASE
+    if STORE_LEADS_IN_SUPABASE:
+        await asyncio.to_thread(
+            cloud_store.sync_job_update,
+            job_id,
+            "stopped",
+            int(job.get("leads_count") or 0),
+            "Stopped by user",
+        )
 
     return {
         "status": "stopped",

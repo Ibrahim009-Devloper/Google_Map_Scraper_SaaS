@@ -32,8 +32,14 @@ _async_db_lock = asyncio.Lock()
 # ============================================================================
 
 def _cloud_client():
-    """Returns an authenticated Supabase client, or None when cloud is unavailable."""
+    """
+    Returns an authenticated Supabase client for jobs/leads ONLY when STORE_LEADS_IN_SUPABASE=true.
+    By default, jobs and leads stay in fast local SQLite WAL while user accounts remain in Supabase.
+    """
     try:
+        from config import STORE_LEADS_IN_SUPABASE
+        if not STORE_LEADS_IN_SUPABASE:
+            return None
         from backend import user_store
         if user_store.cloud_available():
             return user_store.cloud_client()

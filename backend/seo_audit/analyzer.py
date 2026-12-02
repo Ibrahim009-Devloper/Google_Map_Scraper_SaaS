@@ -960,6 +960,12 @@ CATEGORY_SYNONYMS: Dict[str, List[str]] = {
     "pediatric dentist": ["dentist", "dental", "dentistry", "orthodont", "teeth", "smile", "implant"],
     "roofing contractor": ["roof", "roofing", "roofer", "shingle", "gutter"],
     "electrician": ["electric", "electrical", "electrician", "wiring", "panel"],
+    "seo": ["seo", "marketing", "digital marketing", "internet marketing", "advertising", "web design", "website designer", "media", "public relations", "consultant", "e-commerce", "branding", "agency"],
+    "seo agency": ["seo", "marketing", "digital marketing", "internet marketing", "advertising", "web design", "website designer", "media", "public relations", "consultant", "e-commerce", "branding", "agency"],
+    "seo agencies": ["seo", "marketing", "digital marketing", "internet marketing", "advertising", "web design", "website designer", "media", "public relations", "consultant", "e-commerce", "branding", "agency"],
+    "lead generation": ["lead", "b2b", "business to business", "marketing", "digital marketing", "internet marketing", "advertising", "sales", "business development", "consulting", "consultant", "agency", "telemarketing", "call center"],
+    "b2b lead generation": ["lead", "b2b", "business to business", "marketing", "digital marketing", "internet marketing", "advertising", "sales", "business development", "consulting", "consultant", "agency", "telemarketing", "call center"],
+    "marketing agency": ["marketing", "digital marketing", "internet marketing", "advertising", "seo", "branding", "media", "public relations", "agency"],
 }
 
 
