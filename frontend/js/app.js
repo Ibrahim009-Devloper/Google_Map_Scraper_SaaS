@@ -740,6 +740,8 @@ async function startScraping() {
         showToast(message, "error", 7000);
         log(message, "ERROR");
       }
+      if (els.area) els.area.textContent = "No active job";
+      if (els.empty && !allLeads.length) els.empty.textContent = "No leads yet. Start a scraping job to see results.";
       setScrapingState(false);
       return;
     }
@@ -823,7 +825,7 @@ function connectStream(jobId) {
       stream.close();
       if (eventSource === stream) eventSource = null;
       setScrapingState(false);
-      els.status.textContent = data.status || "Completed";
+      els.status.textContent = "Idle";
       els.kpiStatus.textContent = data.status || "Completed";
       els.progress.style.width = `${pct}%`;
       const finalStatus = String(data.status || "completed");

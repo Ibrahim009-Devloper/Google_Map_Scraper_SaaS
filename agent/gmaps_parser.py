@@ -96,16 +96,27 @@ def classify_website(raw_url: Optional[str]) -> Tuple[str, Optional[str], Social
         url_str = "https://" + url_str.lstrip("/")
         url_lower = url_str.lower()
 
-    # Check for social or directory domains
-    is_social = any(d in url_lower for d in SOCIAL_OR_DIRECTORY_DOMAINS)
+    # Check for social or directory domains by hostname (never substring-match 'x.com' inside '...tx.com')
+    from urllib.parse import urlparse
+    host = (urlparse(url_str).hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+
+    def _matches_social_domain(h: str, pattern: str) -> bool:
+        p = pattern.lower().strip()
+        if p.endswith("."):
+            return h.startswith(p) or (f".{p}" in h)
+        return h == p or h.endswith(f".{p}")
+
+    is_social = bool(host) and any(_matches_social_domain(host, d) for d in SOCIAL_OR_DIRECTORY_DOMAINS)
     if is_social:
-        if "facebook.com" in url_lower or "fb.com" in url_lower:
+        if host in ("facebook.com", "fb.com") or host.endswith((".facebook.com", ".fb.com")):
             socials.facebook = url_str
-        elif "instagram.com" in url_lower:
+        elif host == "instagram.com" or host.endswith(".instagram.com"):
             socials.instagram = url_str
-        elif "linkedin.com" in url_lower:
+        elif host == "linkedin.com" or host.endswith(".linkedin.com"):
             socials.linkedin = url_str
-        elif "wa.me" in url_lower or "whatsapp" in url_lower:
+        elif host == "wa.me" or "whatsapp" in host:
             socials.whatsapp = url_str
         return "Social Link Only", None, socials
 

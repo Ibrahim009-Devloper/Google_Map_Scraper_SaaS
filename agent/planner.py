@@ -852,9 +852,18 @@ def validate_search_prompt(prompt: str) -> Tuple[bool, Optional[str], Optional[s
     if low in _GIBBERISH_FILLER_WORDS:
         return False, "INVALID_PROMPT", "Please enter a real business category and location (e.g. 'Roofing Contractors in Dallas, TX')."
 
-    # Reject obvious keyboard-mash gibberish (single token with 5+ consonants in a row)
-    words = re.findall(r"[a-zA-Z]+", low)
-    if words and all(re.search(r"[bcdfghjklmnpqrstvwxyz]{5,}", w) for w in words):
+    # Reject obvious keyboard-mash gibberish (check the core keyword part before any 'in <location>')
+    kw_part = re.sub(r"\b(?:in|near|at|around|within)\s+[a-zA-Z0-9\s,.-]+$", " ", low, flags=re.I).strip()
+    kw_words = re.findall(r"[a-zA-Z]+", kw_part or low)
+    def _is_gibberish_word(w: str) -> bool:
+        if re.search(r"[bcdfghjklmnpqrstvwxyz]{5,}", w):
+            return True
+        if re.search(r"(.)\1{2,}", w):  # e.g. zzz, aaa
+            return True
+        if len(w) >= 4 and not re.search(r"[aeiouy]", w):
+            return True
+        return False
+    if kw_words and all(_is_gibberish_word(w) for w in kw_words):
         return False, "INVALID_PROMPT", "Unrecognized search text. Please enter a valid business category and location."
 
     if not has_explicit_location(raw):

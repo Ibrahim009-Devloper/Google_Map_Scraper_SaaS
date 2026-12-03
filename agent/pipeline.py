@@ -253,6 +253,20 @@ def filter_lead(
             if cat_low in excluded_supply_cats:
                 return False
 
+        # In sparse/small towns (e.g. Nome, Alaska), Google Maps falls back to unrelated local
+        # staples (grocery, auto repair, lodge, snowmobile dealer). Drop them unless asked for.
+        sparse_fallback_cats = {
+            "grocery store", "supermarket", "convenience store", "gas station",
+            "auto repair shop", "car repair and maintenance service",
+            "lodge", "hotel", "motel", "bed & breakfast", "inn",
+            "snowmobile dealer", "port operating company", "ferry service",
+            "apartment building", "apartment complex",
+        }
+        if cat_low in sparse_fallback_cats:
+            cat_tokens = [t for t in re.split(r"[^a-z]+", cat_low) if len(t) >= 3]
+            if not any(t in prompt_low for t in cat_tokens):
+                return False
+
     return True
 
 

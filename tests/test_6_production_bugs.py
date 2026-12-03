@@ -478,6 +478,49 @@ def test_filter_lead_excludes_supply_stores_for_plumber_service_search():
     assert filter_lead(appliance, plan, anchor_locations=anchors) is False
 
 
+def test_tx_com_domains_not_misclassified_as_x_com():
+    """Domains ending in tx.com (bestroofinghoustontx.com, cedarroofingtx.com) must be Has Own Website, not Social Link Only."""
+    from agent.gmaps_parser import classify_website
+
+    st1, u1, _ = classify_website("https://bestroofinghoustontx.com")
+    st2, u2, _ = classify_website("https://cedarroofingtx.com/")
+    assert st1 == "Has Own Website" and u1 == "https://bestroofinghoustontx.com"
+    assert st2 == "Has Own Website" and u2 == "https://cedarroofingtx.com/"
+
+    st_x, u_x, _ = classify_website("https://x.com/somebiz")
+    assert st_x == "Social Link Only" and u_x is None
+
+
+def test_gibberish_with_valid_city_and_nome_sparse_fallbacks():
+    """'asdfghjkl qwertyuiop zzz in Houston' must be rejected; Nome sparse fallbacks must be dropped."""
+    from agent.planner import validate_search_prompt
+    from agent.pipeline import filter_lead
+    from agent.schemas import ActionPlan, SubLocation, LeadItem
+
+    ok, code, _ = validate_search_prompt("asdfghjkl qwertyuiop zzz in Houston")
+    assert ok is False and code == "INVALID_PROMPT"
+
+    anchors = [SubLocation(area_name="Nome, AK", lat=64.5011, lon=-165.4064, radius=4000.0)]
+    plan = ActionPlan(
+        user_prompt="Yacht brokers in Nome, Alaska",
+        keywords=["Yacht broker"],
+        sub_locations=anchors,
+        country_code="us",
+    )
+    for bad_cat in ("Auto repair shop", "Grocery store", "Lodge", "Snowmobile dealer"):
+        lead = LeadItem(
+            place_id=f"p_{bad_cat}",
+            name=f"Nome {bad_cat}",
+            category=bad_cat,
+            phone="+1 907-555-0100",
+            website_status="No Website",
+            lat=64.50,
+            lon=-165.40,
+        )
+        assert filter_lead(lead, plan, anchor_locations=anchors) is False
+
+
+
 
 
 
