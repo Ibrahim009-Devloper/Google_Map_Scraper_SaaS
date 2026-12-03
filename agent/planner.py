@@ -856,6 +856,8 @@ def validate_search_prompt(prompt: str) -> Tuple[bool, Optional[str], Optional[s
     kw_part = re.sub(r"\b(?:in|near|at|around|within)\s+[a-zA-Z0-9\s,.-]+$", " ", low, flags=re.I).strip()
     kw_words = re.findall(r"[a-zA-Z]+", kw_part or low)
     def _is_gibberish_word(w: str) -> bool:
+        if any(seq in w for seq in ("qwerty", "asdf", "zxcv", "qazwsx", "poiuy", "lkjh", "mnbv")):
+            return True
         if re.search(r"[bcdfghjklmnpqrstvwxyz]{5,}", w):
             return True
         if re.search(r"(.)\1{2,}", w):  # e.g. zzz, aaa
