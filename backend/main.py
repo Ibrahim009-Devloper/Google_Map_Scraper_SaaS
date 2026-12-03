@@ -390,6 +390,14 @@ job_manager = JobManager()
 @app.on_event("startup")
 async def on_startup():
     """Initializes storage and records the active source of truth for admin diagnostics."""
+    # Ensure asyncio.to_thread() has enough workers for 15+ concurrent jobs on 3-OCPU VMs
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=64, thread_name_prefix="lp-async"))
+    except Exception:
+        pass
+
     user_store.init_db()
     user_store.cleanup_sessions()
     await temp_store.init_db()

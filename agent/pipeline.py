@@ -68,6 +68,19 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 6371.0 * 2.0 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
 
 
+_ACTIVE_PIPELINES_LOCK = threading.Lock()
+_ACTIVE_PIPELINES = 0
+
+
+def _adaptive_worker_budget(concurrent_jobs: int) -> int:
+    """Scales per-job workers smoothly so 1-2 users get full speed and 10-15 users don't thrash 3 OCPU."""
+    if concurrent_jobs <= 2:
+        return 10
+    if concurrent_jobs <= 6:
+        return 6
+    return 4
+
+
 def is_lead_category_relevant(lead_category: Optional[str], target_keywords: List[str], user_prompt: Optional[str] = None) -> bool:
     """
     Checks if a lead's business category is relevant to the target search keywords.
@@ -341,7 +354,7 @@ def normalize_email_key(email: Optional[str]) -> Optional[str]:
     return e if "@" in e else None
 
 
-def run_pipeline(
+def _run_pipeline_impl(
     plan: ActionPlan,
     job_id: Optional[str] = None,
     session_owner: Optional[str] = None,
@@ -351,6 +364,7 @@ def run_pipeline(
     on_batch: Optional[Callable[[str, List[LeadItem]], None]] = None,
     max_leads_limit: Optional[int] = None,
     export_files: bool = True,
+    concurrent_jobs: int = 1,
 ) -> Dict[str, Any]:
     """
     Executes end-to-end lead generation pipeline:
@@ -466,10 +480,12 @@ def run_pipeline(
             except Exception:
                 pass
 
-    exec_plan = get_proxy_manager().get_execution_plan(desired_workers=10)
+    desired = _adaptive_worker_budget(concurrent_jobs)
+    exec_plan = get_proxy_manager().get_execution_plan(desired_workers=desired)
     max_subloc_workers = max(1, int(exec_plan.get("active_workers", 3)))
     exec_mode = exec_plan.get("mode", "direct")
     usable_proxies = exec_plan.get("healthy_proxies", 0)
+    enrich_workers = max(max_subloc_workers, 6) if concurrent_jobs <= 2 else (5 if concurrent_jobs <= 6 else 3)
 
     initial_tasks: List[tuple] = []
     for sub_loc in plan.sub_locations:
@@ -773,7 +789,7 @@ def run_pipeline(
                     extract_social_opt=plan.enrichment.extract_socials,
                     detect_cms_opt=plan.enrichment.detect_cms,
                     audit_seo_opt=bool(getattr(plan.enrichment, "audit_seo", False)),
-                    max_workers=max(max_subloc_workers, 6),
+                    max_workers=enrich_workers,
                     max_pages_per_site=3,
                     stop_event=stop_event,
                     on_lead_completed=save_and_stream_lead,
@@ -969,3 +985,37 @@ def run_pipeline(
         "xlsx_path": xlsx_path if export_files else None,
         "leads": filtered_leads,
     }
+
+
+def run_pipeline(
+    plan: ActionPlan,
+    job_id: Optional[str] = None,
+    session_owner: Optional[str] = None,
+    is_authenticated: bool = False,
+    stop_event: Optional[Any] = None,
+    on_progress: Optional[Callable[[int, int, str, int], None]] = None,
+    on_batch: Optional[Callable[[str, List[LeadItem]], None]] = None,
+    max_leads_limit: Optional[int] = None,
+    export_files: bool = True,
+) -> Dict[str, Any]:
+    """Thread-safe wrapper tracking active concurrent pipelines for adaptive 3-OCPU worker scaling."""
+    global _ACTIVE_PIPELINES
+    with _ACTIVE_PIPELINES_LOCK:
+        _ACTIVE_PIPELINES += 1
+        concurrent_jobs = _ACTIVE_PIPELINES
+    try:
+        return _run_pipeline_impl(
+            plan=plan,
+            job_id=job_id,
+            session_owner=session_owner,
+            is_authenticated=is_authenticated,
+            stop_event=stop_event,
+            on_progress=on_progress,
+            on_batch=on_batch,
+            max_leads_limit=max_leads_limit,
+            export_files=export_files,
+            concurrent_jobs=concurrent_jobs,
+        )
+    finally:
+        with _ACTIVE_PIPELINES_LOCK:
+            _ACTIVE_PIPELINES = max(0, _ACTIVE_PIPELINES - 1)
