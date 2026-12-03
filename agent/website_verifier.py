@@ -58,6 +58,8 @@ BLACKLIST_DOMAINS = {
     "checkatrade.com", "bark.com", "thomsonlocal.com", "192.com", "cylex-uk.co.uk",
     "freeindex.co.uk", "youtube.com", "tiktok.com", "pinterest.com", "google.com",
     "apple.com", "wikipedia.org", "gov.uk", "nhs.uk", "companieshouse.gov.uk",
+    "cqc.org.uk", "chamberofcommerce.uk", "bluedentists.co.uk", "uksmallbusinessdirectory.co.uk",
+    "scoot.co.uk", "hotfrog.co.uk", "bing.com", "yahoo.com", "duckduckgo.com",
 }
 
 
