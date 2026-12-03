@@ -538,6 +538,37 @@ def test_dead_website_marked_unreachable(monkeypatch):
     assert res.website_status == "Dead / Unreachable Website"
 
 
+def test_website_verifier_helpers_and_10_worker_discovery(monkeypatch):
+    """Missing website verifier filters social/directory URLs, generates domains, and upgrades 'No Website' leads."""
+    from agent import website_verifier
+    from agent.schemas import LeadItem
+
+    assert website_verifier.is_valid_business_domain("https://www.facebook.com/mybiz") is False
+    assert website_verifier.is_valid_business_domain("https://www.yell.com/biz/123") is False
+    assert website_verifier.is_valid_business_domain("https://manchesterdentalcare.co.uk") is True
+
+    cands = website_verifier.generate_candidate_domains("Manchester Dental Care Ltd", tlds=[".co.uk", ".com"])
+    assert "manchesterdentalcare.co.uk" in cands
+    assert "manchester-dental-care.com" in cands
+    assert website_verifier.extract_postcode("10 Market St, Manchester M1 4BT, UK") == "M1 4BT"
+
+    async def fake_verify(business_name, lat=None, lon=None, phone=None, postcode=None, tlds=None, session=None):
+        if "Alpha" in business_name:
+            return {"status": "Website Found (Verified)", "website": "https://alphadental.co.uk", "source": "DNS Guessing"}
+        return {"status": "No Website Confirmed", "website": None, "source": None}
+
+    monkeypatch.setattr(website_verifier, "verify_missing_website", fake_verify)
+    leads = [
+        LeadItem(place_id="v1", name="Alpha Dental", phone="+44 161 123 4567", website_status="No Website"),
+        LeadItem(place_id="v2", name="Beta Dental", phone="+44 161 999 8888", website_status="No Website"),
+    ]
+    out = website_verifier.verify_missing_websites_concurrently(leads, country_code="gb", max_workers=10)
+    assert out[0].website_status == "Has Own Website"
+    assert out[0].website_url == "https://alphadental.co.uk"
+    assert out[1].website_status == "No Website"
+
+
+
 
 
 def test_tx_com_domains_not_misclassified_as_x_com():

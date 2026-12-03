@@ -796,6 +796,26 @@ def _run_pipeline_impl(
                             batch_default_city = parts[0]
                             break
 
+        # 0. MISSING WEBSITE DISCOVERY (10-worker 2-stage check for 'No Website' leads)
+        if plan.enrichment.enabled and any(l.website_status == "No Website" for l in batch_candidates):
+            try:
+                from agent.website_verifier import verify_missing_websites_concurrently
+                if job_id:
+                    update_job_sync(job_id, current_area=f"{sub_loc.area_name} — Verifying missing websites...")
+                verify_missing_websites_concurrently(
+                    batch_candidates,
+                    country_code=plan.country_code,
+                    max_workers=10 if concurrent_jobs <= 2 else enrich_workers,
+                    stop_event=stop_event,
+                )
+                if plan.filters.website_requirement == "no_website":
+                    batch_candidates = [
+                        l for l in batch_candidates
+                        if l.website_status in ("No Website", "Social Link Only")
+                    ]
+            except Exception as ver_err:
+                print(f"    -> [Website Verifier] Skipped due to error: {ver_err}", flush=True)
+
         # 1. IMMEDIATE WEBSITE DEEP SCRAPING (1-by-1 real-time streaming)
         if plan.enrichment.enabled and any(l.website_status == "Has Own Website" and l.website_url for l in batch_candidates):
             enrichable = [l for l in batch_candidates if l.website_status == "Has Own Website" and l.website_url]
