@@ -72,7 +72,13 @@ class LeadItem(BaseModel):
     name: str = Field(description="Business Name")
     category: Optional[str] = Field(default=None, description="Primary business category")
     phone: Optional[str] = Field(default=None, description="Clean or formatted phone number")
-    website_status: Literal["No Website", "Social Link Only", "Has Own Website"] = Field(
+    website_status: Literal[
+        "No Website",
+        "Social Link Only",
+        "Has Own Website",
+        "Dead / Unreachable Website",
+        "Directory / Franchise Subpage",
+    ] = Field(
         description="Classified website status"
     )
     website_url: Optional[str] = Field(default=None, description="Website URL if real own website")

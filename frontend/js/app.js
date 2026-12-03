@@ -1075,7 +1075,7 @@ function renderPage() {
     const website = safeWebsiteUrl(lead.website_url);
     const socialOnly = !website && lead.website_status === "Social Link Only" ? firstSocialLink(lead.social_links) : null;
     const websiteHtml = website
-      ? `<a href="${escapeHtml(website)}" target="_blank" rel="noopener noreferrer" class="hover:underline">${escapeHtml(cleanDomain(website))}</a>`
+      ? `<a href="${escapeHtml(website)}" target="_blank" rel="noopener noreferrer" class="hover:underline">${escapeHtml(cleanDomain(website))}</a>${lead.website_status === "Dead / Unreachable Website" ? ` <span class="ml-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-semibold">Unreachable</span>` : ""}`
       : socialOnly
         ? `<a href="${escapeHtml(socialOnly.url)}" target="_blank" rel="noopener noreferrer" class="text-indigo-700 hover:underline">${escapeHtml(socialOnly.label)} (Social)</a>`
         : `<span class="text-slate-400">${escapeHtml(lead.website_status === "No Website" ? "No Website (Maps)" : (lead.website_status || "—"))}</span>`;

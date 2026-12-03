@@ -522,6 +522,23 @@ def test_llama_groomers_nome_rejects_pet_groomers():
     assert filter_lead(pet_groomer, plan, anchor_locations=anchors) is False
 
 
+def test_dead_website_marked_unreachable(monkeypatch):
+    """Unreachable/dead domains (like remarkableroof.com) must not stay 'Has Own Website'."""
+    from agent import web_enricher
+    from agent.schemas import LeadItem
+
+    monkeypatch.setattr(web_enricher, "fetch_html", lambda url, timeout=3.5: None)
+    lead = LeadItem(
+        place_id="p_dead1",
+        name="Remarkable Roof",
+        website_status="Has Own Website",
+        website_url="https://remarkableroof.com",
+    )
+    res = web_enricher.enrich_single_lead(lead)
+    assert res.website_status == "Dead / Unreachable Website"
+
+
+
 
 def test_tx_com_domains_not_misclassified_as_x_com():
     """Domains ending in tx.com (bestroofinghoustontx.com, cedarroofingtx.com) must be Has Own Website, not Social Link Only."""

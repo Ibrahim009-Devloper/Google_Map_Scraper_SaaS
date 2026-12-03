@@ -1436,6 +1436,7 @@ def enrich_single_lead(
             return lead
 
         if not html_home:
+            lead.website_status = "Dead / Unreachable Website"
             return lead
 
         soup_home = BeautifulSoup(html_home, "lxml")
