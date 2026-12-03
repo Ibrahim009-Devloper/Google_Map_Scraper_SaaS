@@ -231,7 +231,9 @@ def filter_lead(
         retail_opt_in_words = ("store", "supply", "supplies", "shop", "wholesale", "merchant", "hardware", "appliance", "parts")
         if any(w in prompt_low for w in service_trade_words) and not any(w in prompt_low for w in retail_opt_in_words):
             excluded_supply_cats = {
-                "plumbing supply store", "electrical supply store", "roofing supply store",
+                "plumbing supply store", "plumbers' merchant", "plumbers merchant",
+                "builders' merchant", "builders merchant",
+                "electrical supply store", "roofing supply store",
                 "hardware store", "home improvement store", "building materials store",
                 "appliance repair service", "appliance store", "department store",
             }
