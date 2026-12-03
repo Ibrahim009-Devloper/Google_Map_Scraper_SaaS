@@ -396,6 +396,42 @@ def test_is_lead_category_relevant_handles_typos_and_low_rating():
     assert filter_lead(high_rated, plan, anchor_locations=anchors) is False
 
 
+def test_filter_lead_allows_any_niche_like_electrolyte_gummy():
+    """Custom niches (e.g. electrolyte gummy) must not be blocked by category allowlist."""
+    from agent.pipeline import filter_lead
+    from agent.schemas import ActionPlan, SubLocation, LeadItem
+
+    anchors = [SubLocation(area_name="London, UK", lat=51.5074, lon=-0.1278, radius=4000.0)]
+    plan = ActionPlan(
+        user_prompt="Find electrolyte gummy business in the UK",
+        keywords=["electrolyte gummy business"],
+        sub_locations=anchors,
+        country_code="gb",
+    )
+    supp_store = LeadItem(
+        place_id="p_gummy",
+        name="HydraGummy UK Ltd",
+        category="Vitamin & supplements store",
+        phone="+44 20 7946 0958",
+        website_status="Has Own Website",
+        website_url="https://hydragummy.co.uk",
+        lat=51.51,
+        lon=-0.12,
+    )
+    atm_pin = LeadItem(
+        place_id="p_atm",
+        name="Cashpoint ATM",
+        category="ATM",
+        phone="+44 20 7946 0001",
+        website_status="No Website",
+        lat=51.51,
+        lon=-0.12,
+    )
+    assert filter_lead(supp_store, plan, anchor_locations=anchors) is True
+    assert filter_lead(atm_pin, plan, anchor_locations=anchors) is False
+
+
+
 
 
 

@@ -212,9 +212,17 @@ def filter_lead(
         if lead.reviews_count > filters.max_reviews:
             return False
 
-    # 5. Category Relevancy Filter (Filter out irrelevant business categories)
-    if plan.keywords and lead.category:
-        if not is_lead_category_relevant(lead.category, plan.keywords, plan.user_prompt):
+    # 5. Universal Non-Business Junk Category Blocklist (replaces brittle keyword allowlist
+    # so any niche like "electrolyte gummy business" passes without needing manual category rules)
+    if lead.category:
+        cat_low = lead.category.strip().lower()
+        prompt_low = (plan.user_prompt or "").lower()
+        junk_cats = {
+            "atm", "bus stop", "bus station", "train station", "subway station",
+            "metro station", "parking lot", "parking garage", "public bathroom",
+            "public restroom", "post box", "mailbox", "cemetery", "landmark",
+        }
+        if cat_low in junk_cats and cat_low not in prompt_low:
             return False
 
     return True
