@@ -262,11 +262,16 @@ def _get_cloud_client():
         if _cloud_client is None:
             from supabase import create_client
             from supabase.lib.client_options import SyncClientOptions
+            import httpx
 
+            http_client = httpx.Client(http2=False, timeout=10.0)
             _cloud_client = create_client(
                 SUPABASE_URL,
                 SUPABASE_KEY,
-                options=SyncClientOptions(postgrest_client_timeout=6),
+                options=SyncClientOptions(
+                    postgrest_client_timeout=6,
+                    httpx_client=http_client,
+                ),
             )
     return _cloud_client
 
