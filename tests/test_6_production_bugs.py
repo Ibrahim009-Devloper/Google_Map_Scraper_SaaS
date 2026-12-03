@@ -431,6 +431,54 @@ def test_filter_lead_allows_any_niche_like_electrolyte_gummy():
     assert filter_lead(atm_pin, plan, anchor_locations=anchors) is False
 
 
+def test_filter_lead_excludes_supply_stores_for_plumber_service_search():
+    """Service searches like 'plumbers in Leeds' should drop 'Plumbing supply store' and 'Appliance repair service'."""
+    from agent.pipeline import filter_lead
+    from agent.schemas import ActionPlan, SubLocation, LeadItem
+
+    anchors = [SubLocation(area_name="Leeds, UK", lat=53.8008, lon=-1.5491, radius=4000.0)]
+    plan = ActionPlan(
+        user_prompt="plumbers in Leeds, UK",
+        keywords=["Plumber"],
+        sub_locations=anchors,
+        country_code="gb",
+    )
+    real_plumber = LeadItem(
+        place_id="p_plum1",
+        name="Leeds Emergency Plumbers",
+        category="Plumber",
+        phone="+44 113 496 0001",
+        website_status="Has Own Website",
+        website_url="https://leedsplumbers.co.uk",
+        lat=53.80,
+        lon=-1.55,
+    )
+    supply_store = LeadItem(
+        place_id="p_sup1",
+        name="City Plumbing Supplies",
+        category="Plumbing supply store",
+        phone="+44 113 496 0002",
+        website_status="Has Own Website",
+        website_url="https://cityplumbing.co.uk",
+        lat=53.80,
+        lon=-1.55,
+    )
+    appliance = LeadItem(
+        place_id="p_app1",
+        name="Leeds Appliance Repair",
+        category="Appliance repair service",
+        phone="+44 113 496 0003",
+        website_status="Has Own Website",
+        website_url="https://appliance.co.uk",
+        lat=53.80,
+        lon=-1.55,
+    )
+    assert filter_lead(real_plumber, plan, anchor_locations=anchors) is True
+    assert filter_lead(supply_store, plan, anchor_locations=anchors) is False
+    assert filter_lead(appliance, plan, anchor_locations=anchors) is False
+
+
+
 
 
 

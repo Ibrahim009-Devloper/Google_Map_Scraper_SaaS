@@ -25,7 +25,7 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 # Database & Quota Settings
 TEMP_DB_PATH = DATA_DIR / "temp_cache.db"
 STORE_LEADS_IN_SUPABASE = os.getenv("STORE_LEADS_IN_SUPABASE", "false").lower().strip() == "true"
-ANONYMOUS_LEAD_LIMIT = int(os.getenv("ANONYMOUS_LEAD_LIMIT", "200"))
+ANONYMOUS_LEAD_LIMIT = int(os.getenv("ANONYMOUS_LEAD_LIMIT", "25"))
 ANONYMOUS_JOB_LIMIT = int(os.getenv("ANONYMOUS_JOB_LIMIT", "1000000"))
 
 # Outbound proxy pool (Webshare). Never log these values; proxy_manager only

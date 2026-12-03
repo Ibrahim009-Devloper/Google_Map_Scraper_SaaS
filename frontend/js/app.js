@@ -310,7 +310,7 @@ async function fetchGuestQuota() {
     const { ok, data } = await apiJson("/api/quota");
     if (!ok || !data || authToken) return;
     const used = Number(data.used ?? data.total_leads_scraped ?? 0);
-    const limit = Number(data.limit || 200);
+    const limit = Number(data.limit || 25);
     const remaining = Math.max(0, limit - used);
     els.quota.textContent = data.is_limit_reached ? "Free limit reached" : `${remaining} free leads left`;
     els.quota.title = `Guest access — no sign-in needed. ${remaining} of ${limit} free leads remaining.`;
@@ -1035,6 +1035,33 @@ function addLead(lead) {
   renderPage();
 }
 
+function formatSocialBadges(socials) {
+  if (!socials || typeof socials !== "object") return `<span class="text-slate-400">—</span>`;
+  const defs = [
+    ["facebook", "FB", "bg-blue-50 text-blue-700 border-blue-200"],
+    ["instagram", "IG", "bg-pink-50 text-pink-700 border-pink-200"],
+    ["linkedin", "LI", "bg-sky-50 text-sky-700 border-sky-200"],
+    ["whatsapp", "WA", "bg-emerald-50 text-emerald-700 border-emerald-200"]
+  ];
+  const links = [];
+  for (const [key, label, cls] of defs) {
+    const safe = safeWebsiteUrl(socials[key]);
+    if (safe) {
+      links.push(`<a href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer" class="inline-block px-1.5 py-0.5 rounded border text-[10px] font-bold hover:opacity-80 ${cls}">${label}</a>`);
+    }
+  }
+  return links.length ? `<div class="flex items-center gap-1">${links.join("")}</div>` : `<span class="text-slate-400">—</span>`;
+}
+
+function firstSocialLink(socials) {
+  if (!socials || typeof socials !== "object") return null;
+  for (const k of ["facebook", "instagram", "linkedin", "whatsapp"]) {
+    const safe = safeWebsiteUrl(socials[k]);
+    if (safe) return { label: k.charAt(0).toUpperCase() + k.slice(1), url: safe };
+  }
+  return null;
+}
+
 function renderPage() {
   if (!els.tbody) return;
   els.tbody.innerHTML = "";
@@ -1042,6 +1069,16 @@ function renderPage() {
   const pageLeads = allLeads.slice(start, start + PAGE_SIZE);
   for (const lead of pageLeads) {
     const website = safeWebsiteUrl(lead.website_url);
+    const socialOnly = !website && lead.website_status === "Social Link Only" ? firstSocialLink(lead.social_links) : null;
+    const websiteHtml = website
+      ? `<a href="${escapeHtml(website)}" target="_blank" rel="noopener noreferrer" class="hover:underline">${escapeHtml(cleanDomain(website))}</a>`
+      : socialOnly
+        ? `<a href="${escapeHtml(socialOnly.url)}" target="_blank" rel="noopener noreferrer" class="text-indigo-700 hover:underline">${escapeHtml(socialOnly.label)} (Social)</a>`
+        : `<span class="text-slate-400">${escapeHtml(lead.website_status === "No Website" ? "No Website (Maps)" : (lead.website_status || "—"))}</span>`;
+    const socialsHtml = formatSocialBadges(lead.social_links);
+    const cmsHtml = lead.cms_tech
+      ? `<span class="inline-block px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-semibold">${escapeHtml(lead.cms_tech)}</span>`
+      : `<span class="text-slate-400">—</span>`;
     const addrText = lead.address || lead.neighborhood || "—";
     const ratingText = lead.rating != null
       ? `${lead.rating}★${lead.reviews_count ? ` (${lead.reviews_count})` : ""}`
@@ -1053,7 +1090,9 @@ function renderPage() {
       <td class="px-3 py-2 text-slate-600 whitespace-nowrap max-w-[140px] truncate" title="${escapeHtml(lead.category || "")}">${escapeHtml(lead.category || "")}</td>
       <td class="px-3 py-2 text-slate-600 whitespace-nowrap">${escapeHtml(lead.phone || "")}</td>
       <td class="px-3 py-2 text-slate-600 whitespace-nowrap max-w-[200px] truncate" title="${escapeHtml(addrText)}">${escapeHtml(addrText)}</td>
-      <td class="px-3 py-2 text-blue-700 whitespace-nowrap max-w-[160px] truncate">${website ? `<a href="${escapeHtml(website)}" target="_blank" rel="noopener noreferrer" class="hover:underline">${escapeHtml(cleanDomain(website))}</a>` : escapeHtml(lead.website_status || "")}</td>
+      <td class="px-3 py-2 text-blue-700 whitespace-nowrap max-w-[160px] truncate">${websiteHtml}</td>
+      <td class="px-3 py-2 whitespace-nowrap">${socialsHtml}</td>
+      <td class="px-3 py-2 whitespace-nowrap">${cmsHtml}</td>
       <td class="px-3 py-2 text-slate-600 whitespace-nowrap max-w-[220px] truncate">${escapeHtml((lead.emails || []).join(", "))}</td>
       <td class="px-3 py-2 text-slate-600 whitespace-nowrap">${escapeHtml(ratingText)}</td>
     `;
@@ -1249,6 +1288,46 @@ function openInfoModal(kind) {
         </div>
       ` : ""}
     `;
+  } else if (kind === "pricing") {
+    titleEl.textContent = "Plans & Licensing";
+    bodyEl.innerHTML = `
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <div class="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+          <p class="font-bold text-slate-900 text-sm">Free Trial (Guest)</p>
+          <p class="text-slate-600">Test the tool right away with no sign-in required.</p>
+          <ul class="space-y-1 text-slate-700">
+            <li>✓ Up to 25 free trial leads</li>
+            <li>✓ Live preview &amp; CSV/JSON/XLSX export</li>
+            <li>✓ Website &amp; public email finder</li>
+          </ul>
+        </div>
+        <div class="rounded-2xl border border-blue-200 bg-blue-50/70 p-4 space-y-2">
+          <p class="font-bold text-blue-900 text-sm">Pro / One-Off License</p>
+          <p class="text-blue-800">Built for agencies &amp; B2B outreach teams.</p>
+          <ul class="space-y-1 text-blue-900">
+            <li>✓ 500 – 5,000+ leads per day</li>
+            <li>✓ Deep website email, socials &amp; CMS</li>
+            <li>✓ Full saved search history &amp; priority workers</li>
+          </ul>
+        </div>
+      </div>
+      <p class="text-xs text-slate-500">Create an account or contact us for instant license activation.</p>
+    `;
+  } else if (kind === "privacy") {
+    titleEl.textContent = "Privacy Policy & UK GDPR Notice";
+    bodyEl.innerHTML = `
+      <p class="text-xs text-slate-600 leading-relaxed">LeadPulse Harvester collects only publicly listed business contact information from Google Maps and public business websites.</p>
+      <div class="rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-900 leading-relaxed">
+        <strong>UK GDPR &amp; Sole Trader Notice:</strong> Some sole traders publish personal-format emails (such as Gmail or Hotmail) on their public business listings. Under UK GDPR, these may constitute personal data. Users are responsible as data controllers for ensuring lawful basis (e.g. B2B legitimate interest), providing an opt-out on outreach, and honoring removal requests.
+      </div>
+      <p class="text-xs text-slate-600 leading-relaxed">Account emails and search history are stored securely for your workspace only and are cleared from your browser immediately when you sign out.</p>
+    `;
+  } else if (kind === "terms") {
+    titleEl.textContent = "Terms of Service";
+    bodyEl.innerHTML = `
+      <p class="text-xs text-slate-600 leading-relaxed">By using LeadPulse Harvester, you agree to use exported business data responsibly for lawful B2B research and outreach in compliance with applicable data protection and anti-spam laws (including UK GDPR, PECR, and CAN-SPAM).</p>
+      <p class="text-xs text-slate-600 leading-relaxed">Email addresses shown are public emails discovered on business websites and are not SMTP bounce-verified.</p>
+    `;
   } else if (kind === "about") {
     titleEl.textContent = cfg.about_page_title || "About";
     const paras = String(cfg.about_page_body || "").split(/\n+/).map(s => s.trim()).filter(Boolean);
@@ -1299,11 +1378,17 @@ checkHealth();
 loadSiteContent();
 fetchGuestQuota();
 refreshAuthStatus().finally(() => loadSearchHistory());
+const footerPricingBtn = document.getElementById("footerPricingBtn");
 const footerAboutBtn = document.getElementById("footerAboutBtn");
+const footerPrivacyBtn = document.getElementById("footerPrivacyBtn");
+const footerTermsBtn = document.getElementById("footerTermsBtn");
 const footerContactBtn = document.getElementById("footerContactBtn");
 const infoModalCloseBtn = document.getElementById("infoModalCloseBtn");
 const infoModal = document.getElementById("infoModal");
+if (footerPricingBtn) footerPricingBtn.addEventListener("click", () => openInfoModal("pricing"));
 if (footerAboutBtn) footerAboutBtn.addEventListener("click", () => openInfoModal("about"));
+if (footerPrivacyBtn) footerPrivacyBtn.addEventListener("click", () => openInfoModal("privacy"));
+if (footerTermsBtn) footerTermsBtn.addEventListener("click", () => openInfoModal("terms"));
 if (footerContactBtn) footerContactBtn.addEventListener("click", () => openInfoModal("contact"));
 if (infoModalCloseBtn) infoModalCloseBtn.addEventListener("click", closeInfoModal);
 if (infoModal) infoModal.addEventListener("click", (e) => { if (e.target === infoModal) closeInfoModal(); });

@@ -225,6 +225,19 @@ def filter_lead(
         if cat_low in junk_cats and cat_low not in prompt_low:
             return False
 
+        # For trade/service searches (e.g. plumbers, electricians, roofers), exclude retail supply
+        # stores and unrelated appliance repair shops unless the user explicitly asked for them.
+        service_trade_words = ("plumber", "plumbing", "electrician", "roofer", "roofing", "hvac", "locksmith", "carpenter", "painter")
+        retail_opt_in_words = ("store", "supply", "supplies", "shop", "wholesale", "merchant", "hardware", "appliance", "parts")
+        if any(w in prompt_low for w in service_trade_words) and not any(w in prompt_low for w in retail_opt_in_words):
+            excluded_supply_cats = {
+                "plumbing supply store", "electrical supply store", "roofing supply store",
+                "hardware store", "home improvement store", "building materials store",
+                "appliance repair service", "appliance store", "department store",
+            }
+            if cat_low in excluded_supply_cats:
+                return False
+
     return True
 
 

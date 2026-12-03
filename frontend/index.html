@@ -81,7 +81,7 @@
           About This Tool
         </a>
         <span id="healthBadge" class="hidden sm:inline-flex px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">Checking...</span>
-        <span id="quotaBadge" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">200 lead free</span>
+        <span id="quotaBadge" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">25 lead free</span>
         <div id="authControls" class="flex items-center gap-2">
           <button id="signInBtn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:border-blue-300 hover:text-blue-700 transition-colors duration-200 cursor-pointer">Sign In</button>
           <button id="signUpBtn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 shadow-sm transition-colors duration-200 cursor-pointer">Create Account</button>
@@ -134,8 +134,8 @@
 
         <div class="flex items-center justify-between rounded-xl border border-blue-100 bg-white px-3 py-2.5">
           <div>
-            <p class="text-sm font-semibold text-slate-800">Must Have Email</p>
-            <p class="text-xs text-slate-500">Only leads with verified email</p>
+            <p class="text-sm font-semibold text-slate-800">Must Have Public Email</p>
+            <p class="text-xs text-slate-500">Only leads with public email found</p>
           </div>
           <input id="mustEmailToggle" type="checkbox" class="w-5 h-5 accent-blue-700" />
         </div>
@@ -145,7 +145,7 @@
           <button id="stopBtn" class="rounded-2xl bg-gradient-to-r from-rose-500 to-red-600 text-white font-bold py-3.5 shadow-soft hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 transition-all disabled:opacity-40 disabled:cursor-not-allowed" disabled>Stop</button>
         </div>
         <p id="guestAccessNote" class="text-center text-xs leading-relaxed text-slate-500">
-          <span class="font-semibold text-emerald-700">No sign-in needed</span> for up to 200 free leads. Sign in only when you need more.
+          <span class="font-semibold text-emerald-700">No sign-in needed</span> for up to 25 free trial leads. Sign in or upgrade for larger lists.
         </p>
 
         <div class="rounded-xl bg-slate-900 text-slate-100 p-3">
@@ -207,7 +207,9 @@
                 <th class="text-left px-3 py-2 font-semibold text-xs uppercase tracking-wider">Phone</th>
                 <th class="text-left px-3 py-2 font-semibold text-xs uppercase tracking-wider">Address</th>
                 <th class="text-left px-3 py-2 font-semibold text-xs uppercase tracking-wider">Website</th>
-                <th class="text-left px-3 py-2 font-semibold text-xs uppercase tracking-wider">Emails</th>
+                <th class="text-left px-3 py-2 font-semibold text-xs uppercase tracking-wider">Socials</th>
+                <th class="text-left px-3 py-2 font-semibold text-xs uppercase tracking-wider">CMS</th>
+                <th class="text-left px-3 py-2 font-semibold text-xs uppercase tracking-wider">Public Emails</th>
                 <th class="text-left px-3 py-2 font-semibold text-xs uppercase tracking-wider">Rating</th>
               </tr>
             </thead>
@@ -247,8 +249,11 @@
   <footer id="siteFooter" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-8 pt-2">
     <div class="glass rounded-2xl border border-blue-100 px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
       <p id="footerTagline" class="font-medium text-slate-600 text-center sm:text-left">LeadPulse Harvester — Fast, accurate local business leads in plain English.</p>
-      <div class="flex items-center gap-4 shrink-0">
+      <div class="flex flex-wrap items-center justify-center gap-4 shrink-0">
+        <button id="footerPricingBtn" type="button" class="font-semibold text-blue-700 hover:underline cursor-pointer">Pricing</button>
         <button id="footerAboutBtn" type="button" class="font-semibold text-blue-700 hover:underline cursor-pointer">About</button>
+        <button id="footerPrivacyBtn" type="button" class="font-semibold text-blue-700 hover:underline cursor-pointer">Privacy &amp; GDPR</button>
+        <button id="footerTermsBtn" type="button" class="font-semibold text-blue-700 hover:underline cursor-pointer">Terms</button>
         <button id="footerContactBtn" type="button" class="font-semibold text-blue-700 hover:underline cursor-pointer">Contact Us</button>
         <span class="text-slate-400">&copy; <span id="footerYear">2026</span> LeadPulse</span>
       </div>

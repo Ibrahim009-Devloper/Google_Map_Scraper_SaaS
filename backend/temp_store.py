@@ -1856,8 +1856,8 @@ DEFAULT_SITE_CONTENT: Dict[str, Any] = {
     "about_tool_features": (
         "Plain-English Search — Type what you need naturally, no filters or code required\n"
         "Low Rating & Low Review Finder — Just write \"rating below 4.0\" or \"under 20 reviews\" to find businesses that need help\n"
-        "Email & Social Finder — Checks business websites for public emails, Facebook, Instagram & LinkedIn\n"
-        "Website Status Filter — Find businesses without a website, or only those with their own website\n"
+        "Public Email & Social Finder — Checks business websites for public emails, Facebook, Instagram & LinkedIn\n"
+        "Website Status & CMS Detection — See if a business has no website, social only, or runs WordPress/Shopify/Wix\n"
         "One-Click Export — Download clean CSV, JSON, or Excel (XLSX) spreadsheets anytime\n"
         "Saved Search History — View or re-download your past lead searches directly from the dashboard"
     ),
