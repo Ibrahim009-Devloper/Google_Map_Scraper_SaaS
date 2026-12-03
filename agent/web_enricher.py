@@ -779,8 +779,12 @@ def extract_emails_from_page(soup: BeautifulSoup, raw_html: str) -> Set[str]:
             if is_valid_email(cleaned):
                 found.add(cleaned)
 
-    # 9. Visible soup text (clean scripts/styles, fast deobfuscate, then regex)
-    soup_text = " ".join([t.strip() for t in soup.find_all(string=True) if t.parent.name not in ("script", "style", "svg", "noscript") and t.strip()])
+    # 9. Visible soup text (clean scripts/styles/HTML comments, fast deobfuscate, then regex)
+    from bs4 import Comment
+    soup_text = " ".join([
+        t.strip() for t in soup.find_all(string=True)
+        if not isinstance(t, Comment) and t.parent.name not in ("script", "style", "svg", "noscript") and t.strip()
+    ])
     if soup_text:
         deob_text = deobfuscate_text(soup_text[:50000])
         for match in EMAIL_REGEX.findall(deob_text):
