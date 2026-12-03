@@ -478,6 +478,51 @@ def test_filter_lead_excludes_supply_stores_for_plumber_service_search():
     assert filter_lead(appliance, plan, anchor_locations=anchors) is False
 
 
+def test_gpl_comment_and_tidakada_email_rejected():
+    """GPL/license author emails (like m@tidakada.com) and HTML/JS comments must be rejected."""
+    from agent.web_enricher import is_valid_email, extract_emails_from_page
+    from bs4 import BeautifulSoup
+
+    assert is_valid_email("m@tidakada.com") is False
+    html = """
+    <html><body>
+      <!-- GPL License: author@someplugin.org -->
+      <script>/* Copyright 2024 dev@themeauthor.org */</script>
+      <a href="mailto:hello@justforyouplumbing.com">Email us</a>
+    </body></html>
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    found = extract_emails_from_page(soup, raw_html=html)
+    assert "hello@justforyouplumbing.com" in found
+    assert "author@someplugin.org" not in found
+    assert "dev@themeauthor.org" not in found
+
+
+def test_llama_groomers_nome_rejects_pet_groomers():
+    """'Llama groomers in Nome' must not return generic dog/pet groomers."""
+    from agent.pipeline import filter_lead
+    from agent.schemas import ActionPlan, SubLocation, LeadItem
+
+    anchors = [SubLocation(area_name="Nome, AK", lat=64.5011, lon=-165.4064, radius=4000.0)]
+    plan = ActionPlan(
+        user_prompt="Llama groomers in Nome",
+        keywords=["Llama groomer"],
+        sub_locations=anchors,
+        country_code="us",
+    )
+    pet_groomer = LeadItem(
+        place_id="p_pet1",
+        name="Arctic Paws Pet Grooming",
+        category="Pet groomer",
+        phone="+1 907-555-0199",
+        website_status="No Website",
+        lat=64.50,
+        lon=-165.40,
+    )
+    assert filter_lead(pet_groomer, plan, anchor_locations=anchors) is False
+
+
+
 def test_tx_com_domains_not_misclassified_as_x_com():
     """Domains ending in tx.com (bestroofinghoustontx.com, cedarroofingtx.com) must be Has Own Website, not Social Link Only."""
     from agent.gmaps_parser import classify_website

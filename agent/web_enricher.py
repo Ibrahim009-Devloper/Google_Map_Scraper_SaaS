@@ -103,7 +103,9 @@ BLACKLISTED_SOCIAL_PATTERNS = (
 # Strict email domain/prefix blacklist (builders, agencies, template defaults)
 BLACKLISTED_EMAIL_DOMAINS = {
     "wix.com", "ndiscovered.com", "hibu.com", "godaddy.com", "squarespace.com",
-    "sentry.io", "example.com", "domain.com", "email.com", "yoursite.com"
+    "sentry.io", "example.com", "domain.com", "email.com", "yoursite.com",
+    "tidakada.com", "gnu.org", "fsf.org", "wordpress.org", "woocommerce.com",
+    "elementor.com", "yoast.com", "w3.org", "schema.org",
 }
 
 TECHNICAL_LOCAL_KEYWORDS = re.compile(
@@ -770,6 +772,8 @@ def extract_emails_from_page(soup: BeautifulSoup, raw_html: str) -> Set[str]:
             flags=re.I,
         )
         sanitized_html = re.sub(r"data:[a-z0-9/+.-]+;base64,[a-z0-9+/=]+", " ", sanitized_html, flags=re.I)
+        sanitized_html = re.sub(r"<!--[\s\S]*?-->", " ", sanitized_html)
+        sanitized_html = re.sub(r"/\*[\s\S]*?\*/", " ", sanitized_html)
         for match in EMAIL_REGEX.findall(sanitized_html):
             cleaned = match.strip().strip(".,;:\"'()[]<>{} \t\r\n").lower()
             if is_valid_email(cleaned):
@@ -1246,7 +1250,23 @@ def _fetch_with_safe_redirects(
     return response
 
 
-def fetch_html(url: str, timeout: float = 3.5) -> Optional[str]:
+def _is_bot_challenge_html(html: str) -> bool:
+    if not html or len(html) > 45000:
+        return False
+    low = html.lower()
+    return any(
+        sig in low
+        for sig in (
+            "<title>one moment, please...</title>",
+            "<title>just a moment...</title>",
+            "cf-browser-verification",
+            "checking your browser before accessing",
+            "enable javascript and cookies to continue",
+        )
+    )
+
+
+def fetch_html(url: str, timeout: float = 5.0) -> Optional[str]:
     """
     Fetches HTML content with curl_cffi using chrome124 TLS fingerprint.
     Enforces SSRF guard (is_safe_public_url) on initial URL and every redirect hop (up to 4).
@@ -1282,6 +1302,8 @@ def fetch_html(url: str, timeout: float = 3.5) -> Optional[str]:
 
         status = getattr(response, "status_code", None)
         if status == 200 and response.text:
+            if _is_bot_challenge_html(response.text):
+                continue
             proxy_manager.mark_success(endpoint)
             return response.text
         if status in (429, 403, 503):
@@ -1293,6 +1315,16 @@ def fetch_html(url: str, timeout: float = 3.5) -> Optional[str]:
                 )
             continue
         break
+
+    # Direct curl_cffi attempt if proxies hit bot-challenge or failed
+    if proxy_manager.count:
+        try:
+            direct_resp = _fetch_with_safe_redirects(clean_url, timeout=timeout, proxy_kwargs={})
+            if direct_resp is not None and getattr(direct_resp, "status_code", None) == 200 and direct_resp.text:
+                if not _is_bot_challenge_html(direct_resp.text):
+                    return direct_resp.text
+        except Exception:
+            pass
 
     # 2. Secondary fallback: Python urllib with legacy server connect & Chrome UA (bypasses HTTP/2 stream resets)
     try:

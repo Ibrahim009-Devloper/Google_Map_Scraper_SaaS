@@ -267,6 +267,18 @@ def filter_lead(
             if not any(t in prompt_low for t in cat_tokens):
                 return False
 
+    # Specific uncommon niche nouns (e.g. llama, yacht, helicopter) must appear in name/category/website
+    specific_niche_nouns = (
+        "llama", "alpaca", "yacht", "sailboat", "helicopter", "ostrich",
+        "falcon", "peacock", "camel", "reptile", "ferret",
+    )
+    prompt_low_full = (plan.user_prompt or "").lower()
+    matched_nouns = [n for n in specific_niche_nouns if re.search(rf"\b{n}s?\b", prompt_low_full)]
+    if matched_nouns:
+        haystack = f"{lead.name or ''} {lead.category or ''} {lead.website_url or ''}".lower()
+        if not any(n in haystack for n in matched_nouns):
+            return False
+
     return True
 
 
@@ -518,20 +530,25 @@ def _run_pipeline_impl(
     )
 
     pending_db_leads: List[LeadItem] = []
+    quota_credited = 0
 
     def flush_pending_db_leads() -> None:
-        nonlocal pending_db_leads
+        nonlocal pending_db_leads, quota_credited
         with state_lock:
             if not pending_db_leads or not job_id:
                 return
             batch_to_save = pending_db_leads
             pending_db_leads = []
             leads_count_snapshot = len(filtered_leads)
+            target_cap = effective_limit if effective_limit else leads_count_snapshot
+            credited_target = min(leads_count_snapshot, target_cap)
+            quota_delta = max(0, credited_target - quota_credited)
+            quota_credited += quota_delta
         # Perform SQLite I/O outside state_lock so parallel workers never block each other
         save_temp_leads_batch_sync(job_id, batch_to_save)
         update_job_sync(job_id, leads_count=leads_count_snapshot)
-        if session_owner and not is_authenticated:
-            increment_anonymous_quota_sync(session_owner, len(batch_to_save))
+        if session_owner and not is_authenticated and quota_delta > 0:
+            increment_anonymous_quota_sync(session_owner, quota_delta)
 
     # Helper: Clean, filter, commit in batches to SQLite, and stream live to user
     def save_and_stream_lead(lead: LeadItem) -> bool:
@@ -794,7 +811,7 @@ def _run_pipeline_impl(
             if enrichable and not (stop_event and stop_event.is_set()):
                 print(f"    -> [Website Scraper] Deep scraping {len(enrichable)} websites for verified emails & contact info...", flush=True)
                 if job_id:
-                    update_job_sync(job_id, current_area=f"Deep scraping {len(enrichable)} websites for emails & contact info...")
+                    update_job_sync(job_id, current_area=f"{sub_loc.area_name} — Deep scraping {len(enrichable)} websites...")
 
                 enrich_leads_concurrently(
                     enrichable,

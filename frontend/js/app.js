@@ -246,10 +246,8 @@ function closeCelebration() {
 function updateStartButton() {
   if (!els.start) return;
   const waitingForApproval = Boolean(authToken) && !isApproved;
-  els.start.disabled = isScraping || waitingForApproval;
-  els.start.title = waitingForApproval
-    ? "Waiting for admin approval"
-    : (isScraping ? "A scraping job is running" : "");
+  els.start.disabled = waitingForApproval;
+  els.start.title = waitingForApproval ? "Waiting for admin approval" : "";
 }
 
 function setScrapingState(running) {
@@ -696,6 +694,10 @@ async function startScraping() {
   if (eventSource) {
     eventSource.close();
     eventSource = null;
+  }
+  if (isScraping && currentJobId) {
+    await stopScraping();
+    await new Promise(r => setTimeout(r, 350));
   }
   if (els.tbody) els.tbody.innerHTML = "";
   if (els.empty) els.empty.textContent = "Scraping in progress... Waiting for matching leads.";
