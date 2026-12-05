@@ -568,6 +568,32 @@ def test_website_verifier_helpers_and_10_worker_discovery(monkeypatch):
     assert out[1].website_status == "No Website"
 
 
+def test_new_user_auto_approved_with_1000_limit_and_admin_can_edit():
+    """New accounts must be auto-approved with 1000 daily_limit, editable from Admin CRM."""
+    import uuid
+    from backend import user_store, security
+
+    user_store.init_db()
+    email = f"auto_{uuid.uuid4().hex[:8]}@example.com"
+    uid = user_store.create_user("Auto User", email, "Secret123!")
+    assert uid
+    u = user_store.get_user(email)
+    assert u is not None
+    assert bool(u["approved"]) is True
+    assert int(u["daily_limit"]) == 1000
+
+    tok = security.issue_admin_token()
+    client = TestClient(app)
+    r = client.post(
+        "/api/admin/users/set-limit",
+        headers={"Authorization": f"Bearer {tok}"},
+        json={"email": email, "daily_limit": 2500},
+    )
+    assert r.status_code == 200
+    assert int(user_store.get_user(email)["daily_limit"]) == 2500
+
+
+
 
 
 

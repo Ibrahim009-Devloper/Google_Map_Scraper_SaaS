@@ -205,7 +205,7 @@ def get_local_user(token: str) -> Optional[Dict[str, Any]]:
         "is_verified": True,
         "email_verified": True,
         "approved": bool(user.get("approved")),
-        "daily_limit": int(user.get("daily_limit") or 200),
+        "daily_limit": int(user.get("daily_limit") or 1000),
     }
 
 
@@ -380,7 +380,7 @@ def verify_auth_token(token: str, supabase_client: Optional[Any] = None) -> Dict
         "plan": plan_details,
         "provider": provider,
         "approved": bool((local_user or {}).get("approved")),
-        "daily_limit": int((local_user or {}).get("daily_limit") or 200),
+        "daily_limit": int((local_user or {}).get("daily_limit") or 1000),
     }
 
 

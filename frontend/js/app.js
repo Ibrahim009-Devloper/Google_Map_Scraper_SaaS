@@ -487,7 +487,7 @@ function setLoginMode(mode) {
   if (authEls.title) authEls.title.textContent = isRegister ? "Create your account" : "Welcome back";
   if (authEls.subtitle) {
     authEls.subtitle.textContent = isRegister
-      ? "Free account — admin approval unlocks scraping"
+      ? "Free account — instant access with 1,000 leads/day"
       : "Sign in to continue to your dashboard";
   }
   if (authEls.submitLabel) authEls.submitLabel.textContent = isRegister ? "Create Account" : "Sign In";
