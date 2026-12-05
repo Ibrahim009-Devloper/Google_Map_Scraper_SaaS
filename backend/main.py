@@ -536,7 +536,7 @@ async def login_user(payload: LoginRequest):
             "email": clean_email,
             "name": user.get("full_name") or clean_email.split("@")[0],
             "approved": bool(user.get("approved")),
-            "daily_limit": int(user.get("daily_limit") or 200),
+            "daily_limit": int(user.get("daily_limit") or 1000),
         },
     }
 

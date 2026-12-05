@@ -584,8 +584,8 @@ def test_new_user_auto_approved_with_1000_limit_and_admin_can_edit():
 
     tok = security.issue_admin_token()
     client = TestClient(app)
-    r = client.post(
-        "/api/admin/users/set-limit",
+    r = client.patch(
+        f"/api/admin/users/{uid}",
         headers={"Authorization": f"Bearer {tok}"},
         json={"email": email, "daily_limit": 2500},
     )
