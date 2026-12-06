@@ -92,6 +92,8 @@ def audit_single_business(
     cached_html: Optional[str] = None,
     elapsed_seconds: Optional[float] = None,
     use_cache: bool = True,
+    run_pagespeed: Optional[bool] = None,
+    run_open_pagerank: Optional[bool] = None,
 ) -> SEOReport:
     """
     Audits a single business website safely with full exception isolation.
@@ -102,10 +104,13 @@ def audit_single_business(
     if not url:
         return build_no_website_report(business)
 
+    should_pagespeed = bool(business.run_pagespeed if run_pagespeed is None else run_pagespeed)
+    should_open_pagerank = bool(business.run_open_pagerank if run_open_pagerank is None else run_open_pagerank)
+
     root_domain = extract_root_domain(url)
 
-    # 1. Check Root Domain Cache
-    if use_cache and root_domain:
+    # 1. Check Root Domain Cache (skip cache read when quota-limited opt-in APIs are requested)
+    if use_cache and root_domain and not should_pagespeed and not should_open_pagerank:
         with _cache_lock:
             cached_rep = _domain_audit_cache.get(root_domain)
         if cached_rep:
@@ -222,6 +227,27 @@ def audit_single_business(
         ssl_summary = xlsx_row.get("SSL & HTTPS Redirect Status", "")
         ttfb_summary = xlsx_row.get("Server Response (TTFB)", "")
 
+        pagespeed_dict = None
+        if should_pagespeed:
+            try:
+                from backend.seo_audit import pagespeed as ps_module
+                ps_res = ps_module.check_pagespeed(final_url_str) if hasattr(ps_module, "check_pagespeed") else ps_module.get_pagespeed_metrics(final_url_str)
+                pagespeed_dict = ps_res.model_dump() if hasattr(ps_res, "model_dump") else dict(ps_res)
+                mob_score = pagespeed_dict.get("mobile_score")
+                xlsx_row["PageSpeed Mobile Score"] = mob_score if mob_score is not None else pagespeed_dict.get("status", "Unavailable")
+            except Exception as ps_exc:
+                pagespeed_dict = {"status": "Unavailable", "details": str(ps_exc)}
+
+        opr_dict = None
+        if should_open_pagerank:
+            try:
+                from backend.seo_audit.open_pagerank import fetch_open_pagerank
+                opr_res = fetch_open_pagerank(final_url_str)
+                opr_dict = opr_res.model_dump()
+                xlsx_row["Domain PageRank"] = opr_res.page_rank_decimal if opr_res.page_rank_decimal is not None else opr_res.status
+            except Exception as opr_exc:
+                opr_dict = {"status": "Unavailable", "details": str(opr_exc)}
+
         report = SEOReport(
             url=url,
             final_url=final_url_str,
@@ -241,6 +267,8 @@ def audit_single_business(
             audited_page_type=audited_page_type,
             issues=issues,
             xlsx_row_data=xlsx_row,
+            pagespeed_data=pagespeed_dict,
+            open_pagerank_data=opr_dict,
             error_message=fetch_res.error_message,
         )
 

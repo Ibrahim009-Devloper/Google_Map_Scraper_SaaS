@@ -1392,6 +1392,8 @@ def enrich_single_lead(
     extract_social_opt: bool = True,
     detect_cms_opt: bool = True,
     audit_seo_opt: bool = False,
+    seo_run_pagespeed: bool = False,
+    seo_run_open_pagerank: bool = False,
     max_pages: int = 1,
     default_target_city: Optional[str] = None,
     stop_event: Optional[Any] = None,
@@ -1437,6 +1439,34 @@ def enrich_single_lead(
 
         if not html_home:
             lead.website_status = "Dead / Unreachable Website"
+            if audit_seo_opt and not (stop_event and stop_event.is_set()):
+                try:
+                    from backend.seo_audit.models import AuditInput
+                    from backend.seo_audit.auditor import audit_single_business
+                    audit_in = AuditInput(
+                        url=clean_url,
+                        business_name=lead.name,
+                        category=lead.category,
+                        city=lead.neighborhood or default_target_city,
+                        target_city=default_target_city,
+                        phone=lead.phone,
+                        address=lead.address,
+                        rating=lead.rating,
+                        reviews_count=lead.reviews_count,
+                        place_id=lead.place_id,
+                        run_pagespeed=seo_run_pagespeed,
+                        run_open_pagerank=seo_run_open_pagerank,
+                    )
+                    seo_rep = audit_single_business(
+                        audit_in,
+                        cached_html="",
+                        elapsed_seconds=elapsed_seconds,
+                        run_pagespeed=seo_run_pagespeed,
+                        run_open_pagerank=seo_run_open_pagerank,
+                    )
+                    lead.seo_report = seo_rep.model_dump(mode="json")
+                except Exception as seo_err:
+                    logger.warning("In-flight SEO audit failed on unreachable %s: %s", clean_url, seo_err)
             return lead
 
         soup_home = BeautifulSoup(html_home, "lxml")
@@ -1465,6 +1495,36 @@ def enrich_single_lead(
         all_emails: Set[str] = set()
         if extract_email_opt:
             all_emails.update(extract_emails_from_page(soup_home, html_home))
+
+        # In-Flight Local SEO Audit (uses already-fetched html_home; quota APIs strictly opt-in)
+        if audit_seo_opt and not (stop_event and stop_event.is_set()):
+            try:
+                from backend.seo_audit.models import AuditInput
+                from backend.seo_audit.auditor import audit_single_business
+                audit_in = AuditInput(
+                    url=clean_url,
+                    business_name=lead.name,
+                    category=lead.category,
+                    city=lead.neighborhood or default_target_city,
+                    target_city=default_target_city,
+                    phone=lead.phone,
+                    address=lead.address,
+                    rating=lead.rating,
+                    reviews_count=lead.reviews_count,
+                    place_id=lead.place_id,
+                    run_pagespeed=seo_run_pagespeed,
+                    run_open_pagerank=seo_run_open_pagerank,
+                )
+                seo_rep = audit_single_business(
+                    audit_in,
+                    cached_html=html_home,
+                    elapsed_seconds=elapsed_seconds,
+                    run_pagespeed=seo_run_pagespeed,
+                    run_open_pagerank=seo_run_open_pagerank,
+                )
+                lead.seo_report = seo_rep.model_dump(mode="json")
+            except Exception as seo_err:
+                logger.warning("In-flight SEO audit failed for %s: %s", clean_url, seo_err)
 
         # 2. Smart Early Stop: Crawl up to 5 prioritized subpages until all requested info is complete
         max_sub = max(max_pages or 5, 5) if max_pages != 0 else 0
@@ -1545,6 +1605,8 @@ def enrich_leads_concurrently(
     extract_social_opt: bool = True,
     detect_cms_opt: bool = True,
     audit_seo_opt: bool = False,
+    seo_run_pagespeed: bool = False,
+    seo_run_open_pagerank: bool = False,
     max_pages_per_site: int = 2,
     stop_event: Optional[Any] = None,
     on_lead_completed: Optional[Callable[[LeadItem], None]] = None,
@@ -1583,6 +1645,8 @@ def enrich_leads_concurrently(
                 extract_social_opt=extract_social_opt,
                 detect_cms_opt=detect_cms_opt,
                 audit_seo_opt=audit_seo_opt,
+                seo_run_pagespeed=seo_run_pagespeed,
+                seo_run_open_pagerank=seo_run_open_pagerank,
                 max_pages=max_pages_per_site,
                 default_target_city=default_target_city,
                 stop_event=stop_event,

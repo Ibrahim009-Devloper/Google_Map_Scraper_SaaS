@@ -6,9 +6,9 @@ and White-Label PDF Export Engine.
 import io
 import re
 import json
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, HTTPException, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.seo_audit.models import (
     AuditInput,
@@ -80,17 +80,112 @@ def _save_branding(branding: AgencyBranding) -> AgencyBranding:
     return branding
 
 
+def _persist_seo_report_to_temp_lead(job_id: Optional[str], place_id: Optional[str], report: SEOReport) -> bool:
+    """Persists an SEOReport onto the matching lead_json row in temp_leads."""
+    if not job_id or not place_id:
+        return False
+    try:
+        from backend.temp_store import get_sync_connection
+        with get_sync_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT lead_json FROM temp_leads WHERE job_id = ? AND place_id = ?",
+                (job_id, place_id),
+            )
+            row = cursor.fetchone()
+            if row:
+                lead_dict = json.loads(row[0])
+                lead_dict["seo_report"] = report.model_dump()
+                cursor.execute(
+                    "UPDATE temp_leads SET lead_json = ? WHERE job_id = ? AND place_id = ?",
+                    (json.dumps(lead_dict, ensure_ascii=False), job_id, place_id),
+                )
+                conn.commit()
+                return True
+    except Exception:
+        pass
+    return False
+
+
+class CompanySeoAuditRequest(BaseModel):
+    """Post-scrape single-company SEO audit request (accepts job_id+place_id or direct url)."""
+    job_id: Optional[str] = None
+    place_id: Optional[str] = None
+    url: Optional[str] = None
+    business_name: Optional[str] = None
+    category: Optional[str] = None
+    city: Optional[str] = None
+    phone: Optional[str] = None
+    address: Optional[str] = None
+    rating: Optional[float] = None
+    reviews_count: Optional[int] = None
+    # Quota-limited external APIs (strictly opt-in, default False)
+    run_pagespeed: bool = Field(default=False, description="Opt-in: Google PageSpeed Insights API")
+    run_open_pagerank: bool = Field(default=False, description="Opt-in: Open PageRank API")
+    run_ai_report: bool = Field(default=False, description="Opt-in: LLM AI Executive Report")
+
+
+class CompanySeoAuditResponse(BaseModel):
+    """Response for single-company post-scrape SEO audit."""
+    seo_report: SEOReport
+    ai_report: Optional[AIAuditReport] = None
+    persisted_to_job: bool = False
+
+
+@router.get("/seo-audit/options", summary="List available SEO checks and quota-limited opt-in flags")
+def get_seo_audit_options() -> Dict[str, Any]:
+    """Returns free unlimited HTML checks vs quota-limited API options for frontend controls."""
+    return {
+        "free_checks": [
+            "final_url_status", "ssl_redirect", "server_response_ttfb",
+            "meta_robots", "canonical_tag", "robots_sitemap",
+            "title_tag", "meta_description", "h1_status", "heading_hierarchy",
+            "word_count", "content_bloat", "image_alt", "social_og_tags",
+            "mobile_friendly", "local_keywords", "schema_markup",
+            "nap_consistency", "maps_embed", "gbp_category_alignment",
+            "ads_and_tracking", "inner_pages", "icebreaker_hook",
+        ],
+        "quota_limited_options": [
+            {
+                "key": "run_pagespeed",
+                "label": "Google PageSpeed Insights (Mobile & Desktop Core Web Vitals)",
+                "default": False,
+            },
+            {
+                "key": "run_open_pagerank",
+                "label": "Open PageRank (Domain Authority Score)",
+                "default": False,
+            },
+            {
+                "key": "run_ai_report",
+                "label": "AI Executive Summary & Action Plan (LLM Quota)",
+                "default": False,
+            },
+        ],
+        "excluded": ["google_search_console_keyword_research"],
+    }
+
+
 @router.post("/seo-audit", response_model=SEOReport, summary="Audit a single business website")
 def seo_audit_endpoint(payload: AuditInput) -> SEOReport:
-    """Performs an on-demand 11-check Local SEO audit for a single business website."""
+    """Performs an on-demand Local SEO audit for a single business website."""
     if not payload.url or not payload.url.strip():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="A valid website URL is required for SEO audit.",
         )
     report = audit_single_business(payload)
+    _persist_seo_report_to_temp_lead(payload.job_id, payload.place_id, report)
+    return report
 
-    # If associated with an active scraping job, persist to temp buffer for export
+
+@router.post("/seo-audit/company", response_model=CompanySeoAuditResponse, summary="Post-scrape single-company SEO audit")
+def seo_audit_company_endpoint(payload: CompanySeoAuditRequest) -> CompanySeoAuditResponse:
+    """
+    Runs a basic SEO audit for a single scraped company (via job_id + place_id)
+    or a direct URL, with explicit opt-in flags for quota-limited APIs.
+    """
+    lead_data: Dict[str, Any] = {}
     if payload.job_id and payload.place_id:
         try:
             from backend.temp_store import get_sync_connection
@@ -102,17 +197,65 @@ def seo_audit_endpoint(payload: AuditInput) -> SEOReport:
                 )
                 row = cursor.fetchone()
                 if row:
-                    lead_dict = json.loads(row[0])
-                    lead_dict["seo_report"] = report.model_dump()
-                    cursor.execute(
-                        "UPDATE temp_leads SET lead_json = ? WHERE job_id = ? AND place_id = ?",
-                        (json.dumps(lead_dict, ensure_ascii=False), payload.job_id, payload.place_id),
-                    )
-                    conn.commit()
+                    lead_data = json.loads(row[0])
         except Exception:
             pass
 
-    return report
+    target_url = (payload.url or lead_data.get("website_url") or "").strip()
+    if not target_url:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Target company has no website URL (provide url or a scraped lead with website_url).",
+        )
+
+    audit_input = AuditInput(
+        url=target_url,
+        business_name=payload.business_name or lead_data.get("name"),
+        category=payload.category or lead_data.get("category"),
+        city=payload.city or lead_data.get("neighborhood"),
+        phone=payload.phone or lead_data.get("phone"),
+        address=payload.address or lead_data.get("address"),
+        rating=payload.rating if payload.rating is not None else lead_data.get("rating"),
+        reviews_count=payload.reviews_count if payload.reviews_count is not None else lead_data.get("reviews_count"),
+        job_id=payload.job_id,
+        place_id=payload.place_id,
+        run_pagespeed=payload.run_pagespeed,
+        run_open_pagerank=payload.run_open_pagerank,
+        run_ai_report=payload.run_ai_report,
+    )
+
+    report = audit_single_business(
+        audit_input,
+        run_pagespeed=payload.run_pagespeed,
+        run_open_pagerank=payload.run_open_pagerank,
+    )
+    persisted = _persist_seo_report_to_temp_lead(payload.job_id, payload.place_id, report)
+
+    ai_rep = None
+    if payload.run_ai_report:
+        sections = AuditSectionConfig(
+            pagespeed_mobile=payload.run_pagespeed,
+            open_pagerank=payload.run_open_pagerank,
+            ai_summary=True,
+        )
+        ps_obj = None
+        if report.pagespeed_data and isinstance(report.pagespeed_data, dict):
+            try:
+                ps_obj = PageSpeedResult(**report.pagespeed_data)
+            except Exception:
+                ps_obj = None
+        ai_rep = generate_ai_audit_report(
+            audit_input=audit_input,
+            sections=sections,
+            branding=_get_saved_branding(),
+            pagespeed=ps_obj,
+        )
+
+    return CompanySeoAuditResponse(
+        seo_report=report,
+        ai_report=ai_rep,
+        persisted_to_job=persisted,
+    )
 
 
 @router.post("/seo-audit/bulk", response_model=List[SEOReport], summary="Audit multiple business websites in bulk")

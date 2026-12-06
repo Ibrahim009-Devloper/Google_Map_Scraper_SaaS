@@ -327,7 +327,9 @@ def export_leads_to_csv(leads: List[LeadItem], filepath: str) -> None:
         "source_query",
     ]
 
-    # SEO columns removed
+    include_seo = any(bool(getattr(l, "seo_report", None)) for l in leads)
+    if include_seo:
+        fieldnames.extend(["seo_health_score", "lead_pitch_priority", "icebreaker_hook"])
 
     with open(filepath, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
@@ -359,6 +361,17 @@ def export_leads_to_csv(leads: List[LeadItem], filepath: str) -> None:
                 "google_maps_url": lead.google_maps_url or "",
                 "source_query": lead.source_query or "",
             }
+            if include_seo:
+                sr = lead.seo_report if isinstance(lead.seo_report, dict) else {}
+                xlsx_d = sr.get("xlsx_row_data") or {}
+                score_val = xlsx_d.get("SEO Health Score")
+                if score_val is None and sr.get("seo_health_score") is not None:
+                    score_val = f"{sr.get('seo_health_score')}/100"
+                row.update({
+                    "seo_health_score": score_val if score_val is not None else "",
+                    "lead_pitch_priority": sr.get("lead_pitch_priority") or "",
+                    "icebreaker_hook": sr.get("icebreaker_hook") or "",
+                })
             writer.writerow(row)
 
 
@@ -840,6 +853,8 @@ def _run_pipeline_impl(
                     extract_social_opt=plan.enrichment.extract_socials,
                     detect_cms_opt=plan.enrichment.detect_cms,
                     audit_seo_opt=bool(getattr(plan.enrichment, "audit_seo", False)),
+                    seo_run_pagespeed=bool(getattr(plan.enrichment, "seo_run_pagespeed", False)),
+                    seo_run_open_pagerank=bool(getattr(plan.enrichment, "seo_run_open_pagerank", False)),
                     max_workers=enrich_workers,
                     max_pages_per_site=3,
                     stop_event=stop_event,

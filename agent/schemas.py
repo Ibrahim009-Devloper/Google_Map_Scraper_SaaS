@@ -38,7 +38,9 @@ class EnrichmentConfig(BaseModel):
     extract_emails: bool = Field(default=False, description="Scrape emails from business website")
     extract_socials: bool = Field(default=False, description="Scrape Facebook, Instagram, LinkedIn, WhatsApp links")
     detect_cms: bool = Field(default=False, description="Detect CMS platform (WordPress, Shopify, Wix)")
-    audit_seo: bool = Field(default=False, description="Run 11-point Local SEO audit during website enrichment")
+    audit_seo: bool = Field(default=False, description="Run Local SEO audit during website enrichment")
+    seo_run_pagespeed: bool = Field(default=False, description="Opt-in: Run Google PageSpeed API during SEO audit (quota-limited)")
+    seo_run_open_pagerank: bool = Field(default=False, description="Opt-in: Run Open PageRank API during SEO audit (quota-limited)")
 
 
 class ActionPlan(BaseModel):

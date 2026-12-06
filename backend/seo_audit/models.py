@@ -84,6 +84,10 @@ class AuditInput(BaseModel):
     reviews_count: Optional[int] = None
     job_id: Optional[str] = None
     place_id: Optional[str] = None
+    # Opt-in flags for quota-limited external APIs (all False by default)
+    run_pagespeed: bool = Field(default=False, description="Opt-in: Call Google PageSpeed Insights API (quota-limited)")
+    run_open_pagerank: bool = Field(default=False, description="Opt-in: Call Open PageRank API (quota-limited)")
+    run_ai_report: bool = Field(default=False, description="Opt-in: Generate LLM AI Executive Summary (quota-limited)")
 
     def get_actual_city(self) -> Optional[str]:
         """Extracts actual city from full address using standard US address regex."""
@@ -162,6 +166,8 @@ class SEOReport(BaseModel):
     audited_page_type: str = "homepage"
     issues: Dict[str, AuditIssue] = Field(default_factory=dict)
     xlsx_row_data: Dict[str, Any] = Field(default_factory=dict)
+    pagespeed_data: Optional[Dict[str, Any]] = None
+    open_pagerank_data: Optional[Dict[str, Any]] = None
     error_message: Optional[str] = None
 
 
@@ -170,7 +176,9 @@ class AuditSectionConfig(BaseModel):
     technical_seo: bool = Field(default=True, alias="website_technical_seo")
     onpage_seo: bool = Field(default=True, alias="onpage_local_seo")
     competitor_research: bool = True
-    pagespeed_mobile: bool = True
+    pagespeed_mobile: bool = False
+    open_pagerank: bool = False
+    ai_summary: bool = False
     ads_tracking: bool = True
     inner_pages: bool = True
 
@@ -266,6 +274,10 @@ class GenerateReportRequest(BaseModel):
     reviews_count: Optional[int] = None
     job_id: Optional[str] = None
     place_id: Optional[str] = None
+    # Opt-in flags for quota-limited external APIs (all False by default)
+    run_pagespeed: bool = Field(default=False, description="Opt-in: Call Google PageSpeed Insights API (quota-limited)")
+    run_open_pagerank: bool = Field(default=False, description="Opt-in: Call Open PageRank API (quota-limited)")
+    run_ai_report: bool = Field(default=False, description="Opt-in: Generate LLM AI Executive Summary (quota-limited)")
     sections: Optional[AuditSectionConfig] = Field(default_factory=AuditSectionConfig)
     branding: Optional[AgencyBranding] = None
 
@@ -283,6 +295,10 @@ class ExportPdfRequest(BaseModel):
     reviews_count: Optional[int] = None
     job_id: Optional[str] = None
     place_id: Optional[str] = None
+    # Opt-in flags for quota-limited external APIs (all False by default)
+    run_pagespeed: bool = Field(default=False, description="Opt-in: Call Google PageSpeed Insights API (quota-limited)")
+    run_open_pagerank: bool = Field(default=False, description="Opt-in: Call Open PageRank API (quota-limited)")
+    run_ai_report: bool = Field(default=False, description="Opt-in: Generate LLM AI Executive Summary (quota-limited)")
     sections: Optional[AuditSectionConfig] = Field(default_factory=AuditSectionConfig)
     branding: Optional[AgencyBranding] = None
     report_data: Optional[AIAuditReport] = None

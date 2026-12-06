@@ -1733,6 +1733,135 @@ class CheckRunResult(dict):
         return super().get(key, default)
 
 
+def check_social_og_tags(soup: BeautifulSoup, fetch_res: Optional[FetchResult] = None) -> Tuple[AuditIssue, str]:
+    """Checks OpenGraph (og:title, og:description, og:image) and Twitter Card tags."""
+    og_title = soup.find("meta", attrs={"property": re.compile(r"^og:title$", re.I)})
+    og_desc = soup.find("meta", attrs={"property": re.compile(r"^og:description$", re.I)})
+    og_image = soup.find("meta", attrs={"property": re.compile(r"^og:image$", re.I)})
+    tw_card = soup.find("meta", attrs={"name": re.compile(r"^twitter:card$", re.I)})
+
+    found = []
+    missing = []
+    for label, tag in [("og:title", og_title), ("og:description", og_desc), ("og:image", og_image), ("twitter:card", tw_card)]:
+        if tag and (tag.get("content") or "").strip():
+            found.append(label)
+        else:
+            missing.append(label)
+
+    ev_url = (fetch_res.final_url or fetch_res.url) if fetch_res else None
+    if len(found) >= 3:
+        summary = f"Pass: {', '.join(found)}"
+        return AuditIssue(
+            check_name="social_og_tags",
+            audit_status="Pass",
+            priority="None",
+            evidence_url=ev_url,
+            evidence=f"Social meta tags present: {', '.join(found)}.",
+            xlsx_summary=summary,
+        ), summary
+    elif found:
+        summary = f"Warning: Missing {', '.join(missing)}"
+        return AuditIssue(
+            check_name="social_og_tags",
+            audit_status="Warning",
+            priority="Low",
+            evidence_url=ev_url,
+            evidence=f"Partial social tags ({', '.join(found)}); missing {', '.join(missing)}.",
+            recommended_fix="Add og:title, og:description, og:image, and twitter:card meta tags for rich social previews.",
+            xlsx_summary=summary,
+        ), summary
+    else:
+        summary = "Warning: No OpenGraph/Twitter tags"
+        return AuditIssue(
+            check_name="social_og_tags",
+            audit_status="Warning",
+            priority="Low",
+            evidence_url=ev_url,
+            evidence="No OpenGraph or Twitter Card meta tags found in <head>.",
+            recommended_fix="Add OpenGraph (og:title, og:description, og:image) and twitter:card tags.",
+            xlsx_summary=summary,
+        ), summary
+
+
+def check_heading_hierarchy(soup: BeautifulSoup, fetch_res: Optional[FetchResult] = None) -> Tuple[AuditIssue, str]:
+    """Checks H1 uniqueness (single H1) and H2 subheading structure."""
+    h1_tags = [h for h in soup.find_all("h1") if h.get_text(strip=True)]
+    h2_tags = [h for h in soup.find_all("h2") if h.get_text(strip=True)]
+    ev_url = (fetch_res.final_url or fetch_res.url) if fetch_res else None
+
+    if len(h1_tags) == 1 and len(h2_tags) >= 1:
+        summary = f"Pass: 1 H1, {len(h2_tags)} H2s"
+        return AuditIssue(
+            check_name="heading_hierarchy",
+            audit_status="Pass",
+            priority="None",
+            evidence_url=ev_url,
+            evidence=f"Clean heading hierarchy: 1 H1 and {len(h2_tags)} H2 subheadings.",
+            xlsx_summary=summary,
+        ), summary
+    if len(h1_tags) > 1:
+        summary = f"Warning: {len(h1_tags)} H1 tags"
+        return AuditIssue(
+            check_name="heading_hierarchy",
+            audit_status="Warning",
+            priority="Medium",
+            evidence_url=ev_url,
+            evidence=f"Multiple H1 tags ({len(h1_tags)}) found; pages should have a single primary H1.",
+            recommended_fix="Keep one primary <h1> tag and convert secondary headings to <h2>/<h3>.",
+            xlsx_summary=summary,
+        ), summary
+    summary = f"Warning: {len(h1_tags)} H1, {len(h2_tags)} H2s"
+    return AuditIssue(
+        check_name="heading_hierarchy",
+        audit_status="Warning",
+        priority="Low",
+        evidence_url=ev_url,
+        evidence=f"Weak heading hierarchy: {len(h1_tags)} H1 and {len(h2_tags)} H2 tags.",
+        recommended_fix="Structure page sections with a single <h1> and descriptive <h2> subheadings.",
+        xlsx_summary=summary,
+    ), summary
+
+
+def check_content_bloat(raw_html: str, word_count: int, fetch_res: Optional[FetchResult] = None) -> Tuple[AuditIssue, str]:
+    """Detects excessive HTML bloat relative to visible text (text-to-HTML ratio)."""
+    html_bytes = len((raw_html or "").encode("utf-8", errors="ignore"))
+    html_kb = round(html_bytes / 1024.0, 1)
+    ev_url = (fetch_res.final_url or fetch_res.url) if fetch_res else None
+    if html_bytes == 0:
+        return AuditIssue(
+            check_name="content_bloat",
+            audit_status="Unverified",
+            priority="None",
+            evidence_url=ev_url,
+            evidence="No HTML payload to measure.",
+            xlsx_summary="Not Tested",
+        ), "Not Tested"
+
+    # Approximate text bytes vs total HTML bytes
+    est_text_bytes = word_count * 6
+    ratio_pct = round(min(100.0, (est_text_bytes / html_bytes) * 100.0), 1)
+    if html_kb > 250 and ratio_pct < 5.0:
+        summary = f"Warning: Bloated HTML ({html_kb} KB, ~{ratio_pct}% text)"
+        return AuditIssue(
+            check_name="content_bloat",
+            audit_status="Warning",
+            priority="Low",
+            evidence_url=ev_url,
+            evidence=f"Heavy HTML payload ({html_kb} KB) with low text ratio (~{ratio_pct}%).",
+            recommended_fix="Minify inline scripts/CSS and trim unused DOM wrappers to improve crawl efficiency.",
+            xlsx_summary=summary,
+        ), summary
+    summary = f"Pass: {html_kb} KB (~{ratio_pct}% text)"
+    return AuditIssue(
+        check_name="content_bloat",
+        audit_status="Pass",
+        priority="None",
+        evidence_url=ev_url,
+        evidence=f"HTML payload {html_kb} KB with ~{ratio_pct}% text-to-HTML ratio.",
+        xlsx_summary=summary,
+    ), summary
+
+
 def run_all_seo_checks(input_data: AuditInput, fetch_res: FetchResult) -> CheckRunResult:
     """
     Executes all 18 check engines and packages results into:
@@ -2011,6 +2140,20 @@ def run_all_seo_checks(input_data: AuditInput, fetch_res: FetchResult) -> CheckR
     issues["website_speed"] = iss_ttfb
     issues["canonical_robots"] = issues.get("meta_robots")
     issues["contact_maps_embed"] = issues.get("maps_embed")
+
+    # Additional free HTML checks ported from SEO Audit SaaS
+    iss_og, s_og = check_social_og_tags(soup, fetch_res=fetch_res)
+    issues["social_og_tags"] = iss_og
+    xlsx_row["Social / OpenGraph Tags"] = s_og
+
+    iss_hh, s_hh = check_heading_hierarchy(soup, fetch_res=fetch_res)
+    issues["heading_hierarchy"] = iss_hh
+    xlsx_row["Heading Hierarchy"] = s_hh
+
+    iss_bloat, s_bloat = check_content_bloat(fetch_res.html, word_count, fetch_res=fetch_res)
+    issues["content_bloat"] = iss_bloat
+    xlsx_row["Content Bloat / HTML Ratio"] = s_bloat
+
     viewport_meta = soup.find("meta", attrs={"name": re.compile(r"^viewport$", re.I)})
     if viewport_meta:
         issues["mobile_friendly"] = AuditIssue(

@@ -462,6 +462,8 @@ class ScrapeStartRequest(BaseModel):
     scrape_website: bool = Field(default=False, description="Whether to deep scrape business websites for emails/socials")
     must_have_email: bool = Field(default=False, description="When true, only leads with verified business emails are retained")
     audit_seo: bool = Field(default=False, description="When true, executes on-demand Local SEO audits for discovered website leads")
+    seo_run_pagespeed: bool = Field(default=False, description="Opt-in: Call Google PageSpeed Insights API during SEO audit (quota-limited)")
+    seo_run_open_pagerank: bool = Field(default=False, description="Opt-in: Call Open PageRank API during SEO audit (quota-limited)")
 
 
 
@@ -729,9 +731,9 @@ async def start_scraping_job(
         if target_to_use and target_to_use > 0:
             action_plan.target_leads = target_to_use
 
-        # Respect explicit frontend scrape_website toggle (unless must_have_email requires website scraping)
-        should_audit_seo = False
-        should_scrape_web = bool(payload.scrape_website or payload.must_have_email)
+        # Respect explicit frontend scrape_website and audit_seo toggles
+        should_audit_seo = bool(payload.audit_seo)
+        should_scrape_web = bool(payload.scrape_website or payload.must_have_email or should_audit_seo)
 
         if not should_scrape_web:
             action_plan.enrichment.enabled = False
@@ -739,13 +741,17 @@ async def start_scraping_job(
             action_plan.enrichment.extract_socials = False
             action_plan.enrichment.detect_cms = False
             action_plan.enrichment.audit_seo = False
+            action_plan.enrichment.seo_run_pagespeed = False
+            action_plan.enrichment.seo_run_open_pagerank = False
             action_plan.filters.must_have_email = False
         else:
             action_plan.enrichment.enabled = True
-            action_plan.enrichment.extract_emails = True
-            action_plan.enrichment.extract_socials = True
-            action_plan.enrichment.detect_cms = True
-            action_plan.enrichment.audit_seo = False
+            action_plan.enrichment.extract_emails = bool(payload.scrape_website or payload.must_have_email)
+            action_plan.enrichment.extract_socials = bool(payload.scrape_website)
+            action_plan.enrichment.detect_cms = bool(payload.scrape_website)
+            action_plan.enrichment.audit_seo = should_audit_seo
+            action_plan.enrichment.seo_run_pagespeed = bool(payload.seo_run_pagespeed) if should_audit_seo else False
+            action_plan.enrichment.seo_run_open_pagerank = bool(payload.seo_run_open_pagerank) if should_audit_seo else False
             action_plan.filters.must_have_email = bool(payload.must_have_email)
     except Exception as plan_err:
         raise HTTPException(
@@ -1149,10 +1155,26 @@ async def download_scraped_leads(
         any(bool(l.cms_tech) for l in leads)
     )
     include_enrichment = is_job_enrichment or has_data_enrichment
+    should_include_seo = bool(include_seo) or bool(job and job.get("audit_seo")) or any(bool(l.seo_report) for l in leads)
 
-    # SEO feature removed: never append SEO columns to downloads
     if format == "xlsx":
         excel_bytes = generate_leads_excel(leads, title=f"Job {job_id}", include_enrichment=include_enrichment)
+        if should_include_seo:
+            try:
+                from backend.seo_audit.models import SEOReport
+                from backend.seo_audit.xlsx_appender import append_seo_columns_to_excel
+                seo_reports_map = {}
+                for l in leads:
+                    if l.seo_report and isinstance(l.seo_report, dict):
+                        rep = SEOReport(**l.seo_report)
+                        if l.place_id:
+                            seo_reports_map[l.place_id] = rep
+                        if l.website_url:
+                            seo_reports_map[l.website_url] = rep
+                if seo_reports_map:
+                    excel_bytes = append_seo_columns_to_excel(excel_bytes, seo_reports_map)
+            except Exception as seo_xlsx_err:
+                logger.warning("Failed to append SEO columns to XLSX for job %s: %s", job_id, seo_xlsx_err)
         return Response(
             content=excel_bytes,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1174,7 +1196,12 @@ async def download_scraped_leads(
     ]
     if include_enrichment:
         fieldnames.extend(["facebook", "instagram", "linkedin", "whatsapp", "emails", "cms_tech"])
-    # SEO columns removed
+    if should_include_seo:
+        fieldnames.extend([
+            "seo_health_score", "lead_pitch_priority", "ssl_status",
+            "title_status", "meta_description_status", "h1_status",
+            "schema_status", "mobile_friendly", "icebreaker_hook",
+        ])
     fieldnames.extend([
         "rating", "reviews_count", "price_range", "is_unclaimed_business",
         "neighborhood", "address", "latitude", "longitude", "order_link",
@@ -1215,6 +1242,20 @@ async def download_scraped_leads(
                 "whatsapp": (lead.social_links.whatsapp or "") if lead.social_links else "",
                 "emails": "; ".join(lead.emails) if lead.emails else "",
                 "cms_tech": lead.cms_tech or "",
+            })
+        if should_include_seo:
+            sr = lead.seo_report if isinstance(lead.seo_report, dict) else {}
+            sr_issues = sr.get("issues") or {}
+            row.update({
+                "seo_health_score": sr.get("seo_health_score") if sr.get("seo_health_score") is not None else "",
+                "lead_pitch_priority": sr.get("lead_pitch_priority") or "",
+                "ssl_status": sr.get("ssl_status") or "",
+                "title_status": (sr_issues.get("title_tag") or {}).get("xlsx_summary", ""),
+                "meta_description_status": (sr_issues.get("meta_description") or {}).get("xlsx_summary", ""),
+                "h1_status": (sr_issues.get("h1_status") or {}).get("xlsx_summary", ""),
+                "schema_status": (sr_issues.get("schema_markup") or {}).get("xlsx_summary", ""),
+                "mobile_friendly": (sr_issues.get("mobile_friendly") or {}).get("xlsx_summary", ""),
+                "icebreaker_hook": sr.get("icebreaker_hook") or "",
             })
         writer.writerow(row)
 

@@ -639,6 +639,171 @@ def test_gibberish_with_valid_city_and_nome_sparse_fallbacks():
         assert filter_lead(lead, plan, anchor_locations=anchors) is False
 
 
+def test_seo_free_html_checks_without_quota_apis(monkeypatch):
+    """Free HTML SEO checks must run without invoking PageSpeed or Open PageRank by default."""
+    from backend.seo_audit.models import AuditInput
+    from backend.seo_audit.auditor import audit_single_business, clear_domain_cache
+    from backend.seo_audit import pagespeed as ps_mod
+    from backend.seo_audit import open_pagerank as opr_mod
+
+    clear_domain_cache()
+    monkeypatch.setattr(ps_mod, "check_pagespeed", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("PageSpeed must not be called by default")))
+    monkeypatch.setattr(opr_mod, "fetch_open_pagerank", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Open PageRank must not be called by default")))
+
+    sample_html = """<!doctype html><html><head>
+        <title>Best Plumbing Houston | Acme Plumbing</title>
+        <meta name="description" content="Trusted emergency plumbing in Houston, TX.">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <meta property="og:title" content="Acme Plumbing">
+        <meta property="og:description" content="24/7 Houston plumbers">
+        <meta property="og:image" content="https://acmeplumbing.example/logo.png">
+        <meta name="twitter:card" content="summary_large_image">
+    </head><body>
+        <h1>Emergency Plumber in Houston</h1>
+        <h2>Our Services</h2>
+        <p>Call us at (713) 555-0199 for fast drain cleaning and pipe repair in Houston, TX.</p>
+    </body></html>"""
+
+    rep = audit_single_business(
+        AuditInput(
+            url="https://acmeplumbing.example",
+            business_name="Acme Plumbing",
+            category="Plumber",
+            city="Houston",
+            phone="(713) 555-0199",
+            address="123 Main St, Houston, TX 77001",
+        ),
+        cached_html=sample_html,
+        elapsed_seconds=0.12,
+        use_cache=False,
+    )
+    assert rep.seo_health_score is not None
+    assert "social_og_tags" in rep.issues
+    assert rep.issues["social_og_tags"].audit_status == "Pass"
+    assert "heading_hierarchy" in rep.issues
+    assert rep.issues["heading_hierarchy"].audit_status == "Pass"
+    assert "content_bloat" in rep.issues
+    assert rep.pagespeed_data is None
+    assert rep.open_pagerank_data is None
+
+
+def test_seo_quota_apis_only_run_when_opted_in(monkeypatch):
+    """Quota-limited APIs (PageSpeed, Open PageRank) must run ONLY when opted-in."""
+    from backend.seo_audit.models import AuditInput, PageSpeedResult
+    from backend.seo_audit.auditor import audit_single_business
+    from backend.seo_audit import pagespeed as ps_mod
+    from backend.seo_audit import open_pagerank as opr_mod
+
+    called = {"ps": 0, "opr": 0}
+
+    def fake_ps(url):
+        called["ps"] += 1
+        return PageSpeedResult(mobile_score=88, desktop_score=95, status="Pass", details="Mocked")
+
+    def fake_opr(url):
+        called["opr"] += 1
+        return opr_mod.OpenPageRankResult(domain="acme.example", page_rank_decimal=4.2, page_rank_integer=4, status="Completed")
+
+    monkeypatch.setattr(ps_mod, "check_pagespeed", fake_ps)
+    monkeypatch.setattr(opr_mod, "fetch_open_pagerank", fake_opr)
+
+    rep = audit_single_business(
+        AuditInput(
+            url="https://acme.example",
+            business_name="Acme",
+            run_pagespeed=True,
+            run_open_pagerank=True,
+        ),
+        cached_html="<html><head><title>Acme</title></head><body><h1>Acme</h1><p>Hello world</p></body></html>",
+        use_cache=False,
+    )
+    assert called["ps"] == 1
+    assert called["opr"] == 1
+    assert rep.pagespeed_data and rep.pagespeed_data["mobile_score"] == 88
+    assert rep.open_pagerank_data and rep.open_pagerank_data["page_rank_decimal"] == 4.2
+
+
+def test_post_scrape_single_company_seo_audit_persists(monkeypatch):
+    """POST /api/seo-audit/company must audit a single scraped lead and persist seo_report to temp_leads."""
+    from agent.schemas import LeadItem
+    from backend.seo_audit import auditor as aud_mod
+    from backend.seo_audit.fetcher import FetchResult
+
+    temp_store.init_db_sync()
+    job_id = "job_seo_company_test_1"
+    temp_store.create_job_sync(
+        job_id=job_id,
+        session_owner="anon_seo_test",
+        is_authenticated=False,
+        prompt="Plumbers in Houston",
+        target_leads=5,
+    )
+    lead = LeadItem(
+        place_id="place_seo_1",
+        name="Houston Pipe Pros",
+        category="Plumber",
+        phone="+1 713-555-0144",
+        website_status="Has Own Website",
+        website_url="https://houstonpipepros.example",
+        neighborhood="Houston",
+        address="500 Oak St, Houston, TX 77002",
+    )
+    temp_store.save_temp_leads_batch_sync(job_id, [lead])
+
+    monkeypatch.setattr(
+        aud_mod,
+        "fetch_page_for_audit",
+        lambda url, **kw: FetchResult(
+            url=url,
+            final_url=url,
+            status_code=200,
+            initial_status_code=200,
+            elapsed_seconds=0.15,
+            html="<html><head><title>Houston Pipe Pros</title><meta name='viewport' content='width=device-width'></head><body><h1>Houston Pipe Pros</h1><h2>Plumbing</h2><p>713-555-0144 Houston</p></body></html>",
+            headers={},
+            has_robots=True,
+            has_sitemap=True,
+        ),
+    )
+
+    client = TestClient(app)
+    r = client.post(
+        "/api/seo-audit/company",
+        json={"job_id": job_id, "place_id": "place_seo_1"},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["persisted_to_job"] is True
+    assert body["seo_report"]["seo_health_score"] is not None
+    assert body["seo_report"]["pagespeed_data"] is None
+    assert body["ai_report"] is None
+
+    saved_leads = temp_store.get_temp_leads_sync(job_id)
+    assert len(saved_leads) == 1
+    assert saved_leads[0].seo_report is not None
+    assert saved_leads[0].seo_report["seo_health_score"] == body["seo_report"]["seo_health_score"]
+
+
+def test_seo_options_endpoint_and_scrape_request_defaults():
+    """GET /api/seo-audit/options must list free checks, opt-in quota APIs (default False), and exclude GSC."""
+    from backend.main import ScrapeStartRequest
+
+    req = ScrapeStartRequest(prompt="Dentists in Austin TX")
+    assert req.audit_seo is False
+    assert req.seo_run_pagespeed is False
+    assert req.seo_run_open_pagerank is False
+
+    client = TestClient(app)
+    r = client.get("/api/seo-audit/options")
+    assert r.status_code == 200
+    data = r.json()
+    assert "social_og_tags" in data["free_checks"]
+    assert "heading_hierarchy" in data["free_checks"]
+    assert "content_bloat" in data["free_checks"]
+    assert all(opt["default"] is False for opt in data["quota_limited_options"])
+    assert "google_search_console_keyword_research" in data["excluded"]
+
+
 
 
 
