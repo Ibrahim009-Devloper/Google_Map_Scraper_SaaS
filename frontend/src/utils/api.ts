@@ -118,6 +118,11 @@ export function extractApiError(payload: unknown, fallback = 'Request failed'): 
   const body = payload as Record<string, any>;
   const detail = body.detail ?? body.error ?? body.message;
   if (typeof detail === 'string' && detail.trim()) return detail;
+  if (Array.isArray(detail) && detail.length > 0) {
+    const first = detail[0];
+    if (typeof first === 'string') return first;
+    if (first && typeof first === 'object' && typeof first.msg === 'string') return first.msg;
+  }
   if (detail && typeof detail === 'object') {
     const inner = detail.message ?? detail.msg ?? detail.error;
     if (typeof inner === 'string' && inner.trim()) return inner;

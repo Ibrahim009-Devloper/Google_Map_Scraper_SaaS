@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { UserSession } from '../types';
+import { apiFetch, extractApiError, readJson } from '../utils/api';
 
 /** Monthly subscriptions plus the one-time (pay-once) purchase option. */
 export type UpgradePlan = 'Starter' | 'Pro' | 'Premium' | 'OneTime';
@@ -76,7 +77,7 @@ export const PaymentRequestModal: React.FC<PaymentRequestModalProps> = ({
 
     setSending(true);
     try {
-      const res = await fetch('/api/payment-request', {
+      const res = await apiFetch('/api/payment-request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -87,9 +88,9 @@ export const PaymentRequestModal: React.FC<PaymentRequestModalProps> = ({
           source: session ? 'user' : 'guest',
         }),
       });
-      const data = await res.json();
+      const data = await readJson<Record<string, any>>(res, 'Could not send payment request');
       if (!res.ok || !data.ok) {
-        throw new Error(data.error || 'Failed to send the invoice request.');
+        throw new Error(extractApiError(data, 'Failed to send the invoice request.'));
       }
       setDone(true);
       onToast('Request sent — the invoice is on its way to your email!');
