@@ -4,7 +4,15 @@ import { WordmarkFooter } from '../components/WordmarkFooter';
 import { PaymentRequestModal, type UpgradePlan } from '../components/PaymentRequestModal';
 import { EXTRA_PREVIEW_LEADS } from '../data/defaultData';
 import { AppRoute, LeadItem, ScrapeJobSummary, UserSession } from '../types';
-import { apiFetch, getAuthToken, getDeviceFingerprint, mapBackendLeadToUi } from '../utils/api';
+import {
+  apiFetch,
+  apiUrl,
+  extractApiError,
+  getAuthToken,
+  getDeviceFingerprint,
+  mapBackendLeadToUi,
+  readJson,
+} from '../utils/api';
 import { exportLeadsToCsv, exportLeadsToXlsx } from '../utils/exportUtils';
 
 interface DashboardPageProps {
@@ -19,7 +27,10 @@ interface DashboardPageProps {
   isPreviewData: boolean;
   onSelectJob: (jobId: string) => void;
   onJobCreated: (job: ScrapeJobSummary, creditsCost: number) => void;
-  onAppendLeads: (leads: LeadItem[]) => void;
+  onAppendLeads: (leads: LeadItem[], jobId?: string) => void;
+  /** Job currently streaming live leads, owned by App so the sidebar and stop button stay in sync. */
+  activeJobId: string | null;
+  onActiveJobChange: (jobId: string | null, prompt: string) => void;
   onOpenLeadSeo: (lead: LeadItem) => void;
   onUpgradePlan: (plan: 'Starter' | 'Pro' | 'Premium', bonusCredits: number) => void;
   onToast: (message: string) => void;
@@ -45,6 +56,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   onSelectJob,
   onJobCreated,
   onAppendLeads,
+  activeJobId: activeLiveJobId,
+  onActiveJobChange,
   onOpenLeadSeo,
   onUpgradePlan,
   onToast,
@@ -59,7 +72,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const [seoRunOpenPageRank, setSeoRunOpenPageRank] = useState(false);
 
   const [isScraping, setIsScraping] = useState(false);
-  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  // The streaming job lives in App so every component sees the same live job.
+  const activeJobId = activeLiveJobId;
   const [liveStatusText, setLiveStatusText] = useState<string | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -161,13 +175,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         }),
       });
 
-      const data = await res.json();
+      const data = await readJson<Record<string, any>>(res, 'Failed to start scrape');
       if (!res.ok) {
-        throw new Error(data.detail || data.error || 'Failed to start scrape.');
+        throw new Error(extractApiError(data, 'Failed to start scrape'));
       }
 
       const jobId = data.job_id as string;
-      setActiveJobId(jobId);
+      onActiveJobChange(jobId, query);
 
       const initialLiveJob: ScrapeJobSummary = {
         id: jobId,
@@ -186,7 +200,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
       const fp = encodeURIComponent(getDeviceFingerprint());
       const tok = getAuthToken();
-      const streamUrl = `/api/scrape/stream/${encodeURIComponent(jobId)}?fp=${fp}${tok ? `&token=${encodeURIComponent(tok)}` : ''}`;
+      // EventSource cannot send an Authorization header, so the token rides in the
+      // query string; the URL still has to be absolute when the API lives on another host.
+      const streamUrl = apiUrl(
+        `/api/scrape/stream/${encodeURIComponent(jobId)}?fp=${fp}${tok ? `&token=${encodeURIComponent(tok)}` : ''}`
+      );
       const es = new EventSource(streamUrl);
       eventSourceRef.current = es;
       let leadIndexCounter = 0;
@@ -201,13 +219,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             const uiBatch = msg.new_leads.map((rawLead: Record<string, any>) =>
               mapBackendLeadToUi(rawLead, leadIndexCounter++)
             );
-            onAppendLeads(uiBatch);
+            onAppendLeads(uiBatch, jobId);
           }
           if (msg.done) {
             es.close();
             eventSourceRef.current = null;
             setIsScraping(false);
-            setActiveJobId(null);
+            onActiveJobChange(null, query);
             setLiveStatusText(null);
             if (msg.message) {
               onToast(msg.message);
@@ -224,15 +242,16 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         es.close();
         eventSourceRef.current = null;
         setIsScraping(false);
-        setActiveJobId(null);
+        onActiveJobChange(null, query);
         setLiveStatusText(null);
+        setScrapeError('Live stream disconnected. Refresh or select the job from My Jobs to view saved leads.');
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to start scrape.';
       setScrapeError(msg);
       onToast(msg);
       setIsScraping(false);
-      setActiveJobId(null);
+      onActiveJobChange(null, query);
       setLiveStatusText(null);
     }
   };
@@ -251,23 +270,24 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
     setIsLoadingMore(true);
     try {
-      const res = await fetch('/api/scrape', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: currentJob.prompt,
-          limit: effectiveLimit,
-          websiteEnriched,
-          onlyEmail: onlyEmailLead,
-          basicSeoAudit,
-          count: 4,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to load additional leads.');
-      if (Array.isArray(data.leads) && data.leads.length > 0) {
-        onAppendLeads(data.leads);
-        onToast(`Loaded ${data.leads.length} additional leads`);
+      // There is no "append more leads" endpoint. A finished job is immutable, so
+      // re-read its full saved result set and reveal anything not on screen yet.
+      const res = await apiFetch(`/api/scrape/download/${encodeURIComponent(currentJob.id)}?format=json`);
+      if (!res.ok) {
+        throw new Error('This job has no additional saved leads. Start a new scrape to harvest more.');
+      }
+      const rawLeads = await readJson<unknown[]>(res, 'Could not load leads');
+      const saved = Array.isArray(rawLeads) ? rawLeads : [];
+      const visibleIds = new Set(currentJob.leads.map((l) => l.id));
+      const fresh = saved
+        .map((rawLead, idx) => mapBackendLeadToUi(rawLead as Record<string, any>, idx))
+        .filter((lead) => !visibleIds.has(lead.id));
+
+      if (fresh.length > 0) {
+        onAppendLeads(fresh, currentJob.id);
+        onToast(`Loaded ${fresh.length} more leads from this job`);
+      } else {
+        onToast('All saved leads from this job are already shown. Start a new scrape for more.');
       }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to load more leads.');

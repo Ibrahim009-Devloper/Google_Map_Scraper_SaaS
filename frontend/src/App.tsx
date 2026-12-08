@@ -90,6 +90,10 @@ export default function App() {
 
   const [jobHistory, setJobHistory] = useState<ScrapeJobSummary[]>([INITIAL_JOB]);
   const [currentJobId, setCurrentJobId] = useState<string>(INITIAL_JOB.id);
+  // Tracks the job the dashboard is currently streaming, so sidebar / stop / live
+  // leads all resolve to the right job even before it lands in jobHistory.
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [activeJobPrompt, setActiveJobPrompt] = useState('');
   const [activeReport, setActiveReport] = useState<SeoReportData>(DEFAULT_APEX_REPORT);
   const [recentAudits, setRecentAudits] = useState<SeoReportData[]>([]);
 
@@ -164,9 +168,51 @@ export default function App() {
     []
   );
 
+  const realJobs = jobHistory.filter((j) => j.id !== INITIAL_JOB.id);
   const currentJob =
-    jobHistory.find((j) => j.id === currentJobId) || jobHistory[0] || INITIAL_JOB;
-  const isPreviewData = currentJob.id === INITIAL_JOB.id;
+    jobHistory.find((j) => j.id === currentJobId) ||
+    (activeJobId
+      ? {
+          id: activeJobId,
+          prompt: activeJobPrompt,
+          locationLabel: activeJobPrompt || 'Live job',
+          totalLeads: 0,
+          noWebsiteCount: 0,
+          emailsFoundCount: 0,
+          accuracyPercent: 95,
+          createdAt: 'Just now',
+          leads: [],
+        }
+      : undefined) ||
+    realJobs[0] ||
+    INITIAL_JOB;
+  const isPreviewData = currentJob.id === INITIAL_JOB.id && realJobs.length === 0;
+
+  const hydrateJobLeads = useCallback(async (jobId: string) => {
+    if (!jobId || jobId === INITIAL_JOB.id) return;
+    try {
+      const res = await apiFetch(`/api/scrape/download/${encodeURIComponent(jobId)}?format=json`);
+      if (!res.ok) return;
+      const rawLeads = await res.json();
+      if (!Array.isArray(rawLeads)) return;
+      const uiLeads = rawLeads.map((l, idx) => mapBackendLeadToUi(l, idx));
+      setJobHistory((prev) =>
+        prev.map((j) =>
+          j.id === jobId
+            ? {
+                ...j,
+                leads: uiLeads,
+                totalLeads: uiLeads.length,
+                noWebsiteCount: uiLeads.filter((x) => x.noWebsite).length,
+                emailsFoundCount: uiLeads.filter((x) => Boolean(x.email)).length,
+              }
+            : j
+        )
+      );
+    } catch {
+      // keep the summary row when the export endpoint is unreachable
+    }
+  }, []);
 
   const refreshQuotaAndHistory = useCallback(async () => {
     try {
@@ -203,16 +249,26 @@ export default function App() {
             const existingMap = new Map(prev.map((p) => [p.id, p]));
             const merged = mapped.map((m) => {
               const old = existingMap.get(m.id);
-              return old && old.leads.length > 0 ? { ...m, leads: old.leads, noWebsiteCount: old.noWebsiteCount, emailsFoundCount: old.emailsFoundCount } : m;
+              return old && old.leads.length > 0
+                ? { ...m, leads: old.leads, totalLeads: old.totalLeads, noWebsiteCount: old.noWebsiteCount, emailsFoundCount: old.emailsFoundCount }
+                : m;
             });
+            // The demo job must not sit above real runs in the "My Jobs" list.
             return [...merged, INITIAL_JOB];
           });
+          // Once real runs exist the dashboard must stop showing the design preview:
+          // select the newest saved job and hydrate its leads (table, filters, exports).
+          const newest = mapped[0];
+          if (newest && newest.id !== INITIAL_JOB.id) {
+            setCurrentJobId((prev) => (prev === INITIAL_JOB.id ? newest.id : prev));
+            void hydrateJobLeads(newest.id);
+          }
         }
       }
     } catch {
       // ignore offline history check
     }
-  }, []);
+  }, [hydrateJobLeads]);
 
   useEffect(() => {
     refreshQuotaAndHistory();
@@ -272,15 +328,30 @@ export default function App() {
     ]);
   };
 
-  const handleAppendLeads = (moreLeads: LeadItem[]) => {
+  const handleAppendLeads = (moreLeads: LeadItem[], jobId?: string) => {
+    const targetId = jobId || activeJobId || currentJob.id;
     setJobHistory((prev) =>
-      prev.map((job) =>
-        job.id === currentJob.id
-          ? { ...job, leads: [...job.leads, ...moreLeads] }
-          : job
-      )
+      prev.map((job) => {
+        if (job.id !== targetId) return job;
+        const leads = [...job.leads, ...moreLeads];
+        return {
+          ...job,
+          leads,
+          totalLeads: leads.length,
+          noWebsiteCount: leads.filter((l) => l.noWebsite).length,
+          emailsFoundCount: leads.filter((l) => Boolean(l.email)).length,
+        };
+      })
     );
   };
+
+  const handleActiveJobChange = useCallback((jobId: string | null, prompt: string) => {
+    setActiveJobId(jobId);
+    if (jobId) {
+      setActiveJobPrompt(prompt);
+      setCurrentJobId(jobId);
+    }
+  }, []);
 
   const handleOpenLeadSeo = async (lead: LeadItem) => {
     if (lead.report) {
@@ -447,36 +518,15 @@ export default function App() {
           onSelectJob={async (jobId) => {
             setCurrentJobId(jobId);
             const target = jobHistory.find((j) => j.id === jobId);
-            if (target && target.leads.length === 0 && jobId !== INITIAL_JOB.id) {
-              try {
-                const res = await apiFetch(`/api/scrape/download/${jobId}?format=json`);
-                if (res.ok) {
-                  const rawLeads = await res.json();
-                  if (Array.isArray(rawLeads)) {
-                    const uiLeads = rawLeads.map((l, idx) => mapBackendLeadToUi(l, idx));
-                    setJobHistory((prev) =>
-                      prev.map((j) =>
-                        j.id === jobId
-                          ? {
-                              ...j,
-                              leads: uiLeads,
-                              totalLeads: uiLeads.length,
-                              noWebsiteCount: uiLeads.filter((x) => x.noWebsite).length,
-                              emailsFoundCount: uiLeads.filter((x) => Boolean(x.email)).length,
-                            }
-                          : j
-                      )
-                    );
-                  }
-                }
-              } catch {
-                // ignore
-              }
+            if (target && target.leads.length === 0) {
+              await hydrateJobLeads(jobId);
             }
             showToast('Loaded saved job results');
           }}
           onJobCreated={handleJobCreated}
           onAppendLeads={handleAppendLeads}
+          activeJobId={activeJobId}
+          onActiveJobChange={handleActiveJobChange}
           onOpenLeadSeo={handleOpenLeadSeo}
           onUpgradePlan={handleUpgradePlan}
           onToast={showToast}
