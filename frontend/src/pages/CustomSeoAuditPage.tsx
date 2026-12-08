@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { WordmarkFooter } from '../components/WordmarkFooter';
 import { AppRoute, SeoReportData, UserSession } from '../types';
-import { apiFetch, mapBackendSeoReportToUi } from '../utils/api';
+import { apiFetch, extractApiError, mapBackendSeoReportToUi, readJson } from '../utils/api';
 
 interface CustomSeoAuditPageProps {
   onNavigate: (route: AppRoute, options?: { section?: string; authMode?: 'login' | 'signup' }) => void;
@@ -101,9 +101,9 @@ export const CustomSeoAuditPage: React.FC<CustomSeoAuditPageProps> = ({
         }),
       });
 
-      const data = await res.json();
+      const data = await readJson<Record<string, any>>(res, 'SEO audit failed');
       if (!res.ok) {
-        throw new Error(data.detail || data.error || 'Failed to complete SEO audit.');
+        throw new Error(extractApiError(data, 'Failed to complete SEO audit.'));
       }
 
       setActiveStep(4);

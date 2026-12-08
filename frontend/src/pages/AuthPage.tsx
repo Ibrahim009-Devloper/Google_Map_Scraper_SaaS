@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { WordmarkFooter } from '../components/WordmarkFooter';
 import { AppRoute, UserSession } from '../types';
-import { apiFetch, setAuthToken } from '../utils/api';
+import { apiFetch, extractApiError, readJson, setAuthToken } from '../utils/api';
 
 type AuthScreenMode = 'signup' | 'login' | 'reset';
 
@@ -214,9 +214,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           password: loginPassword,
         }),
       });
-      const data = await res.json();
+      const data = await readJson<Record<string, any>>(res, 'Login failed');
       if (!res.ok) {
-        setFormError(data.detail || 'Incorrect email or password.');
+        setFormError(extractApiError(data, 'Incorrect email or password.'));
         return;
       }
 
@@ -229,7 +229,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       try {
         const qRes = await apiFetch('/api/quota');
         if (qRes.ok) {
-          const qData = await qRes.json();
+          const qData = await readJson<Record<string, any>>(qRes, 'Quota check failed');
           if (typeof qData.remaining === 'number') remainingCredits = qData.remaining;
         }
       } catch {
@@ -279,9 +279,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           password: signupPassword,
         }),
       });
-      const data = await res.json();
+      const data = await readJson<Record<string, any>>(res, 'Registration failed');
       if (!res.ok) {
-        setFormError(data.detail || 'Could not create account.');
+        setFormError(extractApiError(data, 'Could not create account.'));
         return;
       }
 
@@ -294,7 +294,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         }),
       });
       if (loginRes.ok) {
-        const loginData = await loginRes.json();
+        const loginData = await readJson<Record<string, any>>(loginRes, 'Auto-login failed');
         if (loginData.access_token) setAuthToken(loginData.access_token);
         const userObj = loginData.user || {};
         onAuthenticate(

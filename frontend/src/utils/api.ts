@@ -49,6 +49,83 @@ export function setAuthToken(token: string | null): void {
   }
 }
 
+/**
+ * Backend origin. Empty string means "same origin", which is the case when the
+ * FastAPI process serves the built React bundle itself. When the frontend is
+ * hosted separately (Cloudflare Pages, Netlify, ...) the build must set
+ * VITE_API_BASE (or window.LEADPULSE_API_BASE via frontend/config.js),
+ * otherwise every /api/* call hits the static host and nothing works.
+ */
+export function getApiBase(): string {
+  const fromBuild = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE;
+  const fromRuntime =
+    typeof window !== 'undefined'
+      ? (window as unknown as { LEADPULSE_API_BASE?: string }).LEADPULSE_API_BASE
+      : undefined;
+  let raw = (fromRuntime || fromBuild || '').trim();
+  if (!raw && typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    if (host === 'leadpluseharvesterpro.devs.li' || host.endsWith('.pages.dev')) {
+      raw = 'https://api.leadpluseharvesterpro.devs.li';
+    }
+  }
+  return raw.replace(/\/+$/, '');
+}
+
+/** Resolve an API path against the configured backend origin. */
+export function apiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  const base = getApiBase();
+  if (!base) return path;
+  return `${base}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
+/**
+ * Parse a JSON response without throwing "Unexpected end of JSON input".
+ * An empty or non-JSON body (static-host 404 page, proxy error, cold start)
+ * becomes a readable error instead of a cryptic JSON parser message.
+ */
+export async function readJson<T = any>(res: Response, fallbackMessage = 'Request failed'): Promise<T> {
+  const text = await res.text();
+  if (!text.trim()) {
+    throw new Error(
+      res.status === 204
+        ? 'The backend returned an empty response.'
+        : `${fallbackMessage} (empty response, HTTP ${res.status}). Is the API reachable?`
+    );
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    const isHtml = /^\s*<(!doctype|html)/i.test(text);
+    throw new Error(
+      isHtml
+        ? `${fallbackMessage}: the server answered with an HTML page instead of JSON (HTTP ${res.status}). The frontend is probably pointed at the static host, not the FastAPI backend.`
+        : `${fallbackMessage}: invalid JSON from server (HTTP ${res.status}).`
+    );
+  }
+}
+
+/**
+ * FastAPI error bodies are inconsistent: `detail` is a plain string for 401/404
+ * but an object ({status, code, message}) for the quota/approval gates. Turn
+ * either shape into a message a user can read instead of "[object Object]".
+ */
+export function extractApiError(payload: unknown, fallback = 'Request failed'): string {
+  if (!payload || typeof payload !== 'object') {
+    return typeof payload === 'string' && payload.trim() ? payload : fallback;
+  }
+  const body = payload as Record<string, any>;
+  const detail = body.detail ?? body.error ?? body.message;
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (detail && typeof detail === 'object') {
+    const inner = detail.message ?? detail.msg ?? detail.error;
+    if (typeof inner === 'string' && inner.trim()) return inner;
+  }
+  if (typeof body.message === 'string' && body.message.trim()) return body.message;
+  return fallback;
+}
+
 export async function apiFetch(path: string, options: RequestInit = {}): Promise<Response> {
   const headers = new Headers(options.headers || {});
   headers.set('X-Device-Fingerprint', getDeviceFingerprint());
@@ -61,7 +138,7 @@ export async function apiFetch(path: string, options: RequestInit = {}): Promise
     headers.set('Content-Type', 'application/json');
   }
 
-  return fetch(path, {
+  return fetch(apiUrl(path), {
     ...options,
     headers,
   });

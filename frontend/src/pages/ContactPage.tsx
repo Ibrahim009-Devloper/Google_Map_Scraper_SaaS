@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { LeadPulseWordmark } from '../components/LeadPulseWordmark';
 import { RealisticSnowfall } from '../components/RealisticSnowfall';
 import { AppRoute } from '../types';
+import { apiFetch, extractApiError, readJson } from '../utils/api';
 
 interface ContactPageProps {
   onNavigate: (
@@ -80,7 +81,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onNavigate, onToast })
     }
     setFormError(null);
     try {
-      const res = await fetch('/api/contact', {
+      const res = await apiFetch('/api/contact', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -91,8 +92,8 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onNavigate, onToast })
         }),
       });
       if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        throw new Error(d.detail || 'Could not send message.');
+        const d = await readJson<Record<string, any>>(res, 'Could not send message').catch(() => ({} as Record<string, any>));
+        throw new Error(extractApiError(d, 'Could not send message.'));
       }
       setSubmitted(true);
       onToast('Message sent to the LeadPulse team!');

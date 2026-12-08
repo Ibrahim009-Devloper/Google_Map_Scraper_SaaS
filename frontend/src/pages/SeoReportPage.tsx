@@ -10,7 +10,7 @@ import {
   UserSession,
 } from '../types';
 import { downloadWhiteLabelPdf } from '../utils/exportUtils';
-import { apiFetch } from '../utils/api';
+import { apiFetch, extractApiError, readJson } from '../utils/api';
 
 interface SeoReportPageProps {
   report: SeoReportData;
@@ -121,8 +121,8 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
           businessName: report.businessName,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || data.error || 'Failed to load PageSpeed metrics.');
+      const data = await readJson<Record<string, any>>(res, 'Failed to load PageSpeed metrics');
+      if (!res.ok) throw new Error(extractApiError(data, 'Failed to load PageSpeed metrics.'));
       const mapped: PageSpeedMetrics = {
         mobile: Number(data.mobile_score ?? data.mobile ?? 0),
         desktop: Number(data.desktop_score ?? data.desktop ?? 0),
@@ -152,8 +152,8 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
           businessName: report.businessName,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || data.error || 'Failed to load PageRank.');
+      const data = await readJson<Record<string, any>>(res, 'Failed to load PageRank');
+      if (!res.ok) throw new Error(extractApiError(data, 'Failed to load PageRank.'));
       const mapped: PageRankMetrics = {
         score: data.score || (data.page_rank_decimal != null ? `${data.page_rank_decimal}/10` : 'N/A'),
         globalRank: data.globalRank || (data.rank ? `#${data.rank}` : 'N/A'),
@@ -201,8 +201,8 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
             },
           }),
         }).then(async (r) => {
-          const d = await r.json();
-          if (!r.ok) throw new Error(d.detail || d.error || 'AI summary failed');
+          const d = await readJson<Record<string, any>>(r, 'AI summary failed');
+          if (!r.ok) throw new Error(extractApiError(d, 'AI summary failed'));
           return {
             executiveSummary: d.executive_summary || d.executiveSummary,
             icebreakerHook: d.icebreakerHook || report.icebreakerHook,
