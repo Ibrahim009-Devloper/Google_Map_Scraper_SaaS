@@ -25,6 +25,19 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          // Copy legacy Admin CRM & static pages into dist/ so /admin and /about work on Cloudflare Pages
+          for (const file of ['admin.html', 'about.html', 'config.js']) {
+            const srcFile = path.resolve(__dirname, file);
+            if (fs.existsSync(srcFile)) {
+              fs.copyFileSync(srcFile, path.resolve(distDir, file));
+            }
+          }
+          for (const dir of ['js', 'css']) {
+            const srcSub = path.resolve(__dirname, dir);
+            if (fs.existsSync(srcSub)) {
+              fs.cpSync(srcSub, path.resolve(distDir, dir), {recursive: true, force: true});
+            }
+          }
         },
       },
     ],

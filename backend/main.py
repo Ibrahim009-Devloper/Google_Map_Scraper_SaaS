@@ -159,7 +159,15 @@ if FRONTEND_DIR.exists():
         app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST_DIR / "assets")), name="dist_assets")
     if (FRONTEND_DIST_DIR / "src" / "assets").exists():
         app.mount("/src/assets", StaticFiles(directory=str(FRONTEND_DIST_DIR / "src" / "assets")), name="dist_src_assets")
+    if (FRONTEND_DIR / "js").exists():
+        app.mount("/js", StaticFiles(directory=str(FRONTEND_DIR / "js")), name="frontend_js")
+    if (FRONTEND_DIR / "css").exists():
+        app.mount("/css", StaticFiles(directory=str(FRONTEND_DIR / "css")), name="frontend_css")
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+    @app.get("/config.js", tags=["Frontend"])
+    async def serve_config_js():
+        return FileResponse(str(FRONTEND_DIR / "config.js"), media_type="application/javascript")
 
     @app.get("/", tags=["Frontend"])
     async def serve_frontend():
