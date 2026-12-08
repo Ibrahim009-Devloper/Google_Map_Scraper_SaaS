@@ -13,7 +13,7 @@ __pycache__/
 *.so
 
 # Local SQLite Database & Caches
-data/
+/data/
 *.db
 *.sqlite3
 
