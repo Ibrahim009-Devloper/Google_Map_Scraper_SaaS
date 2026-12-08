@@ -41,3 +41,6 @@ env/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Frontend Node dependencies
+frontend/node_modules/

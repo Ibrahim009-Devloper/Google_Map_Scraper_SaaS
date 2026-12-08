@@ -744,7 +744,7 @@ def test_post_scrape_single_company_seo_audit_persists(monkeypatch):
         category="Plumber",
         phone="+1 713-555-0144",
         website_status="Has Own Website",
-        website_url="https://houstonpipepros.example",
+        website_url="https://example.com",
         neighborhood="Houston",
         address="500 Oak St, Houston, TX 77002",
     )

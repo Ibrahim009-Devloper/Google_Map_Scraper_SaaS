@@ -153,11 +153,19 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 # Frontend Static Assets & Root Route
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+FRONTEND_DIST_DIR = FRONTEND_DIR / "dist"
 if FRONTEND_DIR.exists():
+    if (FRONTEND_DIST_DIR / "assets").exists():
+        app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST_DIR / "assets")), name="dist_assets")
+    if (FRONTEND_DIST_DIR / "src" / "assets").exists():
+        app.mount("/src/assets", StaticFiles(directory=str(FRONTEND_DIST_DIR / "src" / "assets")), name="dist_src_assets")
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
     @app.get("/", tags=["Frontend"])
     async def serve_frontend():
+        dist_index = FRONTEND_DIST_DIR / "index.html"
+        if dist_index.exists():
+            return FileResponse(str(dist_index))
         return FileResponse(str(FRONTEND_DIR / "index.html"))
 
     @app.get("/admin", tags=["Frontend"])
@@ -199,16 +207,48 @@ async def admin_bootstrap_status():
 
 
 @app.post("/api/admin/bootstrap", tags=["Admin"])
+@limiter.limit("5/hour")
 async def admin_bootstrap(payload: dict, request: Request):
+    """
+    One-time admin password bootstrap when ADMIN_PASSWORD is unset.
+    Fix #10: without these guards the endpoint stays open forever and the first
+    caller (possibly an attacker) could claim admin on a fresh deployment.
+    Now bootstrap is only accepted inside a short window after server start
+    (ADMIN_BOOTSTRAP_WINDOW_MINUTES, default 30) and is rate-limited per IP.
+    """
+    client_ip = request.client.host if request.client else "unknown"
+
+    if not security.bootstrap_window_open():
+        temp_store.log_event_sync(
+            "WARN",
+            "auth",
+            f"Admin bootstrap rejected: outside the setup window or already configured (client {client_ip}).",
+            metadata={"client": client_ip},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin bootstrap is not available. Set ADMIN_PASSWORD in the environment, "
+                   "or restart the server and bootstrap within the setup window.",
+        )
+
+    allowed, retry_after = security.bootstrap_rate_allowed(client_ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many bootstrap attempts. Try again in {retry_after} seconds.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     password = str((payload or {}).get("password") or "")
     res = security.bootstrap_admin_password(password)
     if not res.get("ok"):
+        security.record_bootstrap_failure(client_ip)
         raise HTTPException(
             status_code=int(res.get("status") or 400),
             detail=res.get("message") or "Admin bootstrap failed.",
         )
+    security.clear_bootstrap_failures(client_ip)
     token = security.issue_admin_token()
-    client_ip = request.client.host if request.client else "unknown"
     temp_store.log_event_sync("SUCCESS", "auth", f"Initial admin password bootstrapped from {client_ip}.", metadata={"client": client_ip})
     return {"access_token": token, "token_type": "bearer", "expires_in_days": 7}
 
@@ -339,10 +379,14 @@ class JobManager:
         self._owner_to_job: Dict[str, str] = {}
         self._lock = asyncio.Lock()
 
+    _PENDING = "__pending_claim__"
+
     async def can_start(self, session_owner: str) -> bool:
         async with self._lock:
             existing_job_id = self._owner_to_job.get(session_owner)
             if existing_job_id:
+                if existing_job_id == self._PENDING:
+                    return False
                 job = await temp_store.get_job(existing_job_id)
                 if job and job["status"] == "running":
                     return False
@@ -350,6 +394,32 @@ class JobManager:
                     self._owner_to_job.pop(session_owner, None)
                     self._active_jobs.pop(existing_job_id, None)
             return True
+
+    async def claim(self, session_owner: str) -> bool:
+        """
+        Fix #3: atomically check-and-reserve the single job slot for an owner.
+        Reserves a PENDING marker under the lock so two concurrent requests
+        cannot both pass can_start() and later both register(). register()
+        replaces the marker with the real job_id once the job actually starts.
+        """
+        async with self._lock:
+            existing_job_id = self._owner_to_job.get(session_owner)
+            if existing_job_id:
+                if existing_job_id == self._PENDING:
+                    return False
+                job = await temp_store.get_job(existing_job_id)
+                if job and job["status"] == "running":
+                    return False
+                self._owner_to_job.pop(session_owner, None)
+                self._active_jobs.pop(existing_job_id, None)
+            self._owner_to_job[session_owner] = self._PENDING
+            return True
+
+    async def abort_claim(self, session_owner: str) -> None:
+        """Release a pending claim if job startup fails before register()."""
+        async with self._lock:
+            if self._owner_to_job.get(session_owner) == self._PENDING:
+                self._owner_to_job.pop(session_owner, None)
 
     async def register(self, job_id: str, session_owner: str) -> threading.Event:
         async with self._lock:
@@ -590,8 +660,16 @@ async def get_client_quota(
 
 
 @app.post("/api/dev/reset-quota", tags=["Development"])
-async def reset_dev_quota(request: Request):
-    """Developer helper: Resets anonymous quota for the caller's IP/Fingerprint to 0."""
+async def reset_dev_quota(
+    request: Request,
+    authorization: Optional[str] = Header(None),
+):
+    """
+    Developer helper: Resets anonymous quota for the caller's IP/Fingerprint to 0.
+    Fix #6: this endpoint defeats the guest lead limit, so it now requires admin
+    authentication instead of being callable by anyone.
+    """
+    security.require_admin_user(authorization)
     session_owner = security.get_client_identifier(request)
     await temp_store.reset_anonymous_quota(session_owner)
     return {
@@ -695,24 +773,37 @@ async def start_scraping_job(
             )
         effective_limit_for_job = min(requested, remaining_free)
 
-    # Concurrency Lock: 1 active job per user/IP
-    can_start = await job_manager.can_start(session_owner)
-    if not can_start:
+    # Concurrency Lock: 1 active job per user/IP (Fix #3: atomic claim,
+    # so concurrent requests cannot both pass the check before registering).
+    claimed = await job_manager.claim(session_owner)
+    if not claimed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="A scraping job is already running for your account or IP. Please wait or stop the running job first.",
         )
 
     # Step 0: Validate prompt has a real search intent & explicit location (never guess a random city)
-    from agent.planner import validate_search_prompt
-    is_valid_prompt, err_code, err_msg = validate_search_prompt(payload.prompt)
-    if not is_valid_prompt:
+    # Fix #3: if anything fails between claim() and register(), release the
+    # reserved slot so the user is not locked out of starting a new job.
+    try:
+        from agent.planner import validate_search_prompt
+        is_valid_prompt, err_code, err_msg = validate_search_prompt(payload.prompt)
+        if not is_valid_prompt:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "code": err_code or "MISSING_LOCATION",
+                    "message": err_msg or "Please include a target location in your prompt.",
+                },
+            )
+    except HTTPException:
+        await job_manager.abort_claim(session_owner)
+        raise
+    except Exception as prompt_err:
+        await job_manager.abort_claim(session_owner)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "code": err_code or "MISSING_LOCATION",
-                "message": err_msg or "Please include a target location in your prompt.",
-            },
+            detail=f"Failed to validate search prompt: {str(prompt_err)}",
         )
 
     # Step 1: AI Planner (run in worker thread so parallel /api/scrape/start requests never block the event loop)
@@ -754,6 +845,7 @@ async def start_scraping_job(
             action_plan.enrichment.seo_run_open_pagerank = bool(payload.seo_run_open_pagerank) if should_audit_seo else False
             action_plan.filters.must_have_email = bool(payload.must_have_email)
     except Exception as plan_err:
+        await job_manager.abort_claim(session_owner)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Failed to generate search action plan: {str(plan_err)}",
@@ -1075,6 +1167,18 @@ async def stop_scraping_job(
         raise HTTPException(status_code=404, detail="Job not found.")
     _verify_job_ownership(job, request, authorization)
 
+    # Fix #7: never overwrite the final state of an already-finished job.
+    current_status = (job.get("status") or "running").lower()
+    if current_status in ("completed", "stopped", "failed", "limit_reached"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "status": current_status,
+                "code": "JOB_ALREADY_FINISHED",
+                "message": f"Job is already finished ({current_status}); nothing to stop.",
+            },
+        )
+
     stopped = await job_manager.stop(job_id)
     
     # Calculate and persist exact elapsed duration up to the moment user stopped
@@ -1117,6 +1221,13 @@ async def stop_scraping_job(
         "message": "Scraper stopped successfully. Preserved all scraped leads.",
         "leads_count": job["leads_count"],
     }
+
+
+def _csv_safe(value):
+    """Fix #8: neutralize CSV/Excel formula injection (=, +, -, @, Tab, CR prefixes)."""
+    if isinstance(value, str) and value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
 
 
 @app.get("/api/scrape/download/{job_id}", tags=["Scraper"])
@@ -1257,6 +1368,8 @@ async def download_scraped_leads(
                 "mobile_friendly": (sr_issues.get("mobile_friendly") or {}).get("xlsx_summary", ""),
                 "icebreaker_hook": sr.get("icebreaker_hook") or "",
             })
+        # Fix #8: sanitize every cell before it reaches the CSV writer.
+        row = {key: _csv_safe(val) for key, val in row.items()}
         writer.writerow(row)
 
     csv_content = output.getvalue()
@@ -1362,6 +1475,10 @@ async def list_recent_reviews(
 ):
     """Returns recent product reviews and problem reports for live public display in the Problem Center."""
     reviews = supabase_db.get_product_reviews(limit=limit)
+    # Fix #5 (defense in depth): never return reviewer emails on a public endpoint.
+    for review in reviews:
+        if isinstance(review, dict):
+            review.pop("user_email", None)
     return {
         "count": len(reviews),
         "reviews": reviews,
@@ -2028,4 +2145,53 @@ async def process_payment_webhook(
     else:
         sb_client.table("payments").update({"status": "failed"}).eq("transaction_id", payload.transaction_id).execute()
         return {"status": "failed", "message": "Payment marked as failed."}
+
+
+class PaymentRequestPayload(BaseModel):
+    plan: str = Field(..., min_length=1, max_length=80)
+    name: Optional[str] = Field(None, max_length=120)
+    email: str = Field(..., min_length=5, max_length=255)
+    userId: Optional[str] = Field(None, max_length=120)
+    source: Optional[str] = Field("guest", max_length=40)
+
+
+@app.post("/api/payment-request", tags=["Payments"])
+async def submit_payment_request(payload: PaymentRequestPayload):
+    """Logs an upgrade/invoice request from the Pricing or Dashboard modal."""
+    msg = f"Payment invoice request: plan={payload.plan} email={payload.email} name={payload.name or ''} source={payload.source}"
+    temp_store.log_event_sync("INFO", "payment_request", msg)
+    try:
+        sb_client = supabase_db.get_supabase_client()
+        if sb_client:
+            sb_client.table("payments").insert({
+                "user_id": payload.userId or payload.email,
+                "plan_id": payload.plan,
+                "amount": 0,
+                "currency": "USD",
+                "provider": "invoice_request",
+                "transaction_id": f"inv_{uuid.uuid4().hex[:12]}",
+                "status": "pending",
+                "raw_data": payload.model_dump(),
+            }).execute()
+    except Exception:
+        pass
+    return {"ok": True, "message": "Invoice request received."}
+
+
+class ContactMessagePayload(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    email: str = Field(..., min_length=5, max_length=255)
+    topic: Optional[str] = Field("General", max_length=80)
+    message: str = Field(..., min_length=3, max_length=4000)
+
+
+@app.post("/api/contact", tags=["Public"])
+async def submit_contact_message(payload: ContactMessagePayload):
+    """Records a contact/support inquiry from the Contact page."""
+    temp_store.log_event_sync(
+        "INFO",
+        "contact_inquiry",
+        f"[{payload.topic}] {payload.name} <{payload.email}>: {payload.message[:300]}",
+    )
+    return {"ok": True, "message": "Your message has been received."}
 

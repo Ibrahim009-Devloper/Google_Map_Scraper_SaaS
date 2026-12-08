@@ -1,0 +1,967 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { WorkspaceHeader } from '../components/WorkspaceHeader';
+import { WordmarkFooter } from '../components/WordmarkFooter';
+import { PaymentRequestModal, type UpgradePlan } from '../components/PaymentRequestModal';
+import { EXTRA_PREVIEW_LEADS } from '../data/defaultData';
+import { AppRoute, LeadItem, ScrapeJobSummary, UserSession } from '../types';
+import { apiFetch, getAuthToken, getDeviceFingerprint, mapBackendLeadToUi } from '../utils/api';
+import { exportLeadsToCsv, exportLeadsToXlsx } from '../utils/exportUtils';
+
+interface DashboardPageProps {
+  onNavigate: (route: AppRoute, options?: { section?: string; authMode?: 'login' | 'signup' }) => void;
+  session: UserSession | null;
+  credits: number;
+  notifications: { id: string; title: string; time: string; unread: boolean }[];
+  onMarkNotificationsRead: () => void;
+  onSignOut: () => void;
+  currentJob: ScrapeJobSummary;
+  jobHistory: ScrapeJobSummary[];
+  isPreviewData: boolean;
+  onSelectJob: (jobId: string) => void;
+  onJobCreated: (job: ScrapeJobSummary, creditsCost: number) => void;
+  onAppendLeads: (leads: LeadItem[]) => void;
+  onOpenLeadSeo: (lead: LeadItem) => void;
+  onUpgradePlan: (plan: 'Starter' | 'Pro' | 'Premium', bonusCredits: number) => void;
+  onToast: (message: string) => void;
+}
+
+const SUGGESTIONS = [
+  'Plumbers in East London — no website',
+  'Dentists in Manchester',
+  'Roofers in Birmingham — no website',
+  'Cleaners in Leeds',
+];
+
+export const DashboardPage: React.FC<DashboardPageProps> = ({
+  onNavigate,
+  session,
+  credits,
+  notifications,
+  onMarkNotificationsRead,
+  onSignOut,
+  currentJob,
+  jobHistory,
+  isPreviewData,
+  onSelectJob,
+  onJobCreated,
+  onAppendLeads,
+  onOpenLeadSeo,
+  onUpgradePlan,
+  onToast,
+}) => {
+  const [promptInput, setPromptInput] = useState('');
+  const [leadLimitSelect, setLeadLimitSelect] = useState<'100' | '250' | '500' | 'custom'>('100');
+  const [customLimit, setCustomLimit] = useState('150');
+  const [websiteEnriched, setWebsiteEnriched] = useState(true);
+  const [onlyEmailLead, setOnlyEmailLead] = useState(true);
+  const [basicSeoAudit, setBasicSeoAudit] = useState(false);
+  const [seoRunPageSpeed, setSeoRunPageSpeed] = useState(false);
+  const [seoRunOpenPageRank, setSeoRunOpenPageRank] = useState(false);
+
+  const [isScraping, setIsScraping] = useState(false);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [liveStatusText, setLiveStatusText] = useState<string | null>(null);
+  const eventSourceRef = useRef<EventSource | null>(null);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [scrapeError, setScrapeError] = useState<string | null>(null);
+
+  const [filterMode, setFilterMode] = useState<'all' | 'noweb' | 'email' | 'hot'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [checkoutPlan, setCheckoutPlan] = useState<UpgradePlan | null>(null);
+
+  // Entrance choreography: dark veil → glowing prompt card settles → veil lifts → page loads
+  const [entranceStage, setEntranceStage] = useState<'dark' | 'revealing' | 'done'>('dark');
+
+  useEffect(() => {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setEntranceStage('done');
+      return;
+    }
+    const t1 = window.setTimeout(() => setEntranceStage('revealing'), 1150);
+    const t2 = window.setTimeout(() => setEntranceStage('done'), 2350);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, []);
+
+  const effectiveLimit =
+    leadLimitSelect === 'custom'
+      ? Math.min(1000, Math.max(10, Number(customLimit) || 100))
+      : Number(leadLimitSelect);
+
+  const filteredLeads = useMemo(() => {
+    return currentJob.leads.filter((lead) => {
+      if (filterMode === 'noweb' && !lead.noWebsite) return false;
+      if (filterMode === 'email' && !lead.email) return false;
+      if (filterMode === 'hot' && !lead.hot) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const haystack = `${lead.name} ${lead.area} ${lead.category} ${lead.email || ''}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [currentJob.leads, filterMode, searchQuery]);
+
+  const noWebPercent =
+    currentJob.totalLeads > 0
+      ? Math.min(100, Math.round((currentJob.noWebsiteCount / currentJob.totalLeads) * 100))
+      : 31;
+  const emailPercent =
+    currentJob.totalLeads > 0
+      ? Math.min(100, Math.round((currentJob.emailsFoundCount / currentJob.totalLeads) * 100))
+      : 51;
+
+  useEffect(() => {
+    return () => {
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleStopScraping = async () => {
+    if (!activeJobId) return;
+    try {
+      await apiFetch(`/api/scrape/stop/${activeJobId}`, { method: 'POST' });
+      onToast('Stopping scrape job...');
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleStartScraping = async () => {
+    const query = promptInput.trim() || 'Plumbers in East London with no website';
+    if (!promptInput.trim()) {
+      setPromptInput(query);
+    }
+
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close();
+      eventSourceRef.current = null;
+    }
+
+    setScrapeError(null);
+    setIsScraping(true);
+    setLiveStatusText('Initializing scraper pipeline...');
+
+    try {
+      const res = await apiFetch('/api/scrape/start', {
+        method: 'POST',
+        body: JSON.stringify({
+          prompt: query,
+          target_leads: effectiveLimit,
+          scrape_website: websiteEnriched,
+          must_have_email: onlyEmailLead,
+          audit_seo: basicSeoAudit,
+          seo_run_pagespeed: basicSeoAudit && seoRunPageSpeed,
+          seo_run_open_pagerank: basicSeoAudit && seoRunOpenPageRank,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || data.error || 'Failed to start scrape.');
+      }
+
+      const jobId = data.job_id as string;
+      setActiveJobId(jobId);
+
+      const initialLiveJob: ScrapeJobSummary = {
+        id: jobId,
+        prompt: query,
+        locationLabel: query,
+        totalLeads: 0,
+        noWebsiteCount: 0,
+        emailsFoundCount: 0,
+        accuracyPercent: 95,
+        createdAt: 'Just now',
+        leads: [],
+      };
+      onJobCreated(initialLiveJob, 0);
+      setFilterMode('all');
+      setSearchQuery('');
+
+      const fp = encodeURIComponent(getDeviceFingerprint());
+      const tok = getAuthToken();
+      const streamUrl = `/api/scrape/stream/${encodeURIComponent(jobId)}?fp=${fp}${tok ? `&token=${encodeURIComponent(tok)}` : ''}`;
+      const es = new EventSource(streamUrl);
+      eventSourceRef.current = es;
+      let leadIndexCounter = 0;
+
+      es.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.current_area) {
+            setLiveStatusText(msg.current_area);
+          }
+          if (Array.isArray(msg.new_leads) && msg.new_leads.length > 0) {
+            const uiBatch = msg.new_leads.map((rawLead: Record<string, any>) =>
+              mapBackendLeadToUi(rawLead, leadIndexCounter++)
+            );
+            onAppendLeads(uiBatch);
+          }
+          if (msg.done) {
+            es.close();
+            eventSourceRef.current = null;
+            setIsScraping(false);
+            setActiveJobId(null);
+            setLiveStatusText(null);
+            if (msg.message) {
+              onToast(msg.message);
+            } else {
+              onToast(`Harvested ${Number(msg.leads_count || 0).toLocaleString()} leads`);
+            }
+          }
+        } catch {
+          // ignore malformed SSE frame
+        }
+      };
+
+      es.onerror = () => {
+        es.close();
+        eventSourceRef.current = null;
+        setIsScraping(false);
+        setActiveJobId(null);
+        setLiveStatusText(null);
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to start scrape.';
+      setScrapeError(msg);
+      onToast(msg);
+      setIsScraping(false);
+      setActiveJobId(null);
+      setLiveStatusText(null);
+    }
+  };
+
+  const handleLoadMore = async () => {
+    if (isLoadingMore) return;
+    if (isPreviewData) {
+      const existingIds = new Set(currentJob.leads.map((l) => l.id));
+      const remaining = EXTRA_PREVIEW_LEADS.filter((l) => !existingIds.has(l.id));
+      if (remaining.length > 0) {
+        onAppendLeads(remaining);
+        onToast(`Loaded ${remaining.length} more local leads`);
+        return;
+      }
+    }
+
+    setIsLoadingMore(true);
+    try {
+      const res = await fetch('/api/scrape', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: currentJob.prompt,
+          limit: effectiveLimit,
+          websiteEnriched,
+          onlyEmail: onlyEmailLead,
+          basicSeoAudit,
+          count: 4,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to load additional leads.');
+      if (Array.isArray(data.leads) && data.leads.length > 0) {
+        onAppendLeads(data.leads);
+        onToast(`Loaded ${data.leads.length} additional leads`);
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to load more leads.');
+    } finally {
+      setIsLoadingMore(false);
+    }
+  };
+
+  const handleCopyEmail = async (email: string) => {
+    try {
+      await navigator.clipboard.writeText(email);
+      onToast(`Copied ${email}`);
+    } catch {
+      onToast(email);
+    }
+  };
+
+  return (
+    <div className="bg-page text-ink font-body antialiased min-h-screen flex flex-col">
+      <WorkspaceHeader
+        activeRoute="dashboard"
+        onNavigate={onNavigate}
+        session={session}
+        credits={credits}
+        notifications={notifications}
+        onMarkNotificationsRead={onMarkNotificationsRead}
+        onSignOut={onSignOut}
+      />
+
+      {/* MAIN SINGLE-COLUMN WORKSPACE (max-width 1180px, sections 44px apart) */}
+      <main id="top" className="flex-1 w-full max-w-[1180px] mx-auto px-6 py-12 flex flex-col gap-11">
+        {/* 2. CENTERED GREETING & 3. GEMINI-STYLE PROMPT BOX */}
+        <section className="flex flex-col items-center gap-7">
+          <div className="dash-later dl-1 text-center max-w-3xl flex flex-col gap-3">
+            <h1 className="font-hero-display text-hero-display-dash text-ink tracking-tight text-balance">
+              Find leads that are <em className="italic font-semibold">ready to buy.</em>
+            </h1>
+            <p className="font-body text-body-lg text-muted max-w-2xl mx-auto">
+              Harvest Google Maps leads, extract verified public emails, and pitch with instant SEO audits — client-ready in minutes.
+            </p>
+          </div>
+
+          {/* Prompt Box: max-width 980px, white/cream-light, 26px radius, 20px padding */}
+          <div className="dash-spot-wrap">
+            <div aria-hidden="true" className="dash-spot-glow" />
+            {entranceStage !== 'done' && (
+              <div
+                aria-hidden="true"
+                className={`dash-ring${entranceStage === 'revealing' ? ' is-fading' : ''}`}
+              />
+            )}
+            <div className="dash-hero-card relative z-10 w-full max-w-[980px] bg-card border border-hairline rounded-prompt p-5 flex flex-col gap-4">
+            <textarea
+              id="prompt-input"
+              rows={2}
+              value={promptInput}
+              onChange={(e) => setPromptInput(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  handleStartScraping();
+                }
+              }}
+              placeholder="e.g. Plumbers in East London with no website"
+              aria-label="Search prompt"
+              className="w-full px-3 py-2 border-0 bg-transparent text-ink font-body text-body-lg placeholder:text-muted focus:ring-0 focus:outline-none resize-none"
+            />
+
+            {scrapeError && (
+              <div className="px-3.5 py-2.5 rounded-sm bg-accent-red-bg border border-accent-red/20 text-accent-red font-body text-body-sm">
+                {scrapeError}
+              </div>
+            )}
+
+            {/* Chips Row + Start Scraping */}
+            <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 pt-3 border-t border-hairline">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="dash-chip dc-1 relative inline-flex items-center">
+                  <span
+                    className="material-symbols-outlined text-[16px] text-muted absolute left-3 pointer-events-none"
+                    aria-hidden="true"
+                  >
+                    format_list_numbered
+                  </span>
+                  <select
+                    aria-label="Lead limit"
+                    value={leadLimitSelect}
+                    onChange={(e) =>
+                      setLeadLimitSelect(e.target.value as '100' | '250' | '500' | 'custom')
+                    }
+                    className="appearance-none bg-none pl-8 pr-8 py-1.5 rounded-full border border-hairline bg-page text-ink font-body text-body-sm focus:border-brand-blue focus:ring-0 cursor-pointer"
+                  >
+                    <option value="100">Up to 100 leads</option>
+                    <option value="250">Up to 250 leads</option>
+                    <option value="500">Up to 500 leads</option>
+                    <option value="custom">Custom limit</option>
+                  </select>
+                  <span
+                    className="material-symbols-outlined text-[18px] text-muted absolute right-2.5 pointer-events-none"
+                    aria-hidden="true"
+                  >
+                    expand_more
+                  </span>
+                </div>
+
+                {leadLimitSelect === 'custom' && (
+                  <input
+                    id="custom-lead-limit"
+                    type="number"
+                    min={10}
+                    max={1000}
+                    value={customLimit}
+                    onChange={(e) => setCustomLimit(e.target.value)}
+                    aria-label="Custom lead limit"
+                    className="w-24 px-3 py-1.5 rounded-full border border-hairline bg-page text-ink font-mono text-body-sm focus:border-brand-blue focus:outline-none tabular-nums"
+                  />
+                )}
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={websiteEnriched}
+                  onClick={() => setWebsiteEnriched((prev) => !prev)}
+                  className={`dash-chip dc-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border font-body text-body-sm cursor-pointer transition-colors whitespace-nowrap ${
+                    websiteEnriched
+                      ? 'border-brand-green bg-accent-green-bg text-accent-green'
+                      : 'border-hairline bg-page text-ink hover:border-brand-blue'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                    travel_explore
+                  </span>
+                  <span>Website Enriched</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={onlyEmailLead}
+                  onClick={() => setOnlyEmailLead((prev) => !prev)}
+                  className={`dash-chip dc-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border font-body text-body-sm cursor-pointer transition-colors whitespace-nowrap ${
+                    onlyEmailLead
+                      ? 'border-brand-blue bg-accent-blue-bg text-accent-blue'
+                      : 'border-hairline bg-page text-ink hover:border-brand-blue'
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                    mail
+                  </span>
+                  <span>Only Email Lead</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={basicSeoAudit}
+                  onClick={() => setBasicSeoAudit((prev) => !prev)}
+                  className={`dash-chip dc-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border font-body text-body-sm cursor-pointer transition-colors whitespace-nowrap ${
+                    basicSeoAudit
+                      ? 'border-accent-amber bg-accent-amber-bg text-accent-amber'
+                      : 'border-hairline bg-page text-ink hover:border-brand-blue'
+                  }`}
+                >
+                  <span
+                    className={`material-symbols-outlined text-[16px] ${
+                      basicSeoAudit ? 'text-accent-amber' : 'text-muted'
+                    }`}
+                    aria-hidden="true"
+                  >
+                    speed
+                  </span>
+                  <span>Basic SEO Audit (Free HTML)</span>
+                </button>
+              </div>
+
+              {basicSeoAudit && (
+                <div className="flex flex-wrap items-center gap-2 pl-1">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={seoRunPageSpeed}
+                    onClick={() => setSeoRunPageSpeed((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-mono text-label-xs cursor-pointer transition-colors whitespace-nowrap ${
+                      seoRunPageSpeed
+                        ? 'border-brand-blue bg-accent-blue-bg text-brand-blue'
+                        : 'border-hairline bg-page text-muted hover:border-brand-blue'
+                    }`}
+                    title="Uses Google PageSpeed API quota"
+                  >
+                    <span>+ PageSpeed API (Quota)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={seoRunOpenPageRank}
+                    onClick={() => setSeoRunOpenPageRank((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-mono text-label-xs cursor-pointer transition-colors whitespace-nowrap ${
+                      seoRunOpenPageRank
+                        ? 'border-brand-blue bg-accent-blue-bg text-brand-blue'
+                        : 'border-hairline bg-page text-muted hover:border-brand-blue'
+                    }`}
+                    title="Uses Open PageRank API quota"
+                  >
+                    <span>+ PageRank API (Quota)</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 shrink-0">
+                {isScraping && activeJobId && (
+                  <button
+                    type="button"
+                    onClick={handleStopScraping}
+                    className="h-12 px-4 rounded-full border border-accent-red bg-accent-red-bg text-accent-red font-body text-body-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 whitespace-nowrap"
+                  >
+                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      stop_circle
+                    </span>
+                    <span>Stop</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isScraping}
+                  onClick={handleStartScraping}
+                  className="h-12 px-6 rounded-full brand-gradient-btn text-card font-body text-body-md font-semibold inline-flex items-center gap-2 cursor-pointer hover:opacity-95 transition-opacity shrink-0 disabled:opacity-60 whitespace-nowrap"
+                >
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    {isScraping ? 'progress_activity' : 'bolt'}
+                  </span>
+                  <span>{isScraping ? 'Harvesting...' : 'Start Scraping'}</span>
+                </button>
+              </div>
+            </div>
+            {liveStatusText && (
+              <div className="px-4 pb-2 flex items-center gap-2 font-mono text-label-xs text-brand-blue">
+                <span className="w-2 h-2 rounded-full bg-brand-blue animate-pulse" />
+                <span>{liveStatusText}</span>
+              </div>
+            )}
+            </div>
+          </div>
+
+          {/* Suggestion Pills */}
+          <div className="dash-later dl-2 flex flex-col items-center gap-3">
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {SUGGESTIONS.map((suggestion) => (
+                <button
+                  key={suggestion}
+                  type="button"
+                  onClick={() => setPromptInput(suggestion)}
+                  className="px-3.5 py-1.5 rounded-full bg-card border border-hairline text-ink font-body text-body-sm hover:border-brand-blue cursor-pointer transition-colors"
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 4. OVERVIEW SECTION */}
+        <section id="overview" aria-labelledby="overview-heading" className="dash-later dl-3 flex flex-col gap-5">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="flex flex-col gap-1">
+              <h2 id="overview-heading" className="font-headline text-h2 text-ink">
+                Overview
+              </h2>
+              <p className="font-body text-body-md text-muted">
+                Results from your latest search — {currentJob.locationLabel}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCheckoutPlan('Pro')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full brand-gradient-btn text-card font-body text-body-sm font-semibold cursor-pointer hover:opacity-95 transition-opacity"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  upgrade
+                </span>
+                Upgrade Plan
+              </button>
+              {jobHistory.length > 1 && (
+                <div className="flex items-center gap-2">
+                  <label htmlFor="job-switcher" className="font-mono text-label-xs text-muted uppercase">
+                    My Jobs:
+                  </label>
+                <select
+                  id="job-switcher"
+                  value={currentJob.id}
+                  onChange={(e) => onSelectJob(e.target.value)}
+                  className="px-3 py-1.5 rounded-sm bg-card border border-hairline font-body text-body-sm text-ink focus:border-brand-blue focus:outline-none cursor-pointer"
+                >
+                  {jobHistory.map((job) => (
+                    <option key={job.id} value={job.id}>
+                      {job.locationLabel} ({job.totalLeads.toLocaleString()})
+                    </option>
+                  ))}
+                </select>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Four Stat Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+            <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col justify-between gap-3">
+              <span className="font-body text-body-sm text-muted">Total Leads Found</span>
+              <span className="font-mono text-stat text-ink tabular-nums">
+                {currentJob.totalLeads.toLocaleString()}
+              </span>
+              <div className="w-full h-1.5 rounded-full bg-page overflow-hidden">
+                <div className="h-full brand-gradient" style={{ width: '100%' }} />
+              </div>
+            </article>
+
+            <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col justify-between gap-3">
+              <span className="font-body text-body-sm text-muted">No Website — Ready to Pitch</span>
+              <span className="font-mono text-stat text-accent-amber tabular-nums">
+                {currentJob.noWebsiteCount.toLocaleString()}
+              </span>
+              <div className="w-full h-1.5 rounded-full bg-page overflow-hidden">
+                <div className="h-full bg-accent-amber" style={{ width: `${noWebPercent}%` }} />
+              </div>
+            </article>
+
+            <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col justify-between gap-3">
+              <span className="font-body text-body-sm text-muted">Emails Found</span>
+              <span className="font-mono text-stat text-accent-green tabular-nums">
+                {currentJob.emailsFoundCount.toLocaleString()}
+              </span>
+              <div className="w-full h-1.5 rounded-full bg-page overflow-hidden">
+                <div className="h-full bg-accent-green" style={{ width: `${emailPercent}%` }} />
+              </div>
+            </article>
+
+            <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col justify-between gap-3">
+              <span className="font-body text-body-sm text-muted">No Website Accuracy</span>
+              <span className="font-mono text-stat text-accent-blue tabular-nums">
+                {currentJob.accuracyPercent}%
+              </span>
+              <div className="w-full h-1.5 rounded-full bg-page overflow-hidden">
+                <div
+                  className="h-full brand-gradient"
+                  style={{ width: `${currentJob.accuracyPercent}%` }}
+                />
+              </div>
+            </article>
+          </div>
+        </section>
+
+        {/* 5. LIVE LEADS FEED */}
+        <section id="leads" aria-labelledby="feed-heading" className="dash-later dl-4 flex flex-col gap-5">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="flex flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 id="feed-heading" className="font-headline text-h2 text-ink">
+                  Live Leads Feed
+                </h2>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent-red-bg text-live-red font-mono text-label-xs">
+                  <span className="w-2 h-2 rounded-full bg-live-red animate-pulse" />
+                  <span>LIVE</span>
+                </span>
+                <span className="px-2.5 py-0.5 rounded-sm bg-page border border-hairline font-mono text-label-xs text-muted">
+                  {isPreviewData ? 'DESIGN PREVIEW DATA' : 'LIVE HARVEST DATA'}
+                </span>
+              </div>
+              <p className="font-body text-body-md text-muted">
+                Newest leads first — website scan, email and SEO score included.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  exportLeadsToCsv(filteredLeads, 'leadpulse-feed.csv');
+                  onToast(`Exported ${filteredLeads.length} filtered leads to CSV`);
+                }}
+                className="px-3.5 py-2 rounded-sm bg-card border border-hairline text-ink font-body text-body-sm hover:border-brand-blue cursor-pointer whitespace-nowrap"
+              >
+                Download Feed CSV
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!isPreviewData) {
+                    const res = await apiFetch(`/api/scrape/download/${currentJob.id}?format=xlsx&include_seo=true`);
+                    if (res.ok) {
+                      const blob = await res.blob();
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `leads_${currentJob.id}.xlsx`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      onToast(`Exported ${currentJob.leads.length} leads to Excel XLSX`);
+                      return;
+                    }
+                  }
+                  exportLeadsToXlsx(currentJob.leads, 'leadpulse-leads.xlsx');
+                  onToast(`Exported ${currentJob.leads.length} leads to Excel XLSX`);
+                }}
+                className="px-3.5 py-2 rounded-sm bg-card border border-hairline text-ink font-body text-body-sm hover:border-brand-blue cursor-pointer whitespace-nowrap"
+              >
+                Export Excel XLSX
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!isPreviewData) {
+                    const res = await apiFetch(`/api/scrape/download/${currentJob.id}?format=csv&include_seo=true`);
+                    if (res.ok) {
+                      const blob = await res.blob();
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `leads_${currentJob.id}.csv`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      onToast(`Exported all ${currentJob.leads.length} leads to CSV`);
+                      return;
+                    }
+                  }
+                  exportLeadsToCsv(currentJob.leads, 'leadpulse-all-leads.csv');
+                  onToast(`Exported all ${currentJob.leads.length} leads to CSV`);
+                }}
+                className="px-4 py-2 rounded-sm brand-gradient-btn text-card font-body text-body-sm font-semibold cursor-pointer whitespace-nowrap"
+              >
+                Download All CSV
+              </button>
+            </div>
+          </div>
+
+          {/* Tabs + Search Field */}
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-1.5 bg-card border border-hairline rounded-md p-1">
+              {(
+                [
+                  { key: 'all', label: 'All Leads' },
+                  { key: 'noweb', label: 'No Website' },
+                  { key: 'email', label: 'With Email' },
+                  { key: 'hot', label: 'Hot Priority' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setFilterMode(tab.key)}
+                  className={`px-3.5 py-1.5 rounded-sm font-body text-body-sm cursor-pointer transition-colors whitespace-nowrap ${
+                    filterMode === tab.key
+                      ? 'bg-ink text-card'
+                      : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full sm:w-72 flex items-center">
+              <span
+                className="material-symbols-outlined text-[18px] text-muted absolute left-3 pointer-events-none"
+                aria-hidden="true"
+              >
+                search
+              </span>
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search business, area or category"
+                aria-label="Search business, area or category"
+                className="w-full pl-9 pr-3 py-2 rounded-sm bg-card border border-hairline text-ink font-body text-body-sm placeholder:text-muted focus:border-brand-blue focus:ring-0 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Lead Cards List */}
+          <div id="lead-cards-list" className="flex flex-col gap-3">
+            {isScraping ? (
+              Array.from({ length: 4 }).map((_, i) => (
+                <div
+                  key={`skeleton-${i}`}
+                  className="bg-card border border-hairline rounded-lg px-5 py-4 h-20 animate-pulse flex items-center justify-between"
+                >
+                  <div className="flex items-center gap-4">
+                    <div className="w-11 h-11 rounded-md bg-hairline" />
+                    <div className="flex flex-col gap-2">
+                      <div className="w-48 h-4 rounded bg-hairline" />
+                      <div className="w-32 h-3 rounded bg-hairline" />
+                    </div>
+                  </div>
+                  <div className="w-40 h-6 rounded-full bg-hairline" />
+                </div>
+              ))
+            ) : filteredLeads.length === 0 ? (
+              <div className="bg-card border border-hairline rounded-lg p-8 text-center flex flex-col items-center gap-3">
+                <p className="font-headline text-card-title text-ink">
+                  No leads match the current filter
+                </p>
+                <p className="font-body text-body-sm text-muted">
+                  Try clearing your search query or switching back to All Leads.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterMode('all');
+                    setSearchQuery('');
+                  }}
+                  className="px-4 py-2 rounded-full bg-ink text-card font-body text-body-sm font-semibold cursor-pointer"
+                >
+                  Reset filters
+                </button>
+              </div>
+            ) : (
+              filteredLeads.map((item) => (
+                <article
+                  key={item.id}
+                  className="bg-card border border-hairline rounded-lg px-5 py-4 flex flex-wrap items-center justify-between gap-4"
+                >
+                  <div className="flex items-center gap-4 min-w-0">
+                    <div
+                      className={`w-11 h-11 rounded-md ${item.tileBg} font-headline text-label-sm flex items-center justify-center shrink-0`}
+                    >
+                      {item.initials}
+                    </div>
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="font-headline text-card-title text-ink">{item.name}</h3>
+                        <span className="inline-flex items-center gap-1 font-mono text-label-xs text-ink tabular-nums">
+                          <span
+                            className="material-symbols-outlined text-[15px] text-star-gold"
+                            style={{ fontVariationSettings: "'FILL' 1" }}
+                            aria-hidden="true"
+                          >
+                            star
+                          </span>
+                          <span>{item.rating}</span>
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 font-body text-body-sm text-muted">
+                        <span>{item.area}</span>
+                        <span className="font-mono tabular-nums">{item.phone}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {item.noWebsite ? (
+                      <span className="px-2.5 py-0.5 rounded-full bg-accent-red-bg text-accent-red font-mono text-label-xs whitespace-nowrap">
+                        NO WEBSITE
+                      </span>
+                    ) : (
+                      <span className="px-2.5 py-0.5 rounded-full bg-accent-green-bg text-accent-green font-mono text-label-xs whitespace-nowrap">
+                        Has website
+                      </span>
+                    )}
+
+                    {item.email && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyEmail(item.email!)}
+                        title="Click to copy email"
+                        className="px-2.5 py-0.5 rounded-full bg-accent-blue-bg text-accent-blue font-mono text-label-xs hover:opacity-85 cursor-pointer"
+                      >
+                        {item.email}
+                      </button>
+                    )}
+
+                    {item.hot && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-accent-amber-bg text-accent-amber font-mono text-label-xs whitespace-nowrap">
+                        HOT LEAD
+                      </span>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenLeadSeo(item)}
+                      className="px-3 py-1 rounded-full bg-page border border-hairline text-ink font-body text-label-xs font-semibold hover:border-brand-blue inline-flex items-center cursor-pointer whitespace-nowrap"
+                    >
+                      View SEO
+                    </button>
+                  </div>
+                </article>
+              ))
+            )}
+          </div>
+
+          <div className="flex justify-center pt-1">
+            <button
+              type="button"
+              disabled={isLoadingMore}
+              onClick={handleLoadMore}
+              className="px-5 py-2.5 rounded-full bg-card border border-hairline text-ink font-body text-body-sm font-semibold hover:border-brand-blue cursor-pointer disabled:opacity-60"
+            >
+              {isLoadingMore ? 'Loading more leads...' : 'Load more leads'}
+            </button>
+          </div>
+        </section>
+
+        {/* 7. FEATURE STRIP (4 ITEMS) */}
+        <section
+          aria-label="Platform capabilities"
+          className="dash-later dl-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch"
+        >
+          <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col gap-2">
+            <span className="material-symbols-outlined text-[22px] text-brand-blue" aria-hidden="true">
+              map
+            </span>
+            <h3 className="font-headline text-card-title text-ink">Google Maps Data</h3>
+            <p className="font-body text-body-sm text-muted text-balance">
+              Extract verified business names, ratings, phone numbers, and street addresses in minutes.
+            </p>
+          </article>
+
+          <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col gap-2">
+            <span className="material-symbols-outlined text-[22px] text-brand-green" aria-hidden="true">
+              travel_explore
+            </span>
+            <h3 className="font-headline text-card-title text-ink">Website Scan</h3>
+            <p className="font-body text-body-sm text-muted text-balance">
+              Automatically detect missing websites, broken domains, CMS platforms, and public emails.
+            </p>
+          </article>
+
+          <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col gap-2">
+            <span className="material-symbols-outlined text-[22px] text-accent-amber" aria-hidden="true">
+              speed
+            </span>
+            <h3 className="font-headline text-card-title text-ink">SEO Health Score</h3>
+            <p className="font-body text-body-sm text-muted text-balance">
+              Score every prospect from 0 to 100 so you can pitch high-impact web fixes first.
+            </p>
+          </article>
+
+          <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col gap-2">
+            <span className="material-symbols-outlined text-[22px] text-brand-sky" aria-hidden="true">
+              auto_awesome
+            </span>
+            <h3 className="font-headline text-card-title text-ink">AI Icebreakers</h3>
+            <p className="font-body text-body-sm text-muted text-balance">
+              Generate tailored outreach openers referencing each business&rsquo;s website and rating gaps.
+            </p>
+          </article>
+        </section>
+      </main>
+
+      {/* 8. FOOTER */}
+      {/* Full-width wordmark band above the footer */}
+      <WordmarkFooter />
+
+      <footer className="mt-auto border-t border-hairline bg-card">
+        <div className="max-w-[1180px] mx-auto px-6 py-6 flex flex-wrap items-center justify-between gap-4">
+          <p className="font-body text-body-sm text-muted">
+            LeadPulse — Google Maps lead generation, website scans and SEO audits.
+          </p>
+          <nav aria-label="Footer" className="flex items-center gap-6">
+            <a href="#overview" className="font-body text-body-sm text-muted hover:text-ink">
+              Overview
+            </a>
+            <a href="#leads" className="font-body text-body-sm text-muted hover:text-ink">
+              Leads
+            </a>
+            <button
+              type="button"
+              onClick={() => onNavigate('pricing')}
+              className="font-body text-body-sm text-muted hover:text-ink cursor-pointer"
+            >
+              Pricing
+            </button>
+          </nav>
+        </div>
+      </footer>
+
+      {/* Dark entrance veil — lifts after the glowing prompt card settles */}
+      {entranceStage !== 'done' && (
+        <div
+          aria-hidden="true"
+          className={`dash-veil${entranceStage === 'revealing' ? ' is-revealing' : ''}`}
+        />
+      )}
+
+      {/* Payment Request Modal — guests: name+email form; logged-in: 1-click confirm */}
+      {checkoutPlan && (
+        <PaymentRequestModal
+          plan={checkoutPlan}
+          session={session}
+          onClose={() => setCheckoutPlan(null)}
+          onToast={onToast}
+          onPlanChange={setCheckoutPlan}
+        />
+      )}
+    </div>
+  );
+};

@@ -7,7 +7,7 @@ import io
 import re
 import json
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, Header, HTTPException, Response, status
 from pydantic import BaseModel, Field
 
 from backend.seo_audit.models import (
@@ -24,8 +24,21 @@ from backend.seo_audit.models import (
 from backend.seo_audit.auditor import audit_single_business, audit_bulk_businesses
 from backend.seo_audit.ai_report import generate_ai_audit_report
 from backend.seo_audit.pdf_exporter import generate_audit_pdf
+from backend.seo_audit.fetcher import validate_public_http_url, SSRFBlockedError
+from backend import security
 
 router = APIRouter(prefix="", tags=["SEO Audit"])
+
+
+def _require_public_url(url: str) -> str:
+    """Fix #1: reject user-supplied URLs that target internal/private hosts (SSRF)."""
+    try:
+        return validate_public_http_url(url)
+    except SSRFBlockedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"URL is not allowed: {exc}",
+        )
 
 
 class PageSpeedRequest(BaseModel):
@@ -174,6 +187,7 @@ def seo_audit_endpoint(payload: AuditInput) -> SEOReport:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="A valid website URL is required for SEO audit.",
         )
+    payload.url = _require_public_url(payload.url)
     report = audit_single_business(payload)
     _persist_seo_report_to_temp_lead(payload.job_id, payload.place_id, report)
     return report
@@ -207,6 +221,7 @@ def seo_audit_company_endpoint(payload: CompanySeoAuditRequest) -> CompanySeoAud
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Target company has no website URL (provide url or a scraped lead with website_url).",
         )
+    target_url = _require_public_url(target_url)
 
     audit_input = AuditInput(
         url=target_url,
@@ -263,6 +278,9 @@ def seo_audit_bulk_endpoint(payload: List[AuditInput]) -> List[SEOReport]:
     """Performs concurrent on-demand Local SEO audits for a batch of business websites."""
     if not payload:
         return []
+    for item in payload:
+        if item.url and item.url.strip():
+            item.url = _require_public_url(item.url)
     return audit_bulk_businesses(payload)
 
 
@@ -277,7 +295,7 @@ def generate_report_endpoint(payload: GenerateReportRequest) -> AIAuditReport:
                 detail="A valid website URL or audit_input is required to generate report.",
             )
         audit_input = AuditInput(
-            url=payload.url,
+            url=_require_public_url(payload.url),
             business_name=payload.business_name,
             category=payload.category,
             city=payload.city,
@@ -325,7 +343,7 @@ def export_pdf_endpoint(payload: ExportPdfRequest):
                     detail="A valid website URL, audit_input, or report_data is required for PDF export.",
                 )
             audit_input = AuditInput(
-                url=payload.url,
+                url=_require_public_url(payload.url),
                 business_name=payload.business_name,
                 category=payload.category,
                 city=payload.city,
@@ -441,6 +459,7 @@ def run_pagespeed_endpoint(payload: PageSpeedRequest) -> PageSpeedResult:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="A valid website URL is required for PageSpeed check.",
         )
+    _require_public_url(payload.url)
     try:
         from backend.seo_audit import pagespeed as ps_module
         if hasattr(ps_module, "check_pagespeed"):
@@ -458,6 +477,27 @@ def run_pagespeed_endpoint(payload: PageSpeedRequest) -> PageSpeedResult:
     )
 
 
+@router.post("/seo-audit/open-pagerank", summary="Run Open PageRank domain authority check")
+@router.post("/seo-audit/pagerank", summary="Run Open PageRank domain authority check (alias)")
+def run_open_pagerank_endpoint(payload: PageSpeedRequest) -> Dict[str, Any]:
+    """Runs on-demand Open PageRank check with graceful fallback."""
+    if not payload.url or not payload.url.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A valid website URL is required for Open PageRank check.",
+        )
+    _require_public_url(payload.url)
+    from backend.seo_audit.open_pagerank import fetch_open_pagerank
+    res = fetch_open_pagerank(payload.url)
+    score_str = f"{res.page_rank_decimal}/10" if res.page_rank_decimal is not None else "N/A"
+    return {
+        **res.model_dump(),
+        "score": score_str,
+        "globalRank": res.rank or "N/A",
+        "source": res.status,
+    }
+
+
 @router.get("/agency/branding", response_model=AgencyBranding, summary="Get Agency Branding profile")
 def get_agency_branding_endpoint() -> AgencyBranding:
     """Returns the configured white-label agency branding profile."""
@@ -465,6 +505,10 @@ def get_agency_branding_endpoint() -> AgencyBranding:
 
 
 @router.post("/agency/branding", response_model=AgencyBranding, summary="Save Agency Branding profile")
-def save_agency_branding_endpoint(branding: AgencyBranding) -> AgencyBranding:
-    """Updates and saves the white-label agency branding profile."""
+def save_agency_branding_endpoint(
+    branding: AgencyBranding,
+    authorization: Optional[str] = Header(None),
+) -> AgencyBranding:
+    """Updates and saves the white-label agency branding profile. Admin only (Fix #4)."""
+    security.require_admin_user(authorization)
     return _save_branding(branding)

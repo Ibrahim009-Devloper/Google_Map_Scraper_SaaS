@@ -296,6 +296,17 @@ def export_leads_to_json(leads: List[LeadItem], filepath: str) -> None:
         f.write("]\n")
 
 
+def _csv_safe(value: Any) -> Any:
+    """
+    Fix #8: neutralize CSV/Excel formula injection. If a cell begins with
+    =, +, -, @, Tab or CR, Excel/Sheets may evaluate it as a formula. Prefix
+    such values with a single quote so they are treated as plain text.
+    """
+    if isinstance(value, str) and value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
 def export_leads_to_csv(leads: List[LeadItem], filepath: str) -> None:
     """
     Exports leads list to UTF-8-SIG CSV file for direct opening in Excel/Google Sheets.
@@ -372,6 +383,8 @@ def export_leads_to_csv(leads: List[LeadItem], filepath: str) -> None:
                     "lead_pitch_priority": sr.get("lead_pitch_priority") or "",
                     "icebreaker_hook": sr.get("icebreaker_hook") or "",
                 })
+            # Fix #8: sanitize every cell before it reaches the CSV writer.
+            row = {key: _csv_safe(val) for key, val in row.items()}
             writer.writerow(row)
 
 

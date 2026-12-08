@@ -1,0 +1,530 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  buildReportForLead,
+  DEFAULT_APEX_REPORT,
+  INITIAL_JOB,
+} from './data/defaultData';
+import {
+  apiFetch,
+  mapBackendLeadToUi,
+  mapBackendSeoReportToUi,
+  setAuthToken,
+} from './utils/api';
+import { AuthPage } from './pages/AuthPage';
+import { ContactPage } from './pages/ContactPage';
+import { CustomSeoAuditPage } from './pages/CustomSeoAuditPage';
+import { DashboardPage } from './pages/DashboardPage';
+import { LandingPage } from './pages/LandingPage';
+import { PricingPage } from './pages/PricingPage';
+import { SeoReportPage } from './pages/SeoReportPage';
+import {
+  AppRoute,
+  LeadItem,
+  ScrapeJobSummary,
+  SeoReportData,
+  UserSession,
+} from './types';
+
+function parseRouteFromHash(): {
+  route: AppRoute;
+  authMode: 'login' | 'signup';
+  section?: string;
+} {
+  const hash = window.location.hash.replace(/^#/, '');
+  if (!hash || hash === '/' || hash === 'landing') {
+    return { route: 'landing', authMode: 'login' };
+  }
+  if (hash.startsWith('login')) {
+    const mode = hash.includes('mode=signup') ? 'signup' : 'login';
+    return { route: 'login', authMode: mode };
+  }
+  if (hash.startsWith('signup') || hash.startsWith('create-account')) {
+    return { route: 'login', authMode: 'signup' };
+  }
+  if (hash.startsWith('dashboard')) {
+    const [, sec] = hash.split(':');
+    return { route: 'dashboard', authMode: 'login', section: sec };
+  }
+  if (hash.startsWith('pricing')) {
+    return { route: 'pricing', authMode: 'login' };
+  }
+  if (hash.startsWith('seo-audit')) {
+    return { route: 'seo-audit', authMode: 'login' };
+  }
+  if (hash.startsWith('seo-report')) {
+    return { route: 'seo-report', authMode: 'login' };
+  }
+  if (hash.startsWith('contact')) {
+    return { route: 'contact', authMode: 'login' };
+  }
+  return { route: 'landing', authMode: 'login' };
+}
+
+export default function App() {
+  const initialParsed = parseRouteFromHash();
+
+  const [route, setRoute] = useState<AppRoute>(initialParsed.route);
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>(initialParsed.authMode);
+
+  const [session, setSession] = useState<UserSession | null>(() => {
+    try {
+      const saved = localStorage.getItem('leadpulse_session');
+      return saved ? (JSON.parse(saved) as UserSession) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const [credits, setCredits] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('leadpulse_session');
+      if (saved) {
+        const parsed = JSON.parse(saved) as UserSession;
+        if (typeof parsed.credits === 'number') return parsed.credits;
+      }
+    } catch {
+      // ignore
+    }
+    return 2450;
+  });
+
+  const [jobHistory, setJobHistory] = useState<ScrapeJobSummary[]>([INITIAL_JOB]);
+  const [currentJobId, setCurrentJobId] = useState<string>(INITIAL_JOB.id);
+  const [activeReport, setActiveReport] = useState<SeoReportData>(DEFAULT_APEX_REPORT);
+  const [recentAudits, setRecentAudits] = useState<SeoReportData[]>([]);
+
+  const [notifications, setNotifications] = useState([
+    {
+      id: 'notif-1',
+      title: 'East London Plumbers run finished — 386 no-website leads ready',
+      time: '2m ago',
+      unread: true,
+    },
+    {
+      id: 'notif-2',
+      title: 'Apex Plumbing SEO Report scored 78/100 (High Priority)',
+      time: '14m ago',
+      unread: false,
+    },
+  ]);
+
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = setTimeout(() => setToastMessage(null), 2600);
+    return () => clearTimeout(timer);
+  }, [toastMessage]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const parsed = parseRouteFromHash();
+      setRoute(parsed.route);
+      setAuthMode(parsed.authMode);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const navigate = useCallback(
+    (
+      nextRoute: AppRoute,
+      options?: { section?: string; authMode?: 'login' | 'signup' }
+    ) => {
+      if (options?.authMode) {
+        setAuthMode(options.authMode);
+      }
+      setRoute(nextRoute);
+
+      let hashStr = nextRoute as string;
+      if (nextRoute === 'login' && options?.authMode === 'signup') {
+        hashStr = 'login?mode=signup';
+      } else if (nextRoute === 'dashboard' && options?.section) {
+        hashStr = `dashboard:${options.section}`;
+      }
+      window.location.hash = hashStr;
+
+      if (options?.section) {
+        setTimeout(() => {
+          const el = document.getElementById(options.section!);
+          if (el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          } else {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        }, 60);
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    []
+  );
+
+  const currentJob =
+    jobHistory.find((j) => j.id === currentJobId) || jobHistory[0] || INITIAL_JOB;
+  const isPreviewData = currentJob.id === INITIAL_JOB.id;
+
+  const refreshQuotaAndHistory = useCallback(async () => {
+    try {
+      const qRes = await apiFetch('/api/quota');
+      if (qRes.ok) {
+        const qData = await qRes.json();
+        if (typeof qData.remaining === 'number') {
+          setCredits(qData.remaining);
+        }
+      }
+    } catch {
+      // ignore offline quota check
+    }
+    try {
+      const hRes = await apiFetch('/api/scrape/history');
+      if (hRes.ok) {
+        const hData = await hRes.json();
+        const rawJobs = Array.isArray(hData.jobs) ? hData.jobs : [];
+        if (rawJobs.length > 0) {
+          const mapped: ScrapeJobSummary[] = rawJobs.map((j: Record<string, any>) => ({
+            id: j.job_id,
+            prompt: j.prompt || j.keyword || 'Saved Scrape Job',
+            locationLabel: j.keyword || j.prompt || 'Saved Job',
+            totalLeads: Number(j.leads_count || 0),
+            noWebsiteCount: 0,
+            emailsFoundCount: 0,
+            accuracyPercent: 95,
+            createdAt: j.created_at
+              ? new Date(j.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+              : 'Recent',
+            leads: [],
+          }));
+          setJobHistory((prev) => {
+            const existingMap = new Map(prev.map((p) => [p.id, p]));
+            const merged = mapped.map((m) => {
+              const old = existingMap.get(m.id);
+              return old && old.leads.length > 0 ? { ...m, leads: old.leads, noWebsiteCount: old.noWebsiteCount, emailsFoundCount: old.emailsFoundCount } : m;
+            });
+            return [...merged, INITIAL_JOB];
+          });
+        }
+      }
+    } catch {
+      // ignore offline history check
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshQuotaAndHistory();
+  }, [refreshQuotaAndHistory]);
+
+  const handleAuthenticate = (newSession: UserSession, message: string) => {
+    setSession(newSession);
+    setCredits(newSession.credits);
+    try {
+      localStorage.setItem('leadpulse_session', JSON.stringify(newSession));
+    } catch {
+      // ignore storage errors
+    }
+    showToast(message);
+    refreshQuotaAndHistory();
+    navigate('dashboard');
+  };
+
+  const handleSignOut = () => {
+    setAuthToken(null);
+    setSession(null);
+    setCredits(25);
+    try {
+      localStorage.removeItem('leadpulse_session');
+    } catch {
+      // ignore
+    }
+    refreshQuotaAndHistory();
+    showToast('Signed out of LeadPulse');
+    navigate('landing');
+  };
+
+  const handleJobCreated = (job: ScrapeJobSummary, creditsCost: number) => {
+    setJobHistory((prev) => [job, ...prev]);
+    setCurrentJobId(job.id);
+    setCredits((prev) => {
+      const next = Math.max(0, prev - creditsCost);
+      if (session) {
+        const updated = { ...session, credits: next };
+        setSession(updated);
+        try {
+          localStorage.setItem('leadpulse_session', JSON.stringify(updated));
+        } catch {
+          // ignore
+        }
+      }
+      return next;
+    });
+    setNotifications((prev) => [
+      {
+        id: `notif-${Date.now()}`,
+        title: `${job.locationLabel} finished — ${job.totalLeads.toLocaleString()} leads found`,
+        time: 'Just now',
+        unread: true,
+      },
+      ...prev,
+    ]);
+  };
+
+  const handleAppendLeads = (moreLeads: LeadItem[]) => {
+    setJobHistory((prev) =>
+      prev.map((job) =>
+        job.id === currentJob.id
+          ? { ...job, leads: [...job.leads, ...moreLeads] }
+          : job
+      )
+    );
+  };
+
+  const handleOpenLeadSeo = async (lead: LeadItem) => {
+    if (lead.report) {
+      setActiveReport(lead.report);
+      navigate('seo-report');
+      return;
+    }
+    if (!lead.noWebsite && lead.websiteUrl) {
+      showToast(`Running Basic SEO Audit for ${lead.name}...`);
+      try {
+        const res = await apiFetch('/api/seo-audit/company', {
+          method: 'POST',
+          body: JSON.stringify({
+            job_id: currentJob.id !== INITIAL_JOB.id ? currentJob.id : undefined,
+            place_id: lead.id,
+            url: lead.websiteUrl,
+            business_name: lead.name,
+            category: lead.category,
+            city: lead.area,
+            phone: lead.phone !== '—' ? lead.phone : undefined,
+            rating: Number.isFinite(Number(lead.rating)) ? Number(lead.rating) : undefined,
+            reviews_count: lead.reviewsCount,
+            run_pagespeed: false,
+            run_open_pagerank: false,
+            run_ai_report: false,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const mapped = mapBackendSeoReportToUi(data.seo_report, {
+            id: lead.id,
+            businessName: lead.name,
+            location: lead.area,
+            phone: lead.phone,
+            rating: lead.rating,
+            reviewsCount: lead.reviewsCount,
+            aiReport: data.ai_report,
+          });
+          setJobHistory((prev) =>
+            prev.map((job) =>
+              job.id === currentJob.id
+                ? {
+                    ...job,
+                    leads: job.leads.map((l) =>
+                      l.id === lead.id
+                        ? { ...l, seoScore: mapped.seoHealthScore, priority: mapped.priority, report: mapped }
+                        : l
+                    ),
+                  }
+                : job
+            )
+          );
+          setActiveReport(mapped);
+          navigate('seo-report');
+          return;
+        }
+      } catch {
+        // fall through to local fallback
+      }
+    }
+    const report = buildReportForLead(lead);
+    setActiveReport(report);
+    navigate('seo-report');
+  };
+
+  const handleUpdateReport = (updated: SeoReportData) => {
+    setActiveReport(updated);
+    setRecentAudits((prev) =>
+      prev.map((r) => (r.id === updated.id ? updated : r))
+    );
+    setJobHistory((prev) =>
+      prev.map((job) => ({
+        ...job,
+        leads: job.leads.map((lead) =>
+          lead.name === updated.businessName ? { ...lead, report: updated } : lead
+        ),
+      }))
+    );
+  };
+
+  const handleAuditCompleted = (report: SeoReportData) => {
+    setActiveReport(report);
+    setRecentAudits((prev) => [report, ...prev]);
+    setCredits((prev) => Math.max(0, prev - 10));
+    setNotifications((prev) => [
+      {
+        id: `notif-${Date.now()}`,
+        title: `SEO Audit ready for ${report.businessName} (${report.seoHealthScore}/100)`,
+        time: 'Just now',
+        unread: true,
+      },
+      ...prev,
+    ]);
+    navigate('seo-report');
+  };
+
+  const handleUpgradePlan = (plan: 'Starter' | 'Pro' | 'Premium', bonusCredits: number) => {
+    setCredits((prev) => {
+      const next = plan === 'Starter' ? Math.max(prev, 50) : prev + bonusCredits;
+      const baseSession: UserSession = session || {
+        name: 'Imran Siddiqui',
+        agencyName: 'Northbridge Digital',
+        email: 'imran@northbridgedigital.co.uk',
+        initials: 'IS',
+        plan,
+        credits: next,
+      };
+      const updated = { ...baseSession, plan, credits: next };
+      setSession(updated);
+      try {
+        localStorage.setItem('leadpulse_session', JSON.stringify(updated));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const handleMarkNotificationsRead = () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
+  };
+
+  return (
+    <>
+      {route === 'landing' && <LandingPage onNavigate={navigate} />}
+
+      {route === 'contact' && (
+        <ContactPage onNavigate={navigate} onToast={showToast} />
+      )}
+
+      {route === 'login' && (
+        <AuthPage
+          initialMode={authMode}
+          onNavigate={(r) => navigate(r)}
+          onAuthenticate={handleAuthenticate}
+          onToast={showToast}
+        />
+      )}
+
+      {route === 'pricing' && (
+        <PricingPage
+          onNavigate={navigate}
+          session={session}
+          credits={credits}
+          notifications={notifications}
+          onMarkNotificationsRead={handleMarkNotificationsRead}
+          onSignOut={handleSignOut}
+          onUpgradePlan={handleUpgradePlan}
+          onToast={showToast}
+        />
+      )}
+
+      {route === 'dashboard' && (
+        <DashboardPage
+          onNavigate={navigate}
+          session={session}
+          credits={credits}
+          notifications={notifications}
+          onMarkNotificationsRead={handleMarkNotificationsRead}
+          onSignOut={handleSignOut}
+          currentJob={currentJob}
+          jobHistory={jobHistory}
+          isPreviewData={isPreviewData}
+          onSelectJob={async (jobId) => {
+            setCurrentJobId(jobId);
+            const target = jobHistory.find((j) => j.id === jobId);
+            if (target && target.leads.length === 0 && jobId !== INITIAL_JOB.id) {
+              try {
+                const res = await apiFetch(`/api/scrape/download/${jobId}?format=json`);
+                if (res.ok) {
+                  const rawLeads = await res.json();
+                  if (Array.isArray(rawLeads)) {
+                    const uiLeads = rawLeads.map((l, idx) => mapBackendLeadToUi(l, idx));
+                    setJobHistory((prev) =>
+                      prev.map((j) =>
+                        j.id === jobId
+                          ? {
+                              ...j,
+                              leads: uiLeads,
+                              totalLeads: uiLeads.length,
+                              noWebsiteCount: uiLeads.filter((x) => x.noWebsite).length,
+                              emailsFoundCount: uiLeads.filter((x) => Boolean(x.email)).length,
+                            }
+                          : j
+                      )
+                    );
+                  }
+                }
+              } catch {
+                // ignore
+              }
+            }
+            showToast('Loaded saved job results');
+          }}
+          onJobCreated={handleJobCreated}
+          onAppendLeads={handleAppendLeads}
+          onOpenLeadSeo={handleOpenLeadSeo}
+          onUpgradePlan={handleUpgradePlan}
+          onToast={showToast}
+        />
+      )}
+
+      {route === 'seo-audit' && (
+        <CustomSeoAuditPage
+          onNavigate={navigate}
+          session={session}
+          credits={credits}
+          notifications={notifications}
+          onMarkNotificationsRead={handleMarkNotificationsRead}
+          onSignOut={handleSignOut}
+          recentAudits={recentAudits}
+          onAuditCompleted={handleAuditCompleted}
+          onOpenExistingReport={(report) => {
+            setActiveReport(report);
+            navigate('seo-report');
+          }}
+          onToast={showToast}
+        />
+      )}
+
+      {route === 'seo-report' && (
+        <SeoReportPage
+          report={activeReport}
+          onNavigate={navigate}
+          session={session}
+          credits={credits}
+          notifications={notifications}
+          onMarkNotificationsRead={handleMarkNotificationsRead}
+          onSignOut={handleSignOut}
+          onUpdateReport={handleUpdateReport}
+          onToast={showToast}
+        />
+      )}
+
+      {/* Global Toast Feedback */}
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-full bg-charcoal-cta text-cream-light font-sans text-body-sm font-semibold shadow-lg whitespace-nowrap"
+        >
+          {toastMessage}
+        </div>
+      )}
+    </>
+  );
+}
