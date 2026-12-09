@@ -1,0 +1,92 @@
+import time
+from fastapi.testclient import TestClient
+from agent.planner import create_offline_fallback_plan
+
+
+def test_plain_maps_prompt_disables_website_enrichment_and_intel():
+    plan = create_offline_fallback_plan("50 Plumbers in Dallas, TX", skip_geocode=True)
+    assert plan.enrichment.enabled is False
+    assert plan.website_intelligence.enabled is False
+    assert plan.keywords == ["Plumber"]
+
+
+def test_no_website_prompt_sets_no_website_without_enrichment():
+    plan = create_offline_fallback_plan("Plumbers in East London with no website", skip_geocode=True)
+    assert plan.filters.website_requirement == "no_website"
+    assert plan.enrichment.enabled is False
+    assert plan.website_intelligence.enabled is False
+
+
+def test_email_and_seo_prompts_enable_full_website_enrichment():
+    p_email = create_offline_fallback_plan("Dentists in Miami, FL with verified email", skip_geocode=True)
+    assert p_email.enrichment.enabled is True
+    assert p_email.enrichment.extract_emails is True
+    assert p_email.enrichment.extract_socials is True
+    assert p_email.enrichment.detect_cms is True
+    assert p_email.filters.must_have_email is True
+    assert p_email.website_intelligence.enabled is False
+
+    p_seo = create_offline_fallback_plan("Roofers in Dallas, TX with SEO audit and pagespeed", skip_geocode=True)
+    assert p_seo.enrichment.enabled is True
+    assert p_seo.enrichment.audit_seo is True
+    assert p_seo.enrichment.seo_run_pagespeed is True
+
+
+def test_website_intel_prompt_compiles_signals_niche_and_strips_keyword_clause():
+    # Review Focus #1: condition clauses must NOT leak into Google Maps keywords
+    p1 = create_offline_fallback_plan(
+        "Restaurants in London with online food delivery and no table booking",
+        skip_geocode=True,
+    )
+    assert p1.keywords == ["Restaurant"]
+    assert p1.enrichment.enabled is True
+    assert p1.enrichment.extract_emails is True
+    assert p1.website_intelligence.enabled is True
+    assert p1.website_intelligence.signals_required.get("has_online_order") is True
+    assert p1.website_intelligence.signals_required.get("has_booking") is False
+
+    p2 = create_offline_fallback_plan(
+        "Plumbing supply stores in Dallas, TX selling brass fittings",
+        skip_geocode=True,
+    )
+    assert "selling brass fittings" not in p2.keywords[0].lower()
+    assert p2.website_intelligence.enabled is True
+    assert any("brass fittings" in lbl.lower() for lbl in p2.website_intelligence.niche_labels)
+
+
+def test_scrape_start_preserves_planner_flags_when_ui_sends_no_toggles(monkeypatch):
+    # Review Focus #2: toggle-free UI payload must not clobber planner enrichment/email/SEO/intel
+    import backend.main as main_mod
+
+    captured_plans = []
+
+    def fake_run_pipeline(plan, **kwargs):
+        captured_plans.append(plan)
+        return {"status": "completed", "leads": [], "total_raw": 0, "total_filtered": 0}
+
+    monkeypatch.setattr(
+        main_mod,
+        "generate_plan",
+        lambda prompt, provider=None, target_leads=None: create_offline_fallback_plan(
+            prompt, target_leads=target_leads, skip_geocode=True
+        ),
+    )
+    monkeypatch.setattr(main_mod, "run_pipeline", fake_run_pipeline)
+
+    client = TestClient(main_mod.app)
+    resp = client.post(
+        "/api/scrape/start",
+        json={"prompt": "Dentists in Dallas, TX with verified email and SEO audit", "target_leads": 10},
+        headers={"X-Device-Fingerprint": "fp_planner_preserve_test"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["enrichment_enabled"] is True
+    for _ in range(25):
+        if captured_plans:
+            break
+        time.sleep(0.02)
+    assert len(captured_plans) == 1
+    assert captured_plans[0].enrichment.enabled is True
+    assert captured_plans[0].enrichment.audit_seo is True
+    assert captured_plans[0].filters.must_have_email is True

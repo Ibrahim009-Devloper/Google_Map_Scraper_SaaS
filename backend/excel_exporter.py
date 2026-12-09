@@ -126,6 +126,31 @@ def generate_leads_excel(
             ("CMS / Tech", lambda l: l.cms_tech or "", 14, "center"),
         ])
 
+    include_intel = any(bool(getattr(l, "website_intel", None)) for l in leads)
+    if include_intel:
+        def _wi(l: LeadItem) -> dict:
+            return l.website_intel if isinstance(getattr(l, "website_intel", None), dict) else {}
+
+        def _wi_signals(l: LeadItem) -> str:
+            sigs = _wi(l).get("signals") or {}
+            if not isinstance(sigs, dict):
+                return ""
+            return "; ".join(k for k, v in sigs.items() if v is True)[:250]
+
+        def _wi_evidence(l: LeadItem) -> str:
+            ev = _wi(l).get("evidence") or []
+            return "; ".join(str(x) for x in ev[:5]) if isinstance(ev, list) else str(ev)
+
+        columns.extend([
+            ("Intel Status", lambda l: str(_wi(l).get("status") or "").upper(), 14, "center"),
+            ("Website Type", lambda l: str(_wi(l).get("website_type") or ""), 24, "left"),
+            ("Confidence", lambda l: _wi(l).get("website_type_confidence") if _wi(l).get("website_type_confidence") is not None else "", 12, "center"),
+            ("Platform", lambda l: str(_wi(l).get("platform") or ""), 16, "center"),
+            ("Key Signals", _wi_signals, 28, "left"),
+            ("Evidence", _wi_evidence, 32, "left"),
+            ("Intel Checked At", lambda l: str(_wi(l).get("website_intel_checked_at") or ""), 22, "center"),
+        ])
+
     columns.extend([
         ("Latitude", lambda l: l.lat if l.lat is not None else "", 12, "center"),
         ("Longitude", lambda l: l.lon if l.lon is not None else "", 12, "center"),

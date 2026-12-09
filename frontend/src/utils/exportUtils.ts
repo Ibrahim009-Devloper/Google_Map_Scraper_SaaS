@@ -1,8 +1,7 @@
-import * as XLSX from 'xlsx';
-import { jsPDF } from 'jspdf';
 import { LeadItem, SeoReportData } from '../types';
 
 export function exportLeadsToCsv(leads: LeadItem[], filename = 'leadpulse-leads.csv'): void {
+  const hasIntel = leads.some((l) => Boolean(l.websiteIntel));
   const headers = [
     'Business Name',
     'Category',
@@ -16,6 +15,7 @@ export function exportLeadsToCsv(leads: LeadItem[], filename = 'leadpulse-leads.
     'SEO Score',
     'Priority',
     'Hot Lead',
+    ...(hasIntel ? ['Intel Status', 'Website Type', 'Intel Confidence', 'Platform', 'Intel Evidence'] : []),
   ];
 
   const rows = leads.map((lead) => [
@@ -31,6 +31,15 @@ export function exportLeadsToCsv(leads: LeadItem[], filename = 'leadpulse-leads.
     String(lead.seoScore),
     lead.priority,
     lead.hot ? 'Yes' : 'No',
+    ...(hasIntel
+      ? [
+          lead.websiteIntel ? lead.websiteIntel.status.toUpperCase() : '',
+          lead.websiteIntel?.websiteType ?? '',
+          lead.websiteIntel ? String(lead.websiteIntel.confidence) : '',
+          lead.websiteIntel?.platform ?? '',
+          lead.websiteIntel?.evidence.slice(0, 4).join('; ') ?? '',
+        ]
+      : []),
   ]);
 
   const escapeCell = (value: string) => {
@@ -52,7 +61,9 @@ export function exportLeadsToCsv(leads: LeadItem[], filename = 'leadpulse-leads.
   URL.revokeObjectURL(url);
 }
 
-export function exportLeadsToXlsx(leads: LeadItem[], filename = 'leadpulse-leads.xlsx'): void {
+export async function exportLeadsToXlsx(leads: LeadItem[], filename = 'leadpulse-leads.xlsx'): Promise<void> {
+  const XLSX = await import('xlsx');
+  const hasIntel = leads.some((l) => Boolean(l.websiteIntel));
   const worksheetData = leads.map((lead) => ({
     'Business Name': lead.name,
     Category: lead.category,
@@ -66,6 +77,15 @@ export function exportLeadsToXlsx(leads: LeadItem[], filename = 'leadpulse-leads
     'SEO Score': lead.seoScore,
     Priority: lead.priority,
     'Hot Lead': lead.hot ? 'Yes' : 'No',
+    ...(hasIntel
+      ? {
+          'Intel Status': lead.websiteIntel ? lead.websiteIntel.status.toUpperCase() : '',
+          'Website Type': lead.websiteIntel?.websiteType ?? '',
+          'Intel Confidence': lead.websiteIntel ? lead.websiteIntel.confidence : '',
+          Platform: lead.websiteIntel?.platform ?? '',
+          'Intel Evidence': lead.websiteIntel?.evidence.slice(0, 4).join('; ') ?? '',
+        }
+      : {}),
   }));
 
   const worksheet = XLSX.utils.json_to_sheet(worksheetData);
@@ -74,11 +94,12 @@ export function exportLeadsToXlsx(leads: LeadItem[], filename = 'leadpulse-leads
   XLSX.writeFile(workbook, filename);
 }
 
-export function downloadWhiteLabelPdf(
+export async function downloadWhiteLabelPdf(
   report: SeoReportData,
   agencyName = 'Northbridge Digital',
   brandColorHex = '#075985'
-): void {
+): Promise<void> {
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 44;

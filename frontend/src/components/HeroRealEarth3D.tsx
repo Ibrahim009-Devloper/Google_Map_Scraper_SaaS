@@ -428,19 +428,51 @@ export const HeroRealEarth3D: React.FC = () => {
     ro.observe(mount);
 
     let isVisible = true;
+    let frameId = 0;
+    let lastTime = performance.now();
+
+    const scheduleNext = () => {
+      if (disposed || frameId) return;
+      if (!isVisible || document.hidden) return;
+      if (isSoftwareGl) {
+        afterDraw(tick);
+      } else {
+        frameId = requestAnimationFrame(tick);
+      }
+    };
+
     const io =
       typeof IntersectionObserver !== 'undefined'
         ? new IntersectionObserver(
             (entries) => {
-              isVisible = Boolean(entries[0]?.isIntersecting);
+              const nextVisible = Boolean(entries[0]?.isIntersecting);
+              if (nextVisible === isVisible) return;
+              isVisible = nextVisible;
+              if (isVisible && !document.hidden) {
+                lastTime = performance.now();
+                scheduleNext();
+              } else {
+                cancelAnimationFrame(frameId);
+                clearTimeout(frameId);
+                frameId = 0;
+              }
             },
             { threshold: 0.05 }
           )
         : null;
     io?.observe(mount);
 
-    let frameId = 0;
-    let lastTime = performance.now();
+    const onVisibility = () => {
+      if (!document.hidden && isVisible) {
+        lastTime = performance.now();
+        scheduleNext();
+      } else {
+        cancelAnimationFrame(frameId);
+        clearTimeout(frameId);
+        frameId = 0;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -467,45 +499,39 @@ export const HeroRealEarth3D: React.FC = () => {
     }
 
     const tick = () => {
-      if (disposed) return;
+      frameId = 0;
+      if (disposed || !isVisible || document.hidden) return;
 
       const now = performance.now();
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
 
-      if (isVisible && !document.hidden) {
-        if (!prefersReducedMotion) {
-          if (!isDragging) {
-            earthGroup.rotation.y += dt * 0.028;
-          }
-          const cloudDrift = dt * 0.008;
-          cloudMesh.rotation.y += cloudDrift;
-          earthUniforms.uCloudOffset.value =
-            (earthUniforms.uCloudOffset.value - cloudDrift / (Math.PI * 2)) % 1;
+      if (!prefersReducedMotion) {
+        if (!isDragging) {
+          earthGroup.rotation.y += dt * 0.028;
         }
-
-        controls.update();
-        renderer.render(scene, camera);
+        const cloudDrift = dt * 0.008;
+        cloudMesh.rotation.y += cloudDrift;
+        earthUniforms.uCloudOffset.value =
+          (earthUniforms.uCloudOffset.value - cloudDrift / (Math.PI * 2)) % 1;
       }
 
-      if (isSoftwareGl) {
-        afterDraw(tick);
-      } else {
-        frameId = requestAnimationFrame(tick);
-      }
+      controls.update();
+      renderer.render(scene, camera);
+
+      scheduleNext();
     };
 
     if (isSoftwareGl) {
       renderer.render(scene, camera);
-      afterDraw(tick);
-    } else {
-      frameId = requestAnimationFrame(tick);
     }
+    scheduleNext();
 
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      document.removeEventListener('visibilitychange', onVisibility);
       io?.disconnect();
       ro.disconnect();
       controls.removeEventListener('start', onControlStart);

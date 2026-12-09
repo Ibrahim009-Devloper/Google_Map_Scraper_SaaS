@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   buildReportForLead,
   DEFAULT_APEX_REPORT,
@@ -10,13 +10,14 @@ import {
   mapBackendSeoReportToUi,
   setAuthToken,
 } from './utils/api';
-import { AuthPage } from './pages/AuthPage';
-import { ContactPage } from './pages/ContactPage';
-import { CustomSeoAuditPage } from './pages/CustomSeoAuditPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { LandingPage } from './pages/LandingPage';
-import { PricingPage } from './pages/PricingPage';
-import { SeoReportPage } from './pages/SeoReportPage';
+
+const AuthPage = lazy(() => import('./pages/AuthPage').then((m) => ({ default: m.AuthPage })));
+const ContactPage = lazy(() => import('./pages/ContactPage').then((m) => ({ default: m.ContactPage })));
+const CustomSeoAuditPage = lazy(() => import('./pages/CustomSeoAuditPage').then((m) => ({ default: m.CustomSeoAuditPage })));
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const LandingPage = lazy(() => import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })));
+const PricingPage = lazy(() => import('./pages/PricingPage').then((m) => ({ default: m.PricingPage })));
+const SeoReportPage = lazy(() => import('./pages/SeoReportPage').then((m) => ({ default: m.SeoReportPage })));
 import {
   AppRoute,
   LeadItem,
@@ -476,7 +477,14 @@ export default function App() {
 
   return (
     <>
-      {route === 'landing' && <LandingPage onNavigate={navigate} />}
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-page flex items-center justify-center">
+            <div className="w-6 h-6 rounded-full border-2 border-brand-blue border-t-transparent animate-spin" />
+          </div>
+        }
+      >
+        {route === 'landing' && <LandingPage onNavigate={navigate} />}
 
       {route === 'contact' && (
         <ContactPage onNavigate={navigate} onToast={showToast} />
@@ -564,6 +572,7 @@ export default function App() {
           onToast={showToast}
         />
       )}
+      </Suspense>
 
       {/* Global Toast Feedback */}
       {toastMessage && (

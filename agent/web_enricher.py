@@ -21,6 +21,7 @@ import ipaddress
 import json
 import logging
 import re
+import threading
 import time
 import ssl
 import urllib.request
@@ -1270,22 +1271,34 @@ def _is_bot_challenge_html(html: str) -> bool:
     )
 
 
-def fetch_html(url: str, timeout: float = 5.0) -> Optional[str]:
+def _normalize_headers(raw_headers: Any) -> Dict[str, str]:
+    if not raw_headers:
+        return {}
+    out: Dict[str, str] = {}
+    try:
+        items = raw_headers.items() if hasattr(raw_headers, "items") else []
+        for k, v in items:
+            out[str(k).lower()] = str(v)
+    except Exception:
+        pass
+    return out
+
+
+def fetch_html_with_headers(url: str, timeout: float = 5.0) -> Tuple[Optional[str], Dict[str, str]]:
     """
-    Fetches HTML content with curl_cffi using chrome124 TLS fingerprint.
+    Fetches HTML content and response headers with curl_cffi using chrome124 TLS fingerprint.
     Enforces SSRF guard (is_safe_public_url) on initial URL and every redirect hop (up to 4).
     Falls back to Python urllib with legacy TLS renegotiation support when servers
     reset HTTP/2 streams (curl error 92/56).
     """
     if not url:
-        return None
+        return None, {}
 
     clean_url = clean_website_url(url) or url
     if not is_safe_public_url(clean_url):
-        return None
+        return None, {}
 
     # 1. Primary: curl_cffi with native chrome124 browser profile (no conflicting manual headers).
-    # Rotate Webshare proxies here too so Render's datacenter IP is not repeatedly blocked.
     proxy_manager = get_proxy_manager()
     attempts = 3 if proxy_manager.count else 1
     for attempt in range(attempts):
@@ -1293,7 +1306,7 @@ def fetch_html(url: str, timeout: float = 5.0) -> Optional[str]:
         try:
             response = _fetch_with_safe_redirects(clean_url, timeout=timeout, proxy_kwargs=proxy_kwargs)
             if response is None:
-                return None
+                return None, {}
         except Exception as exc:
             if endpoint:
                 proxy_manager.mark_failed(endpoint, "network/timeout error")
@@ -1309,7 +1322,7 @@ def fetch_html(url: str, timeout: float = 5.0) -> Optional[str]:
             if _is_bot_challenge_html(response.text):
                 continue
             proxy_manager.mark_success(endpoint)
-            return response.text
+            return response.text, _normalize_headers(getattr(response, "headers", None))
         if status in (429, 403, 503):
             if endpoint:
                 proxy_manager.mark_failed(endpoint, f"HTTP {status}")
@@ -1326,11 +1339,11 @@ def fetch_html(url: str, timeout: float = 5.0) -> Optional[str]:
             direct_resp = _fetch_with_safe_redirects(clean_url, timeout=timeout, proxy_kwargs={})
             if direct_resp is not None and getattr(direct_resp, "status_code", None) == 200 and direct_resp.text:
                 if not _is_bot_challenge_html(direct_resp.text):
-                    return direct_resp.text
+                    return direct_resp.text, _normalize_headers(getattr(direct_resp, "headers", None))
         except Exception:
             pass
 
-    # 2. Secondary fallback: Python urllib with legacy server connect & Chrome UA (bypasses HTTP/2 stream resets)
+    # 2. Secondary fallback: Python urllib with legacy server connect & Chrome UA
     try:
         opener = urllib.request.build_opener(
             _SafeRedirectHandler(max_hops=4),
@@ -1347,7 +1360,7 @@ def fetch_html(url: str, timeout: float = 5.0) -> Optional[str]:
         with opener.open(req, timeout=timeout) as resp:
             text = resp.read().decode("utf-8", errors="replace")
             if resp.status == 200 and text:
-                return text
+                return text, _normalize_headers(resp.headers)
     except Exception:
         pass
 
@@ -1361,7 +1374,7 @@ def fetch_html(url: str, timeout: float = 5.0) -> Optional[str]:
         with opener.open(req, timeout=timeout) as resp:
             text = resp.read().decode("utf-8", errors="replace")
             if resp.status == 200 and text:
-                return text
+                return text, _normalize_headers(resp.headers)
     except Exception:
         pass
 
@@ -1374,7 +1387,7 @@ def fetch_html(url: str, timeout: float = 5.0) -> Optional[str]:
                 response = _fetch_with_safe_redirects(http_url, timeout=2.0, proxy_kwargs=fallback_proxy_kwargs)
                 if response is not None and response.status_code == 200 and response.text:
                     proxy_manager.mark_success(fallback_endpoint)
-                    return response.text
+                    return response.text, _normalize_headers(getattr(response, "headers", None))
                 if response is not None and response.status_code in (429, 403) and fallback_endpoint:
                     proxy_manager.mark_failed(fallback_endpoint, f"HTTP {response.status_code}")
             except Exception as exc:
@@ -1382,7 +1395,15 @@ def fetch_html(url: str, timeout: float = 5.0) -> Optional[str]:
                     proxy_manager.mark_failed(fallback_endpoint, "network/timeout error")
                     print(f"[Proxy] HTTP fallback via {fallback_endpoint.label} failed: {redact_proxy_text(exc)}", flush=True)
 
-    return None
+    return None, {}
+
+
+def _default_fetch_html(url: str, timeout: float = 5.0) -> Optional[str]:
+    html_text, _ = fetch_html_with_headers(url, timeout=timeout)
+    return html_text
+
+
+fetch_html = _default_fetch_html
 
 
 def enrich_single_lead(
@@ -1397,6 +1418,9 @@ def enrich_single_lead(
     max_pages: int = 1,
     default_target_city: Optional[str] = None,
     stop_event: Optional[Any] = None,
+    website_intel_hook: Optional[Callable[[LeadItem, Optional[str], Dict[str, str]], str]] = None,
+    intel_outcomes_out: Optional[Dict[str, str]] = None,
+    intel_outcomes_lock: Optional[threading.Lock] = None,
 ) -> LeadItem:
     """
     High-Speed website deep-scraper for a single business:
@@ -1417,21 +1441,36 @@ def enrich_single_lead(
     clean_url = clean_website_url(lead.website_url) or lead.website_url
     lead.website_url = clean_url
 
+    def _record_intel_outcome(val: str) -> None:
+        if intel_outcomes_out is None:
+            return
+        if intel_outcomes_lock is not None:
+            with intel_outcomes_lock:
+                intel_outcomes_out[lead.place_id] = val
+        else:
+            intel_outcomes_out[lead.place_id] = val
+
     # Directory / Aggregator / Franchise subpage detection
     if is_directory_or_franchise_subpage(clean_url):
         logger.info("Lead '%s' (%s) detected as Directory / Franchise Subpage. Discarding corporate data.", lead.name, clean_url)
         lead.website_status = "Directory / Franchise Subpage"
         lead.emails = []
         lead.social_links = SocialLinks()
+        if website_intel_hook is not None:
+            _record_intel_outcome("discarded")
         return lead
 
     if stop_event and stop_event.is_set():
         return lead
 
     try:
-        # 1. Fetch Homepage (3.5s max)
+        # 1. Fetch Homepage ONCE (3.5s max) returning both HTML and headers
         start_time = time.perf_counter()
-        html_home = fetch_html(clean_url, timeout=3.5)
+        if fetch_html is not _default_fetch_html:
+            html_home = fetch_html(clean_url, timeout=3.5)
+            headers_home: Dict[str, str] = {}
+        else:
+            html_home, headers_home = fetch_html_with_headers(clean_url, timeout=3.5)
         elapsed_seconds = round(time.perf_counter() - start_time, 2)
 
         if stop_event and stop_event.is_set():
@@ -1439,6 +1478,13 @@ def enrich_single_lead(
 
         if not html_home:
             lead.website_status = "Dead / Unreachable Website"
+            if website_intel_hook is not None:
+                try:
+                    outcome = website_intel_hook(lead, None, {})
+                    _record_intel_outcome(outcome)
+                except Exception as intel_err:
+                    logger.warning("Website intel hook failed on unreachable %s: %s", clean_url, intel_err)
+                    _record_intel_outcome("discarded")
             if audit_seo_opt and not (stop_event and stop_event.is_set()):
                 try:
                     from backend.seo_audit.models import AuditInput
@@ -1477,7 +1523,7 @@ def enrich_single_lead(
 
         # Extract CMS from homepage
         if detect_cms_opt and not lead.cms_tech:
-            lead.cms_tech = detect_cms(html_home)
+            lead.cms_tech = detect_cms(html_home, headers=headers_home)
 
         # Extract Socials from homepage
         if extract_social_opt:
@@ -1582,6 +1628,15 @@ def enrich_single_lead(
                 lead.email_type = classify_email_type(primary_email, clean_url)
                 lead.email_verification_status = verify_email_mx(primary_email)
 
+        # 4. Website Intelligence evaluation (reuses already-fetched html_home + headers_home)
+        if website_intel_hook is not None and not (stop_event and stop_event.is_set()):
+            try:
+                outcome = website_intel_hook(lead, html_home, headers_home)
+                _record_intel_outcome(outcome)
+            except Exception as intel_err:
+                logger.warning("Website intel hook failed for %s: %s", clean_url, intel_err)
+                _record_intel_outcome("discarded")
+
         # Explicitly free lxml C-tree memory
         try:
             if 'soup_sub' in locals() and soup_sub:
@@ -1611,6 +1666,7 @@ def enrich_leads_concurrently(
     stop_event: Optional[Any] = None,
     on_lead_completed: Optional[Callable[[LeadItem], None]] = None,
     default_target_city: Optional[str] = None,
+    website_intel_hook: Optional[Callable[[LeadItem, Optional[str], Dict[str, str]], str]] = None,
 ) -> List[LeadItem]:
     """
     Enriches multiple leads in parallel using ThreadPoolExecutor.
@@ -1629,6 +1685,8 @@ def enrich_leads_concurrently(
         return leads
 
     lead_map = {l.place_id: l for l in leads}
+    intel_outcomes: Dict[str, str] = {}
+    intel_outcomes_lock = threading.Lock()
 
     bounded_workers = min(max_workers or MAX_ENRICHMENT_WORKERS, MAX_ENRICHMENT_WORKERS)
     executor = ThreadPoolExecutor(max_workers=bounded_workers)
@@ -1650,6 +1708,9 @@ def enrich_leads_concurrently(
                 max_pages=max_pages_per_site,
                 default_target_city=default_target_city,
                 stop_event=stop_event,
+                website_intel_hook=website_intel_hook,
+                intel_outcomes_out=intel_outcomes,
+                intel_outcomes_lock=intel_outcomes_lock,
             )
             future_to_pid[future] = lead.place_id
 
@@ -1663,10 +1724,16 @@ def enrich_leads_concurrently(
                 enriched_lead = future.result()
                 lead_map[pid] = enriched_lead
                 if on_lead_completed:
-                    on_lead_completed(enriched_lead)
+                    with intel_outcomes_lock:
+                        outcome = intel_outcomes.get(pid)
+                    if website_intel_hook is not None:
+                        if outcome in ("matched", "bonus"):
+                            on_lead_completed(enriched_lead)
+                    elif outcome not in ("discarded", "queued_layer3"):
+                        on_lead_completed(enriched_lead)
             except Exception as e:
                 print(f"[Warning] Error enriching lead {pid}: {e}")
-                if on_lead_completed and pid in lead_map:
+                if on_lead_completed and pid in lead_map and website_intel_hook is None:
                     on_lead_completed(lead_map[pid])
     finally:
         if stop_event and stop_event.is_set():

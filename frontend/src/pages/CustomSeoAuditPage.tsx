@@ -32,19 +32,31 @@ export const CustomSeoAuditPage: React.FC<CustomSeoAuditPageProps> = ({
   // Entrance choreography (same language as the dashboard prompt card):
   // dark veil → the glowing audit card settles → veil lifts → the page loads in
   // a wave, with the title and pipeline steps arriving one after another.
-  const [entranceStage, setEntranceStage] = useState<'dark' | 'revealing' | 'done'>('dark');
+  const [entranceStage, setEntranceStage] = useState<'dark' | 'revealing' | 'done'>(() => {
+    try {
+      return sessionStorage.getItem('lp_seo_seen') ? 'done' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
   useEffect(() => {
+    if (entranceStage === 'done') return;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
       setEntranceStage('done');
       return;
     }
-    const t1 = window.setTimeout(() => setEntranceStage('revealing'), 2050);
-    const t2 = window.setTimeout(() => setEntranceStage('done'), 2850);
+    try {
+      sessionStorage.setItem('lp_seo_seen', '1');
+    } catch {
+      // ignore
+    }
+    const t1 = window.setTimeout(() => setEntranceStage('revealing'), 450);
+    const t2 = window.setTimeout(() => setEntranceStage('done'), 850);
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
     };
-  }, []);
+  }, [entranceStage]);
 
   // Failsafe: if the staged entrance ever fails to run (throttled tab, blocked
   // animations), drop the animation styles so the page can never stay hidden.

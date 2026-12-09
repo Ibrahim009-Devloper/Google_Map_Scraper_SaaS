@@ -16,3 +16,6 @@ rich>=13.7.1
 openpyxl>=3.1.2
 httpx>=0.27.0
 reportlab>=5.1.0
+selectolax>=0.3.21
+trafilatura>=1.8.0
+gliclass>=0.1.8

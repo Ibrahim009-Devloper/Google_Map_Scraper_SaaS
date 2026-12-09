@@ -8,6 +8,7 @@ import type {
   PageSpeedMetrics,
   SeoReportData,
   TechnicalCheck,
+  WebsiteIntelData,
 } from '../types';
 
 const FP_STORAGE_KEY = 'leadpulse_device_fp';
@@ -326,7 +327,10 @@ export function mapBackendLeadToUi(raw: Record<string, any>, idx: number): LeadI
   const name = raw?.name || 'Unknown Business';
   const websiteStatus = raw?.website_status || 'No Website';
   const websiteUrl = raw?.website_url || undefined;
-  const noWebsite = websiteStatus !== 'Has Own Website' || !websiteUrl;
+  const noWebsite =
+    websiteStatus === 'No Website' ||
+    websiteStatus === 'Social Link Only' ||
+    !websiteUrl;
   const emails = Array.isArray(raw?.emails) ? raw.emails : [];
   const primaryEmail = emails.length > 0 ? emails[0] : null;
   const seoRaw = raw?.seo_report && typeof raw.seo_report === 'object' ? raw.seo_report : null;
@@ -346,6 +350,21 @@ export function mapBackendLeadToUi(raw: Record<string, any>, idx: number): LeadI
     uiReport?.seoHealthScore ??
     (noWebsite ? 0 : 70);
 
+  let websiteIntel: WebsiteIntelData | undefined;
+  const wiRaw = raw?.website_intel && typeof raw.website_intel === 'object' ? raw.website_intel : null;
+  if (wiRaw && (wiRaw.status === 'matched' || wiRaw.status === 'uncertain' || wiRaw.status === 'unknown')) {
+    websiteIntel = {
+      status: wiRaw.status,
+      websiteType: String(wiRaw.website_type || wiRaw.status),
+      confidence: Number(wiRaw.website_type_confidence ?? 0),
+      platform: String(wiRaw.platform || 'Custom'),
+      signals: (wiRaw.signals && typeof wiRaw.signals === 'object' ? wiRaw.signals : {}) as Record<string, any>,
+      evidence: Array.isArray(wiRaw.evidence) ? wiRaw.evidence.map((e: unknown) => String(e)) : [],
+      checkedAt: String(wiRaw.website_intel_checked_at || ''),
+      isBonus: Boolean(wiRaw.is_bonus || wiRaw.status === 'uncertain' || wiRaw.status === 'unknown'),
+    };
+  }
+
   return {
     id: raw?.place_id || `lead_${idx}_${Date.now()}`,
     initials: getInitials(name),
@@ -363,5 +382,6 @@ export function mapBackendLeadToUi(raw: Record<string, any>, idx: number): LeadI
     seoScore: score,
     priority: uiReport ? uiReport.priority : noWebsite ? 'Critical' : 'Medium',
     report: uiReport,
+    websiteIntel,
   };
 }

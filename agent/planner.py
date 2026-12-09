@@ -21,7 +21,8 @@ from config import (
     GROQ_MODEL,
     PLANS_DIR,
 )
-from agent.schemas import ActionPlan, SubLocation, FilterConfig, EnrichmentConfig
+from agent.schemas import ActionPlan, SubLocation, FilterConfig, EnrichmentConfig, WebsiteIntelligencePlan
+from agent.website_intel.schemas import SUPPORTED_SIGNALS, SUPPORTED_SIGNAL_SET
 
 PLANNER_SYSTEM_PROMPT = """You are an expert B2B Lead Generation Strategist and Geographic Data Planner.
 Your job is to convert a user's natural language lead request into a strict JSON execution plan.
@@ -45,9 +46,17 @@ RULES:
    - Set "website_requirement": "no_website" if the user wants leads without websites (or businesses that only have Facebook/Instagram pages).
    - Set "website_requirement": "has_real_website" if the user explicitly asks for businesses with real websites.
    - Set "website_requirement": "any" if the user wants all leads regardless of website status.
-5. WEBSITE ENRICHMENT & LOCAL SEO AUDIT:
-   - Unless the user specifically asks for "no_website" (leads without websites), ALWAYS enable website enrichment by default ("enabled": true, "extract_emails": true, "extract_socials": true, "detect_cms": true) so that emails and social links are scraped from business websites.
-   - Set "audit_seo": true if the user mentions SEO, audit, website review, page score, or technical analysis. Otherwise set "audit_seo": false.
+5. PROMPT-DRIVEN WEBSITE ENRICHMENT, LOCAL SEO AUDIT & WEBSITE INTELLIGENCE:
+   - Everything is 100% prompt-driven (there are NO manual UI toggles).
+   - If the user ONLY asks for basic Google Maps leads (e.g. "Plumbers in Dallas", "50 dentists in Manchester") OR asks for "no_website" leads, set "enrichment": {"enabled": false, "extract_emails": false, "extract_socials": false, "detect_cms": false, "audit_seo": false} and "website_intelligence.enabled": false.
+   - If the user asks for ANYTHING website-related — even WITHOUT saying the word "website" — such as emails, contact info, social links, CMS/platform (Shopify, WordPress, Wix), SEO audit, OR any custom website feature/product condition (e.g. "online food delivery", "no table booking", "selling brass fittings"), ALWAYS enable FULL website enrichment ("enabled": true, "extract_emails": true, "extract_socials": true, "detect_cms": true) so every page is crawled for email, phone, socials, and CMS!
+   - Set "must_have_email": true if the user asks for leads with email / verified email / only email leads.
+   - Set "audit_seo": true if the user mentions SEO, audit, website review, page score, or technical analysis. Set "seo_run_pagespeed": true if user mentions pagespeed/core web vitals; "seo_run_open_pagerank": true if user mentions pagerank/domain authority.
+   - Set "website_intelligence.enabled": true ONLY when the user specifies website-level features, signals, or custom products/services to verify on business websites.
+     - "signals_required": map ONLY from these allowed boolean keys: has_cart, has_checkout, has_online_order, has_delivery_partner, has_pricing_page, has_booking, has_contact_form, has_quote_form, has_live_chat, has_newsletter, has_phone, has_email, has_social_links, has_ssl, has_privacy_policy, has_ga4, has_gtm, has_meta_pixel, has_google_ads, has_tiktok_pixel, has_schema_org, has_blog, has_careers, has_reviews_widget, has_recent_copyright.
+     - "niche_labels": list of custom product/service labels to classify (e.g. ["brass plumbing fittings", "online food delivery"]). Leave [] if purely signal-based.
+     - "is_complex_logic": true ONLY if the user's website condition uses compound OR / exception / multi-clause logic that cannot be evaluated by simple AND signals + labels.
+     - "raw_condition": concise natural-language summary of the website condition.
 6. RATING & REVIEWS FILTERS:
    - "min_rating": float (default 0.0). If user says e.g. "rating 3.5 to 3.99" or "above 4 star", min_rating = 3.5 (or 4.0).
    - "max_rating": float or null. If user specifies an upper rating bound (e.g. "rating 3.5 to 3.99", "under 4.0 rating"), max_rating = 3.99 (or 4.0). Otherwise null.
@@ -89,7 +98,16 @@ Output JSON Schema:
     "extract_emails": boolean,
     "extract_socials": boolean,
     "detect_cms": boolean,
-    "audit_seo": boolean
+    "audit_seo": boolean,
+    "seo_run_pagespeed": boolean,
+    "seo_run_open_pagerank": boolean
+  },
+  "website_intelligence": {
+    "enabled": boolean,
+    "signals_required": { "signal_key": boolean },
+    "niche_labels": [string, ...],
+    "is_complex_logic": boolean,
+    "raw_condition": string
   }
 }
 """
@@ -202,7 +220,131 @@ def strip_filter_phrases(text: str) -> str:
     out = re.sub(r"\bwebsite\s+chara\b|ওয়েবসাইট\s*(?:নেই|ছাড়া)", " ", out, flags=re.I)
     out = re.sub(r"\b(?:with|must\s+have|has|have|only\s+with)\s+(?:an?\s+|verified\s+)?emails?(?:\s+address(?:es)?)?\b", " ", out, flags=re.I)
     out = re.sub(r"\b(?:with|must\s+have|has|have|only\s+with)\s+(?:a\s+)?phones?(?:\s+numbers?)?\b", " ", out, flags=re.I)
+    out = re.sub(r"\b(?:with|and|plus)?\s*(?:basic\s+)?(?:local\s+)?seo\s*audits?(?:\s+and\s+(?:pagespeed|pagerank))?\b", " ", out, flags=re.I)
+    out = re.sub(
+        r"\b(?:selling|that\s+sell|who\s+sell|offering|specializing\s+in|specialising\s+in|providing|supplying)\s+[^,.]+?(?=\s+\b(?:in|at|near|around|within)\b|[,.;]|$)",
+        " ",
+        out,
+        flags=re.I,
+    )
+    out = re.sub(
+        r"\b(?:with|without|having|that\s+have|who\s+have)\s+(?:online\s+(?:food\s+)?delivery|online\s+order(?:ing)?|table\s+booking|online\s+booking|appointment\s+booking|shopping\s+cart|live\s+chat|contact\s+form|quote\s+form|meta\s+pixel|facebook\s+pixel|google\s+analytics|ga4|gtm|pricing\s+page|blog)[^,.]*?(?=\s+\b(?:in|at|near|around|within)\b|[,.;]|$)",
+        " ",
+        out,
+        flags=re.I,
+    )
     return re.sub(r"\s+", " ", out).strip()
+
+
+_INTEL_SIGNAL_PATTERNS: List[Tuple[str, str]] = [
+    ("has_online_order", r"(?:online\s+(?:food\s+)?delivery|food\s+delivery|online\s+order(?:ing)?|order\s+online|takeaway\s+order(?:ing)?|অনলাইন\s*(?:ফুড\s*)?(?:ডেলিভারি|অর্ডার))"),
+    ("has_delivery_partner", r"(?:deliveroo|ubereats|uber\s+eats|doordash|just\s*eat|grubhub|foodpanda)"),
+    ("has_booking", r"(?:table\s+booking|online\s+booking|table\s+reservation|appointment\s+booking|book\s+online|calendly|opentable|অনলাইন\s*বুকিং|টেবিল\s*বুকিং)"),
+    ("has_cart", r"(?:shopping\s+cart|add\s+to\s+cart|e-?commerce\s+cart|online\s+store\s+cart|কার্ট)"),
+    ("has_checkout", r"(?:online\s+checkout|checkout\s+page|চেকআউট)"),
+    ("has_pricing_page", r"(?:pricing\s+page|transparent\s+pricing)"),
+    ("has_contact_form", r"(?:contact\s+form|কন্টাক্ট\s*ফর্ম)"),
+    ("has_quote_form", r"(?:quote\s+form|free\s+quote|request\s+a\s+quote|estimate\s+form)"),
+    ("has_live_chat", r"(?:live\s+chat|chat\s+widget|whatsapp\s+chat|চ্যাট\s*উইজেট)"),
+    ("has_newsletter", r"(?:newsletter|email\s+signup)"),
+    ("has_ga4", r"(?:google\s+analytics|ga4)"),
+    ("has_gtm", r"(?:google\s+tag\s+manager|\bgtm\b)"),
+    ("has_meta_pixel", r"(?:meta\s+pixel|facebook\s+pixel|fb\s+pixel)"),
+    ("has_google_ads", r"(?:google\s+ads\s+tag|google\s+ads\s+pixel|adwords)"),
+    ("has_tiktok_pixel", r"(?:tiktok\s+pixel)"),
+    ("has_schema_org", r"(?:schema\.org|structured\s+data|json-?ld)"),
+    ("has_blog", r"(?:\bblog\b|articles?\s+section)"),
+    ("has_careers", r"(?:careers?\s+page|hiring\s+page|jobs?\s+page)"),
+    ("has_reviews_widget", r"(?:reviews?\s+widget|trustpilot|testimonials?\s+widget)"),
+    ("has_privacy_policy", r"(?:privacy\s+policy)"),
+    ("has_ssl", r"(?:\bssl\b|\bhttps\b)"),
+]
+
+_NEGATION_PREFIX_RE = re.compile(
+    r"(?:^|[\s,;])(?:no|not|without|don'?t\s+have|do\s+not\s+have|doesn'?t\s+have|lacking|missing|excluding|but\s+no|and\s+no|নেই|ছাড়া)\s*$",
+    re.I,
+)
+_NEGATION_SUFFIX_RE = re.compile(r"^\s*(?:নেই|না|ছাড়া)", re.I)
+
+
+def compile_website_intelligence_plan(user_prompt: str) -> WebsiteIntelligencePlan:
+    """
+    Deterministically compiles website-level signal requirements and niche product/service
+    labels from a natural-language prompt (used both offline and as a safeguard on LLM plans).
+    """
+    raw = (user_prompt or "").strip()
+    if not raw:
+        return WebsiteIntelligencePlan()
+
+    low = raw.lower()
+    # Explicit "no website" searches do not run Website Intelligence
+    if re.search(r"no website|without website|without a website|website chara|ওয়েবসাইট নেই|ওয়েবসাইট ছাড়া", low):
+        return WebsiteIntelligencePlan()
+
+    signals_required: Dict[str, bool] = {}
+    for sig_key, pat in _INTEL_SIGNAL_PATTERNS:
+        m = re.search(pat, raw, flags=re.I)
+        if not m:
+            continue
+        before = raw[max(0, m.start() - 28):m.start()]
+        after = raw[m.end():min(len(raw), m.end() + 18)]
+        is_negated = bool(_NEGATION_PREFIX_RE.search(before) or _NEGATION_SUFFIX_RE.search(after))
+        signals_required[sig_key] = not is_negated
+
+    niche_labels: List[str] = []
+    # Match custom product/service phrases like "selling brass fittings", "offering vegan pizza", "প্লাম্বিংয়ের নাট-বল্টু বিক্রি করে"
+    niche_patterns = [
+        r"\b(?:selling|that\s+sell|who\s+sell|offering|specializing\s+in|specialising\s+in|providing|supplying)\s+([a-zA-Z0-9\s&/\-]{3,60}?)(?=\s+(?:in|at|near|around|within|with|without|but|and\s+no)\b|[,.;]|$)",
+        r"([^\s,.;]+(?:\s+[^\s,.;]+){0,5})\s+(?:বিক্রি\s+করে|সাপ্লাই\s+করে|সার্ভিস\s+দেয়)",
+    ]
+    for npat in niche_patterns:
+        for m in re.finditer(npat, raw, flags=re.I):
+            cand = re.sub(r"\s+", " ", (m.group(1) or "").strip(" ,.;:-"))
+            if cand and len(cand) >= 3 and cand.lower() not in {x.lower() for x in niche_labels}:
+                # Skip generic contact/SEO words
+                if not re.fullmatch(r"(?:emails?|phones?|websites?|seo|seo\s+audit|social\s+links?)", cand, flags=re.I):
+                    niche_labels.append(cand)
+
+    is_complex_logic = bool(
+        re.search(r"\b(?:either\b.*\bor\b|\bunless\b|\bexcept\b|\bneither\b)", low)
+        or (len(niche_labels) >= 1 and any(v is False for v in signals_required.values()))
+    )
+
+    enabled = bool(signals_required or niche_labels)
+    raw_cond_parts: List[str] = []
+    for k, v in signals_required.items():
+        raw_cond_parts.append(f"{k}={'yes' if v else 'no'}")
+    raw_cond_parts.extend(niche_labels)
+
+    return WebsiteIntelligencePlan(
+        enabled=enabled,
+        signals_required=signals_required,
+        niche_labels=niche_labels,
+        is_complex_logic=is_complex_logic,
+        raw_condition=", ".join(raw_cond_parts) if enabled else "",
+    )
+
+
+def has_website_related_intent(user_prompt: str, intel_plan: Optional[WebsiteIntelligencePlan] = None) -> bool:
+    """
+    Returns True if the prompt asks for ANY website-derived data or condition
+    (emails, socials, CMS/platform, SEO audit, website check, or Website Intelligence),
+    even if the literal word 'website' is omitted.
+    """
+    low = (user_prompt or "").lower()
+    if re.search(r"no website|without website|without a website|website chara|ওয়েবসাইট নেই|ওয়েবসাইট ছাড়া", low):
+        return False
+    if intel_plan and intel_plan.enabled:
+        return True
+    website_intent_re = re.compile(
+        r"\b(?:emails?|e-?mail|contact\s+info|contact\s+details|socials?|facebook|instagram|linkedin|whatsapp|"
+        r"cms|shopify|wordpress|woocommerce|wix|squarespace|webflow|magento|tech\s*stack|platform|"
+        r"seo|audit|page\s*score|pagespeed|pagerank|website\s+review|technical\s+analysis|"
+        r"with\s+(?:a\s+|their\s+own\s+)?(?:real\s+)?websites?|website\s+enriched|enrich\s+website|scrape\s+website)\b|"
+        r"ইমেইল|ওয়েবসাইট|ওয়েবসাইট|এসইও|অডিট",
+        re.I,
+    )
+    return bool(website_intent_re.search(user_prompt or ""))
 
 
 def extract_target_count(prompt: str) -> Optional[int]:
@@ -635,14 +777,18 @@ def detect_and_preserve_core_keyword(user_prompt: str, generated_keywords: List[
     return final_keywords if final_keywords else generated_keywords[:1]
 
 
-def is_strict_filter_active(filters: FilterConfig) -> bool:
-    """Returns True when strict filters reduce per-zone yield and require broader geo-expansion."""
+def is_strict_filter_active(
+    filters: FilterConfig,
+    website_intelligence: Optional[WebsiteIntelligencePlan] = None,
+) -> bool:
+    """Returns True when strict filters or Website Intelligence reduce per-zone yield and require broader geo-expansion."""
     return bool(
         filters.max_rating is not None
         or filters.min_rating >= 4.5
         or filters.must_have_email
         or filters.website_requirement == "no_website"
         or filters.max_reviews is not None
+        or (website_intelligence is not None and website_intelligence.enabled)
     )
 
 
@@ -1036,12 +1182,20 @@ def create_offline_fallback_plan(
     """Provides a deterministic fallback plan if no API key is provided."""
     prompt_lower = user_prompt.lower()
 
-    # Check if user wants no website / has website / phone / email / seo audit
+    # Check if user wants no website / has website / phone / email / seo audit / website intelligence
     is_no_website = bool(re.search(r"no website|without website|without a website|website chara|ওয়েবসাইট নেই|ওয়েবসাইট ছাড়া", prompt_lower))
     is_has_website = bool(re.search(r"\bwith\s+(?:a\s+|their\s+own\s+)?(?:real\s+)?websites?\b", prompt_lower)) and not is_no_website
     must_have_phone = bool(re.search(r"\b(?:with|must\s+have|has|have|only\s+with)\s+(?:a\s+)?phones?(?:\s+numbers?)?\b", prompt_lower))
-    must_have_email = bool(re.search(r"\b(?:with|must\s+have|has|have|only\s+with)\s+(?:an?\s+|verified\s+)?emails?(?:\s+address(?:es)?)?\b", prompt_lower))
+    must_have_email = bool(re.search(r"\b(?:with|must\s+have|has|have|only\s+with|only)\s+(?:an?\s+|verified\s+)?emails?(?:\s+(?:address(?:es)?|leads?))?\b", prompt_lower))
     is_seo_audit = any(w in prompt_lower for w in ["seo", "audit", "page score", "website review", "technical analysis"])
+    seo_run_pagespeed = is_seo_audit and any(w in prompt_lower for w in ["pagespeed", "page speed", "core web vitals"])
+    seo_run_open_pagerank = is_seo_audit and any(w in prompt_lower for w in ["pagerank", "page rank", "domain authority"])
+    intel_plan = compile_website_intelligence_plan(user_prompt)
+    if is_no_website:
+        intel_plan = WebsiteIntelligencePlan()
+    needs_web_enrichment = (not is_no_website) and (
+        must_have_email or is_seo_audit or is_has_website or has_website_related_intent(user_prompt, intel_plan)
+    )
 
     # Determine Country & Micro-zones
     if any(w in prompt_lower for w in ["india", "indian", "delhi", "mumbai", "bangalore", "bengaluru", "hyderabad", "chennai", "kolkata", "pune", "ahmedabad", "jaipur"]):
@@ -1075,8 +1229,9 @@ def create_offline_fallback_plan(
                     geo["display_name"], geo["lat"], geo["lon"]
                 )
 
-    # Dynamic Keywords based on query
-    raw_extracted_kw = extract_raw_keyword_from_prompt(user_prompt)
+    # Dynamic Keywords based on query (strip filter/intel clauses first so conditions don't pollute Maps query)
+    clean_prompt_for_kw = strip_filter_phrases(user_prompt)
+    raw_extracted_kw = extract_raw_keyword_from_prompt(clean_prompt_for_kw) or extract_raw_keyword_from_prompt(user_prompt)
     if raw_extracted_kw:
         keywords = [raw_extracted_kw]
     elif any(w in prompt_lower for w in ["dentist", "dental", "clinic"]):
@@ -1090,14 +1245,18 @@ def create_offline_fallback_plan(
     else:
         keywords = ["Restaurant"]
 
-    keywords = detect_and_preserve_core_keyword(user_prompt, keywords)
+    # Preserve compound phrases like "Plumbing Supply Stores" instead of collapsing to generic "Store"
+    if raw_extracted_kw and len(raw_extracted_kw.split()) >= 2:
+        keywords = [raw_extracted_kw]
+    else:
+        keywords = detect_and_preserve_core_keyword(clean_prompt_for_kw or user_prompt, keywords)
     final_target = target_leads or extract_target_count(user_prompt)
 
     fb_min_r, fb_max_r = extract_rating_range(user_prompt)
     fb_min_rev, fb_max_rev = extract_review_range(user_prompt)
 
     filters = FilterConfig(
-        website_requirement="no_website" if is_no_website else ("has_real_website" if is_has_website else "any"),
+        website_requirement="no_website" if is_no_website else ("has_real_website" if (is_has_website or intel_plan.enabled) else "any"),
         must_have_phone=must_have_phone,
         must_have_email=must_have_email,
         min_rating=fb_min_r if fb_min_r is not None else 0.0,
@@ -1107,7 +1266,7 @@ def create_offline_fallback_plan(
         max_pages_per_search=6 if (final_target and final_target >= 100) else 3,
     )
 
-    strict_active = is_strict_filter_active(filters)
+    strict_active = is_strict_filter_active(filters, intel_plan)
     if (final_target and final_target > 100) or strict_active:
         sub_locations = expand_sub_locations_for_target(
             sub_locations,
@@ -1126,12 +1285,15 @@ def create_offline_fallback_plan(
         sub_locations=sub_locations,
         filters=filters,
         enrichment=EnrichmentConfig(
-            enabled=(not is_no_website) or must_have_email,
-            extract_emails=(not is_no_website) or must_have_email,
-            extract_socials=not is_no_website,
-            detect_cms=not is_no_website,
+            enabled=needs_web_enrichment,
+            extract_emails=needs_web_enrichment,
+            extract_socials=needs_web_enrichment,
+            detect_cms=needs_web_enrichment,
             audit_seo=is_seo_audit,
+            seo_run_pagespeed=seo_run_pagespeed,
+            seo_run_open_pagerank=seo_run_open_pagerank,
         ),
+        website_intelligence=intel_plan,
     )
 
 
@@ -1182,6 +1344,63 @@ def apply_deterministic_safeguards(plan: ActionPlan, user_prompt: str) -> Action
         plan.filters.website_requirement = det.filters.website_requirement
     if det.enrichment.audit_seo:
         plan.enrichment.audit_seo = True
+    if det.enrichment.seo_run_pagespeed:
+        plan.enrichment.seo_run_pagespeed = True
+    if det.enrichment.seo_run_open_pagerank:
+        plan.enrichment.seo_run_open_pagerank = True
+
+    # Sanitize & merge Website Intelligence plan (only allow known SUPPORTED_SIGNALS keys)
+    if plan.website_intelligence is None:
+        plan.website_intelligence = WebsiteIntelligencePlan()
+    sanitized_sigs = {
+        k: bool(v)
+        for k, v in (plan.website_intelligence.signals_required or {}).items()
+        if k in SUPPORTED_SIGNAL_SET
+    }
+    if det.website_intelligence.enabled:
+        for k, v in det.website_intelligence.signals_required.items():
+            if k in SUPPORTED_SIGNAL_SET and k not in sanitized_sigs:
+                sanitized_sigs[k] = bool(v)
+        merged_labels = list(plan.website_intelligence.niche_labels or [])
+        existing_low = {x.lower() for x in merged_labels}
+        for lbl in det.website_intelligence.niche_labels:
+            if lbl.lower() not in existing_low:
+                merged_labels.append(lbl)
+                existing_low.add(lbl.lower())
+        plan.website_intelligence.enabled = True
+        plan.website_intelligence.niche_labels = merged_labels
+        plan.website_intelligence.is_complex_logic = bool(
+            plan.website_intelligence.is_complex_logic or det.website_intelligence.is_complex_logic
+        )
+        if not plan.website_intelligence.raw_condition:
+            plan.website_intelligence.raw_condition = det.website_intelligence.raw_condition
+    plan.website_intelligence.signals_required = sanitized_sigs
+    if plan.filters.website_requirement == "no_website":
+        plan.website_intelligence = WebsiteIntelligencePlan()
+    elif plan.website_intelligence.enabled and not (plan.website_intelligence.signals_required or plan.website_intelligence.niche_labels or plan.website_intelligence.is_complex_logic):
+        plan.website_intelligence.enabled = False
+
+    # Prompt-driven enrichment alignment:
+    # Any website-related prompt enables full multi-page website crawling (email, phone, socials, CMS).
+    if plan.filters.website_requirement == "no_website":
+        plan.enrichment.enabled = False
+        plan.enrichment.extract_emails = False
+        plan.enrichment.extract_socials = False
+        plan.enrichment.detect_cms = False
+        plan.enrichment.audit_seo = False
+    elif (
+        plan.enrichment.enabled
+        or plan.enrichment.audit_seo
+        or plan.filters.must_have_email
+        or plan.website_intelligence.enabled
+        or has_website_related_intent(user_prompt, plan.website_intelligence)
+    ):
+        plan.enrichment.enabled = True
+        plan.enrichment.extract_emails = True
+        plan.enrichment.extract_socials = True
+        plan.enrichment.detect_cms = True
+        if plan.website_intelligence.enabled and plan.filters.website_requirement == "any":
+            plan.filters.website_requirement = "has_real_website"
 
     cleaned_kws: List[str] = []
     for kw in (plan.keywords or []):
@@ -1190,7 +1409,13 @@ def apply_deterministic_safeguards(plan: ActionPlan, user_prompt: str) -> Action
             continue
         if (
             re.match(r"^(?:looking\s+for|find\s+me|give\s+me|search\s+for|i\s+need|i\s+want)\b", trimmed, re.I)
-            or re.search(r"\b(?:low|poor|bad|high|top)[\s-]+(?:rated|ratings?|stars?)\b|\b(?:under|below|above)\s+\d(?:\.\d+)?\s*(?:stars?|rating)\b", trimmed, re.I)
+            or re.search(
+                r"\b(?:low|poor|bad|high|top)[\s-]+(?:rated|ratings?|stars?)\b|"
+                r"\b(?:under|below|above)\s+\d(?:\.\d+)?\s*(?:stars?|rating)\b|"
+                r"\b(?:selling|offering|with\s+online\s+(?:food\s+)?delivery|no\s+table\s+booking)\b",
+                trimmed,
+                re.I,
+            )
         ):
             cleaned_kws.append(extract_core_keyword(trimmed))
         else:
@@ -1256,8 +1481,8 @@ def generate_plan(
                 plan.keywords = [plan.keywords[0].strip()]
             else:
                 plan.keywords = [k.strip() for k in plan.keywords if k and k.strip()][:4]
-        else:
-            plan.keywords = detect_and_preserve_core_keyword(user_prompt, plan.keywords)
+        elif not (plan.keywords and len(plan.keywords) == 1 and len(plan.keywords[0].split()) >= 2):
+            plan.keywords = detect_and_preserve_core_keyword(strip_filter_phrases(user_prompt) or user_prompt, plan.keywords)
 
         # Smart Enrichment: If user did NOT say "no website", enable website enrichment by default
         prompt_lower = user_prompt.lower()
@@ -1293,7 +1518,7 @@ def generate_plan(
             plan.sub_locations = get_default_sub_locations(plan.country_code)
 
         # 2. DYNAMIC GEO-SCALING FOR LARGE TARGETS OR STRICT FILTERS (12-18+ zones)
-        strict_active = is_strict_filter_active(plan.filters)
+        strict_active = is_strict_filter_active(plan.filters, plan.website_intelligence)
         if (plan.target_leads and plan.target_leads > 0) or strict_active:
             if plan.target_leads and plan.target_leads >= 100:
                 plan.filters.max_pages_per_search = 6
@@ -1305,11 +1530,15 @@ def generate_plan(
                 strict_filter=strict_active,
             )
 
-        if not is_no_website and plan.filters.website_requirement != "no_website":
-            plan.enrichment.enabled = True
-            plan.enrichment.extract_emails = True
-            plan.enrichment.extract_socials = True
-            plan.enrichment.detect_cms = True
+        # Prompt-driven enrichment is already reconciled in apply_deterministic_safeguards;
+        # only force-off when the prompt explicitly asks for "no website".
+        if is_no_website or plan.filters.website_requirement == "no_website":
+            plan.enrichment.enabled = False
+            plan.enrichment.extract_emails = False
+            plan.enrichment.extract_socials = False
+            plan.enrichment.detect_cms = False
+            plan.enrichment.audit_seo = False
+            plan.website_intelligence = WebsiteIntelligencePlan()
 
         # Rating & Reviews filters extraction & strict enforcement
         r_min, r_max = extract_rating_range(user_prompt)

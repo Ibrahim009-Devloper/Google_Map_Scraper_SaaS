@@ -37,7 +37,10 @@ const PREVIEW_LEAD_ROWS = [
 ];
 
 /** Continuous linear 10-dash circular ring spinner (the ONLY looping motion on the page) */
-const DashedRingSpinner: React.FC = () => {
+const DashedRingSpinner: React.FC<{ stroke?: string; className?: string }> = ({
+  stroke = '#453E31',
+  className = 'lp-spinner-ring',
+}) => {
   const dashes = Array.from({ length: 10 }, (_, i) => i * 36);
   return (
     <div className="inline-flex items-center justify-center w-7 h-7" aria-hidden="true">
@@ -46,7 +49,7 @@ const DashedRingSpinner: React.FC = () => {
         height="26"
         viewBox="0 0 28 28"
         fill="none"
-        className="lp-spinner-ring"
+        className={className}
       >
         {dashes.map((deg) => (
           <line
@@ -55,7 +58,7 @@ const DashedRingSpinner: React.FC = () => {
             y1="3.2"
             x2="14"
             y2="6.3"
-            stroke="#453E31"
+            stroke={stroke}
             strokeWidth="2.1"
             strokeLinecap="round"
             transform={`rotate(${deg} 14 14)`}
@@ -101,6 +104,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   const [resetSent, setResetSent] = useState(false);
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState<'none' | 'login' | 'signup'>('none');
 
   const exitTimerRef = useRef<number | null>(null);
   const screenKeyRef = useRef(1);
@@ -195,6 +199,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting !== 'none') return;
     setFormError(null);
 
     if (!loginEmail.trim() || !loginEmail.includes('@')) {
@@ -206,6 +211,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       return;
     }
 
+    setSubmitting('login');
     try {
       const res = await apiFetch('/api/auth/login', {
         method: 'POST',
@@ -249,11 +255,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       );
     } catch {
       setFormError('Unable to reach the authentication server. Please try again.');
+    } finally {
+      setSubmitting('none');
     }
   };
 
   const handleSignupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting !== 'none') return;
     setFormError(null);
 
     if (!signupName.trim()) {
@@ -270,6 +279,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     }
 
     const fullName = signupName.trim();
+    setSubmitting('signup');
     try {
       const res = await apiFetch('/api/auth/register', {
         method: 'POST',
@@ -315,6 +325,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       transitionToScreen('login');
     } catch {
       setFormError('Unable to reach the registration server. Please try again.');
+    } finally {
+      setSubmitting('none');
     }
   };
 
@@ -495,12 +507,23 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             <button
               type="submit"
               style={staggerStyle(6)}
-              className={`h-12 px-6 rounded-full font-sans text-body-sm inline-flex items-center justify-center gap-2 transition-colors duration-300 ease-in-out cursor-pointer mt-1 focus:outline-none ${buttonActiveClass} ${itemClass}`}
+              disabled={submitting === 'signup'}
+              aria-busy={submitting === 'signup'}
+              className={`h-12 px-6 rounded-full font-sans text-body-sm inline-flex items-center justify-center gap-2 transition-colors duration-300 ease-in-out cursor-pointer mt-1 focus:outline-none disabled:opacity-70 disabled:cursor-wait ${buttonActiveClass} ${itemClass}`}
             >
-              <span>Create free account</span>
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                arrow_forward
-              </span>
+              {submitting === 'signup' ? (
+                <>
+                  <DashedRingSpinner stroke="currentColor" className="lp-spinner-ring shrink-0 !w-5 !h-5" />
+                  <span>Creating account…</span>
+                </>
+              ) : (
+                <>
+                  <span>Create free account</span>
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    arrow_forward
+                  </span>
+                </>
+              )}
             </button>
           </form>
 
@@ -666,12 +689,23 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             <button
               type="submit"
               style={staggerStyle(6)}
-              className={`h-12 px-6 rounded-full font-sans text-body-sm inline-flex items-center justify-center gap-2 transition-colors duration-300 ease-in-out cursor-pointer mt-1 focus:outline-none ${buttonActiveClass} ${itemClass}`}
+              disabled={submitting === 'login'}
+              aria-busy={submitting === 'login'}
+              className={`h-12 px-6 rounded-full font-sans text-body-sm inline-flex items-center justify-center gap-2 transition-colors duration-300 ease-in-out cursor-pointer mt-1 focus:outline-none disabled:opacity-70 disabled:cursor-wait ${buttonActiveClass} ${itemClass}`}
             >
-              <span>Log in to workspace</span>
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                arrow_forward
-              </span>
+              {submitting === 'login' ? (
+                <>
+                  <DashedRingSpinner stroke="currentColor" className="lp-spinner-ring shrink-0 !w-5 !h-5" />
+                  <span>Signing in…</span>
+                </>
+              ) : (
+                <>
+                  <span>Log in to workspace</span>
+                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    arrow_forward
+                  </span>
+                </>
+              )}
             </button>
           </form>
 

@@ -288,6 +288,25 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value TEXT NOT NULL,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS domain_intel_cache (
+    domain TEXT PRIMARY KEY,
+    platform TEXT NOT NULL DEFAULT 'Custom',
+    signals_json TEXT NOT NULL DEFAULT '{}',
+    evidence_json TEXT NOT NULL DEFAULT '[]',
+    clean_text TEXT NOT NULL DEFAULT '',
+    checked_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS domain_verdict_cache (
+    domain TEXT NOT NULL,
+    query_hash TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    checked_at TEXT NOT NULL,
+    PRIMARY KEY (domain, query_hash)
+);
+
+CREATE INDEX IF NOT EXISTS idx_domain_verdict_checked ON domain_verdict_cache(checked_at);
 """
 
 
@@ -1310,7 +1329,11 @@ async def get_job(job_id: str) -> Optional[Dict[str, Any]]:
 # Leads Storage & Retrieval
 # ============================================================================
 
-def save_temp_leads_batch_sync(job_id: str, leads: List[Union[LeadItem, Dict[str, Any]]]) -> int:
+def save_temp_leads_batch_sync(
+    job_id: str,
+    leads: List[Union[LeadItem, Dict[str, Any]]],
+    quota_increment: Optional[int] = None,
+) -> int:
     """
     Saves a batch of leads to Supabase app_leads (primary) or local temp_leads.
     Deduplicates on (job_id, place_id) and keeps app_jobs.leads_scraped in sync.
@@ -1365,8 +1388,15 @@ def save_temp_leads_batch_sync(job_id: str, leads: List[Union[LeadItem, Dict[str
             cursor.execute("SELECT COUNT(*) FROM temp_leads WHERE job_id = ?", (job_id,))
             count_after = cursor.fetchone()[0]
             added_count = max(0, count_after - count_before)
-            cursor.execute("UPDATE active_jobs SET leads_count = ? WHERE job_id = ?", (count_after, job_id))
-            if added_count > 0:
+            effective_quota_add = added_count if quota_increment is None else max(0, int(quota_increment))
+            if quota_increment is None:
+                cursor.execute("UPDATE active_jobs SET leads_count = ? WHERE job_id = ?", (count_after, job_id))
+            elif effective_quota_add > 0:
+                cursor.execute(
+                    "UPDATE active_jobs SET leads_count = COALESCE(leads_count, 0) + ? WHERE job_id = ?",
+                    (effective_quota_add, job_id),
+                )
+            if effective_quota_add > 0:
                 cursor.execute("SELECT session_owner FROM active_jobs WHERE job_id = ?", (job_id,))
                 owner_row = cursor.fetchone()
                 if owner_row and owner_row[0]:
@@ -1379,7 +1409,7 @@ def save_temp_leads_batch_sync(job_id: str, leads: List[Union[LeadItem, Dict[str
                             leads_count = owner_daily_quotas.leads_count + excluded.leads_count,
                             updated_at = CURRENT_TIMESTAMP
                         """,
-                        (owner_row[0], today_str, added_count),
+                        (owner_row[0], today_str, effective_quota_add),
                     )
             conn.commit()
             return added_count

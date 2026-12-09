@@ -69,6 +69,17 @@ export interface SeoReportData {
   depthMode?: 'quick' | 'deep';
 }
 
+export interface WebsiteIntelData {
+  status: 'matched' | 'uncertain' | 'unknown';
+  websiteType: string;
+  confidence: number;
+  platform: string;
+  signals: Record<string, any>;
+  evidence: string[];
+  checkedAt: string;
+  isBonus: boolean;
+}
+
 export interface LeadItem {
   id: string;
   initials: string;
@@ -86,6 +97,7 @@ export interface LeadItem {
   seoScore: number;
   priority: LeadPriority;
   report?: SeoReportData;
+  websiteIntel?: WebsiteIntelData;
 }
 
 export interface ScrapeJobSummary {

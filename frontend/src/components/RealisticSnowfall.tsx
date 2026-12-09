@@ -153,10 +153,16 @@ export const RealisticSnowfall: React.FC = () => {
     let lastTime = performance.now();
     let elapsed = 0;
 
+    const scheduleRender = () => {
+      if (!rafId && isVisible && !document.hidden) {
+        rafId = requestAnimationFrame(render);
+      }
+    };
+
     const render = (now: number) => {
+      rafId = 0;
       if (!isVisible || document.hidden) {
         lastTime = now;
-        rafId = requestAnimationFrame(render);
         return;
       }
 
@@ -191,27 +197,48 @@ export const RealisticSnowfall: React.FC = () => {
       }
       ctx.globalAlpha = 1;
 
-      rafId = requestAnimationFrame(render);
+      scheduleRender();
     };
 
-    rafId = requestAnimationFrame(render);
+    scheduleRender();
 
     const io =
       typeof IntersectionObserver !== 'undefined'
         ? new IntersectionObserver(
             (entries) => {
-              isVisible = Boolean(entries[0]?.isIntersecting);
+              const nextVisible = Boolean(entries[0]?.isIntersecting);
+              if (nextVisible === isVisible) return;
+              isVisible = nextVisible;
+              if (isVisible && !document.hidden) {
+                lastTime = performance.now();
+                scheduleRender();
+              } else if (rafId) {
+                cancelAnimationFrame(rafId);
+                rafId = 0;
+              }
             },
             { threshold: 0.02 }
           )
         : null;
     io?.observe(parent);
 
+    const onVisibility = () => {
+      if (!document.hidden && isVisible) {
+        lastTime = performance.now();
+        scheduleRender();
+      } else if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     const ro = new ResizeObserver(resize);
     ro.observe(parent);
 
     return () => {
       cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibility);
       io?.disconnect();
       ro.disconnect();
     };

@@ -830,9 +830,22 @@ async def start_scraping_job(
         if target_to_use and target_to_use > 0:
             action_plan.target_leads = target_to_use
 
-        # Respect explicit frontend scrape_website and audit_seo toggles
-        should_audit_seo = bool(payload.audit_seo)
-        should_scrape_web = bool(payload.scrape_website or payload.must_have_email or should_audit_seo)
+        # 100% Prompt-Driven Planner: preserve planner-detected enrichment, email, SEO,
+        # and Website Intelligence settings. Legacy payload booleans act strictly as
+        # additive OR overrides when explicitly True (never clobbering planner flags to False).
+        should_audit_seo = bool(action_plan.enrichment.audit_seo or payload.audit_seo)
+        should_must_have_email = bool(action_plan.filters.must_have_email or payload.must_have_email)
+        should_run_intel = bool(
+            getattr(action_plan, "website_intelligence", None)
+            and action_plan.website_intelligence.enabled
+        )
+        should_scrape_web = bool(
+            action_plan.enrichment.enabled
+            or payload.scrape_website
+            or should_must_have_email
+            or should_audit_seo
+            or should_run_intel
+        )
 
         if not should_scrape_web:
             action_plan.enrichment.enabled = False
@@ -845,13 +858,17 @@ async def start_scraping_job(
             action_plan.filters.must_have_email = False
         else:
             action_plan.enrichment.enabled = True
-            action_plan.enrichment.extract_emails = bool(payload.scrape_website or payload.must_have_email)
-            action_plan.enrichment.extract_socials = bool(payload.scrape_website)
-            action_plan.enrichment.detect_cms = bool(payload.scrape_website)
+            action_plan.enrichment.extract_emails = True
+            action_plan.enrichment.extract_socials = True
+            action_plan.enrichment.detect_cms = True
             action_plan.enrichment.audit_seo = should_audit_seo
-            action_plan.enrichment.seo_run_pagespeed = bool(payload.seo_run_pagespeed) if should_audit_seo else False
-            action_plan.enrichment.seo_run_open_pagerank = bool(payload.seo_run_open_pagerank) if should_audit_seo else False
-            action_plan.filters.must_have_email = bool(payload.must_have_email)
+            action_plan.enrichment.seo_run_pagespeed = bool(
+                action_plan.enrichment.seo_run_pagespeed or payload.seo_run_pagespeed
+            ) if should_audit_seo else False
+            action_plan.enrichment.seo_run_open_pagerank = bool(
+                action_plan.enrichment.seo_run_open_pagerank or payload.seo_run_open_pagerank
+            ) if should_audit_seo else False
+            action_plan.filters.must_have_email = should_must_have_email
     except Exception as plan_err:
         await job_manager.abort_claim(session_owner)
         raise HTTPException(
@@ -1275,6 +1292,7 @@ async def download_scraped_leads(
     )
     include_enrichment = is_job_enrichment or has_data_enrichment
     should_include_seo = bool(include_seo) or bool(job and job.get("audit_seo")) or any(bool(l.seo_report) for l in leads)
+    should_include_intel = any(bool(getattr(l, "website_intel", None)) for l in leads)
 
     if format == "xlsx":
         excel_bytes = generate_leads_excel(leads, title=f"Job {job_id}", include_enrichment=include_enrichment)
@@ -1320,6 +1338,11 @@ async def download_scraped_leads(
             "seo_health_score", "lead_pitch_priority", "ssl_status",
             "title_status", "meta_description_status", "h1_status",
             "schema_status", "mobile_friendly", "icebreaker_hook",
+        ])
+    if should_include_intel:
+        fieldnames.extend([
+            "website_intel_status", "website_type", "website_type_confidence",
+            "platform", "signals", "evidence", "website_intel_checked_at",
         ])
     fieldnames.extend([
         "rating", "reviews_count", "price_range", "is_unclaimed_business",
@@ -1375,6 +1398,20 @@ async def download_scraped_leads(
                 "schema_status": (sr_issues.get("schema_markup") or {}).get("xlsx_summary", ""),
                 "mobile_friendly": (sr_issues.get("mobile_friendly") or {}).get("xlsx_summary", ""),
                 "icebreaker_hook": sr.get("icebreaker_hook") or "",
+            })
+        if should_include_intel:
+            wi = lead.website_intel if isinstance(lead.website_intel, dict) else {}
+            sigs = wi.get("signals") or {}
+            active_sigs = [k for k, v in sigs.items() if v is True] if isinstance(sigs, dict) else []
+            ev = wi.get("evidence") or []
+            row.update({
+                "website_intel_status": wi.get("status") or "",
+                "website_type": wi.get("website_type") or "",
+                "website_type_confidence": wi.get("website_type_confidence") if wi.get("website_type_confidence") is not None else "",
+                "platform": wi.get("platform") or "",
+                "signals": "; ".join(active_sigs[:10]),
+                "evidence": "; ".join(str(x) for x in ev[:5]) if isinstance(ev, list) else str(ev),
+                "website_intel_checked_at": wi.get("website_intel_checked_at") or "",
             })
         # Fix #8: sanitize every cell before it reaches the CSV writer.
         row = {key: _csv_safe(val) for key, val in row.items()}

@@ -33,14 +33,6 @@ ANONYMOUS_JOB_LIMIT = int(os.getenv("ANONYMOUS_JOB_LIMIT", "1000000"))
 WEBSHARE_PROXIES = os.getenv("WEBSHARE_PROXIES", "").strip()
 PROXY_FILE_PATH = BASE_DIR / "proxies.txt"
 
-# LLM Configuration
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
-DEFAULT_LLM_PROVIDER = os.getenv("DEFAULT_LLM_PROVIDER", "gemini").lower().strip()
-
-GEMINI_MODEL = "gemini-2.5-flash"
-GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-
 def clean_env_str(val: Optional[str]) -> str:
     """Strips outer quotes, whitespace, and formatting anomalies from environment variables."""
     if not val:
@@ -49,9 +41,29 @@ def clean_env_str(val: Optional[str]) -> str:
     if cleaned.lower().startswith("bearer "):
         cleaned = cleaned[7:].strip()
     # If the user left dummy placeholder text from .env.example, treat as unset
-    if "your_supabase_" in cleaned or "your_gemini_" in cleaned or "your_groq_" in cleaned:
+    if "your_supabase_" in cleaned or "your_gemini_" in cleaned or "your_groq_" in cleaned or "your_cerebras_" in cleaned or "your_openrouter_" in cleaned:
         return ""
     return cleaned
+
+
+# LLM Configuration
+GEMINI_API_KEY = clean_env_str(os.getenv("GEMINI_API_KEY", ""))
+GROQ_API_KEY = clean_env_str(os.getenv("GROQ_API_KEY", ""))
+DEFAULT_LLM_PROVIDER = os.getenv("DEFAULT_LLM_PROVIDER", "gemini").lower().strip()
+
+GEMINI_MODEL = "gemini-2.5-flash"
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+CEREBRAS_API_KEY = clean_env_str(os.getenv("CEREBRAS_API_KEY", ""))
+CEREBRAS_MODEL = os.getenv("CEREBRAS_MODEL", "llama3.1-8b")
+OPENROUTER_API_KEY = clean_env_str(os.getenv("OPENROUTER_API_KEY", ""))
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free")
+
+# Website Intelligence (Zero-Cost 3-Tier Engine)
+GLICLASS_MODEL_ID = os.getenv("GLICLASS_MODEL_ID", "knowledgator/gliclass-base-v3.0")
+WAPPALYZER_CLI_PATH = os.getenv(
+    "WAPPALYZER_CLI_PATH",
+    str(BASE_DIR / "bin" / ("wappalyzer-cli.exe" if os.name == "nt" else "wappalyzer-cli")),
+)
 
 
 # Supabase Configuration

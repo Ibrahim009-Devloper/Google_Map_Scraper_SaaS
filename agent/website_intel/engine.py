@@ -1,0 +1,312 @@
+"""
+Master Website Intelligence Engine (Orchestrates 30-Day Cache -> Layer 1 -> Layer 2 -> Layer 3).
+"""
+
+import datetime
+from typing import Any, Callable, Dict, List, Literal, Optional
+
+from agent.schemas import LeadItem, WebsiteIntelligencePlan
+from agent.website_intel.batch_queue import Layer3BatchQueue, Layer3PendingJobItem
+from agent.website_intel.domain_cache import (
+    compute_query_hash,
+    get_cached_domain_layer1,
+    get_cached_verdict,
+    normalize_cache_domain,
+    set_cached_domain_layer1,
+    set_cached_verdict,
+)
+from agent.website_intel.gliclass_runner import (
+    GLiClassRunner,
+    discover_high_value_internal_links,
+    get_gliclass_runner,
+)
+from agent.website_intel.platform_detector import detect_platform
+from agent.website_intel.schemas import WebsiteIntelResult
+from agent.website_intel.signals import evaluate_required_signals, extract_universal_signals
+from agent.website_intel.text_extractor import extract_hybrid_clean_text
+
+EvalOutcome = Literal["matched", "bonus", "discarded", "queued_layer3"]
+
+
+def _derive_website_type(
+    platform: str,
+    signals: Dict[str, Any],
+    intel_plan: WebsiteIntelligencePlan,
+) -> str:
+    schema_types = signals.get("schema_types") or []
+    if schema_types:
+        return str(schema_types[0])
+    if intel_plan.niche_labels:
+        return intel_plan.niche_labels[0]
+    if signals.get("has_delivery_partner") or signals.get("has_online_order"):
+        return "Online Ordering / Delivery"
+    if signals.get("has_cart") or signals.get("has_checkout"):
+        return f"E-commerce ({platform})" if platform and platform != "Custom" else "E-commerce Store"
+    if signals.get("has_booking"):
+        return "Online Booking Business"
+    if signals.get("has_pricing_page") and signals.get("has_live_chat"):
+        return "SaaS / Tech Service"
+    if intel_plan.raw_condition:
+        return intel_plan.raw_condition[:60]
+    return platform if platform and platform != "Custom" else "Business Website"
+
+
+class WebsiteIntelEngine:
+    """Executes the 3-tier Website Intelligence pipeline on a single lead's homepage HTML."""
+
+    def __init__(
+        self,
+        gliclass_runner: Optional[GLiClassRunner] = None,
+        batch_queue: Optional[Layer3BatchQueue] = None,
+        cache_ttl_days: int = 30,
+    ) -> None:
+        self._gliclass = gliclass_runner
+        self._batch_queue = batch_queue
+        self._cache_ttl_days = cache_ttl_days
+
+    def _get_gliclass(self) -> GLiClassRunner:
+        return self._gliclass if self._gliclass is not None else get_gliclass_runner()
+
+    def evaluate_lead(
+        self,
+        lead: LeadItem,
+        html: Optional[str],
+        headers: Optional[Dict[str, str]],
+        intel_plan: WebsiteIntelligencePlan,
+        subpage_fetcher: Optional[Callable[[str], Optional[str]]] = None,
+    ) -> EvalOutcome:
+        """
+        Evaluates a single lead against `intel_plan`, populates `lead.website_intel`,
+        and returns one of: 'matched', 'bonus', 'discarded', or 'queued_layer3'.
+        """
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        url = lead.website_url or ""
+        domain = normalize_cache_domain(url)
+
+        # Unreachable / blocked website -> honest 'unknown' Bonus lead (never silently dropped)
+        if html is None:
+            unknown_res = WebsiteIntelResult(
+                status="unknown",
+                website_type="unknown",
+                website_type_confidence=0.0,
+                platform="unknown",
+                signals={},
+                evidence=["website unreachable or blocked"],
+                website_intel_checked_at=now_iso,
+                is_bonus=True,
+            )
+            lead.website_intel = unknown_res.to_lead_dict()
+            return "bonus"
+
+        query_hash = compute_query_hash(intel_plan)
+
+        # 0. Query-specific 30-day verdict cache
+        cached_verdict = get_cached_verdict(domain, query_hash, ttl_days=self._cache_ttl_days)
+        if cached_verdict is not None:
+            lead.website_intel = cached_verdict.to_lead_dict()
+            if cached_verdict.platform and cached_verdict.platform not in ("Custom", "unknown") and not lead.cms_tech:
+                lead.cms_tech = cached_verdict.platform
+            if cached_verdict.status == "matched":
+                return "matched"
+            if cached_verdict.status == "no_match":
+                return "discarded"
+            return "bonus"
+
+        # 1. Layer-1 30-day domain cache (platform, universal signals, evidence, clean text)
+        needs_text = bool(intel_plan.niche_labels or intel_plan.is_complex_logic)
+        cached_l1 = get_cached_domain_layer1(domain, ttl_days=self._cache_ttl_days)
+        if cached_l1 is not None:
+            platform = cached_l1["platform"]
+            signals = cached_l1["signals"]
+            evidence = list(cached_l1["evidence"])
+            clean_text = cached_l1["clean_text"]
+            checked_at = cached_l1["checked_at"]
+            if needs_text and not clean_text and html:
+                clean_text = extract_hybrid_clean_text(html, max_words=180)
+                set_cached_domain_layer1(domain, platform, signals, evidence, clean_text, checked_at=checked_at)
+        else:
+            platform = detect_platform(html, headers=headers)
+            signals, evidence = extract_universal_signals(html, url=url)
+            clean_text = extract_hybrid_clean_text(html, max_words=180) if needs_text else ""
+            checked_at = now_iso
+            set_cached_domain_layer1(domain, platform, signals, evidence, clean_text, checked_at=checked_at)
+
+        if platform and platform not in ("Custom", "unknown") and not lead.cms_tech:
+            lead.cms_tech = platform
+
+        # 2. Complex logic routes directly to Layer-3 LLM batching with signals + clean_text
+        if intel_plan.is_complex_logic:
+            if self._batch_queue is not None:
+                self._batch_queue.enqueue(
+                    Layer3PendingJobItem(
+                        lead=lead,
+                        domain=domain,
+                        query_hash=query_hash,
+                        platform=platform,
+                        signals=signals,
+                        evidence=evidence,
+                        clean_text=clean_text,
+                        intel_plan=intel_plan,
+                    )
+                )
+                return "queued_layer3"
+            uncertain_res = WebsiteIntelResult(
+                status="uncertain",
+                website_type="uncertain",
+                website_type_confidence=0.50,
+                platform=platform,
+                signals=signals,
+                evidence=evidence,
+                website_intel_checked_at=checked_at,
+                is_bonus=True,
+            )
+            lead.website_intel = uncertain_res.to_lead_dict()
+            return "bonus"
+
+        # 3. Layer-1 Fast Gate on required signals
+        if intel_plan.signals_required and not evaluate_required_signals(signals, intel_plan.signals_required):
+            no_match_res = WebsiteIntelResult(
+                status="no_match",
+                website_type=_derive_website_type(platform, signals, intel_plan),
+                website_type_confidence=0.95,
+                platform=platform,
+                signals=signals,
+                evidence=evidence,
+                website_intel_checked_at=checked_at,
+                is_bonus=False,
+            )
+            lead.website_intel = no_match_res.to_lead_dict()
+            set_cached_verdict(domain, query_hash, no_match_res)
+            return "discarded"
+
+        # 4. Fast Exit: purely signal-based prompt (0 AI calls!)
+        if not intel_plan.niche_labels:
+            matched_res = WebsiteIntelResult(
+                status="matched",
+                website_type=_derive_website_type(platform, signals, intel_plan),
+                website_type_confidence=0.95,
+                platform=platform,
+                signals=signals,
+                evidence=evidence,
+                website_intel_checked_at=checked_at,
+                is_bonus=False,
+            )
+            lead.website_intel = matched_res.to_lead_dict()
+            set_cached_verdict(domain, query_hash, matched_res)
+            return "matched"
+
+        # 5. Layer 2: Local GLiClass classification (~80% of niche queries)
+        # If homepage yielded empty text (e.g. JS-only SPA), try 1-2 internal links before deciding;
+        # never falsely discard an empty SPA as 'no_match'.
+        if not (clean_text or "").strip():
+            if subpage_fetcher is not None and html and url:
+                extra_links = discover_high_value_internal_links(html, url, max_links=2)
+                extra_chunks: List[str] = []
+                for link in extra_links:
+                    try:
+                        sub_html = subpage_fetcher(link)
+                        if sub_html:
+                            sub_txt = extract_hybrid_clean_text(sub_html, max_words=100)
+                            if sub_txt:
+                                extra_chunks.append(sub_txt)
+                    except Exception:
+                        continue
+                if extra_chunks:
+                    clean_text = " ".join(extra_chunks)[:1400]
+            if not (clean_text or "").strip():
+                uncertain_res = WebsiteIntelResult(
+                    status="uncertain",
+                    website_type="uncertain",
+                    website_type_confidence=0.0,
+                    platform=platform,
+                    signals=signals,
+                    evidence=(evidence + ["empty rendered HTML text (JS/SPA)"])[:10],
+                    website_intel_checked_at=checked_at,
+                    is_bonus=True,
+                )
+                lead.website_intel = uncertain_res.to_lead_dict()
+                return "bonus"
+
+        runner = self._get_gliclass()
+        best_label, best_score = runner.score_labels(clean_text, intel_plan.niche_labels)
+
+        # 0.30 <= score < 0.70 -> retry once with up to 2 high-value internal links (/shop, /products, /menu, /services)
+        if 0.30 <= best_score < 0.70 and subpage_fetcher is not None and html and url:
+            extra_links = discover_high_value_internal_links(html, url, max_links=2)
+            extra_chunks: List[str] = []
+            for link in extra_links:
+                try:
+                    sub_html = subpage_fetcher(link)
+                    if sub_html:
+                        sub_txt = extract_hybrid_clean_text(sub_html, max_words=60)
+                        if sub_txt:
+                            extra_chunks.append(sub_txt)
+                except Exception:
+                    continue
+            if extra_chunks:
+                enriched_text = " ".join([clean_text] + extra_chunks)
+                enriched_words = enriched_text.split()
+                if len(enriched_words) > 280:
+                    enriched_text = " ".join(enriched_words[:280])
+                clean_text = enriched_text
+                best_label, best_score = runner.score_labels(clean_text, intel_plan.niche_labels)
+
+        if best_score >= 0.70:
+            matched_res = WebsiteIntelResult(
+                status="matched",
+                website_type=best_label or intel_plan.niche_labels[0],
+                website_type_confidence=best_score,
+                platform=platform,
+                signals=signals,
+                evidence=(evidence + [f"gliclass: {best_label} ({best_score:.2f})"])[:10],
+                website_intel_checked_at=checked_at,
+                is_bonus=False,
+            )
+            lead.website_intel = matched_res.to_lead_dict()
+            set_cached_verdict(domain, query_hash, matched_res)
+            return "matched"
+
+        if best_score < 0.30:
+            no_match_res = WebsiteIntelResult(
+                status="no_match",
+                website_type=best_label or "no_match",
+                website_type_confidence=best_score,
+                platform=platform,
+                signals=signals,
+                evidence=evidence,
+                website_intel_checked_at=checked_at,
+                is_bonus=False,
+            )
+            lead.website_intel = no_match_res.to_lead_dict()
+            set_cached_verdict(domain, query_hash, no_match_res)
+            return "discarded"
+
+        # 6. Still 0.30-0.69 -> escalate to Layer 3 non-blocking LLM batch queue
+        if self._batch_queue is not None:
+            self._batch_queue.enqueue(
+                Layer3PendingJobItem(
+                    lead=lead,
+                    domain=domain,
+                    query_hash=query_hash,
+                    platform=platform,
+                    signals=signals,
+                    evidence=evidence,
+                    clean_text=clean_text,
+                    intel_plan=intel_plan,
+                )
+            )
+            return "queued_layer3"
+
+        uncertain_res = WebsiteIntelResult(
+            status="uncertain",
+            website_type="uncertain",
+            website_type_confidence=best_score,
+            platform=platform,
+            signals=signals,
+            evidence=evidence,
+            website_intel_checked_at=checked_at,
+            is_bonus=True,
+        )
+        lead.website_intel = uncertain_res.to_lead_dict()
+        set_cached_verdict(domain, query_hash, uncertain_res)
+        return "bonus"

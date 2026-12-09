@@ -1037,6 +1037,42 @@
   animation: dash-card-rise 0.95s var(--ease-out) 0.08s both;
 }
 
+/* Live harvest feedback: gradient shimmer sweeping the active button + status box entry */
+@keyframes harvest-shimmer {
+  from {
+    background-position: 200% 50%;
+  }
+  to {
+    background-position: -100% 50%;
+  }
+}
+
+.harvest-active {
+  background-image: linear-gradient(
+    120deg,
+    rgb(5, 102, 71) 0%,
+    rgb(7, 89, 133) 50%,
+    rgb(30, 64, 175) 100%,
+    rgb(7, 89, 133) 130%
+  );
+  background-size: 220% 100%;
+  animation: harvest-shimmer 2.4s linear infinite;
+}
+
+.harvest-status-box {
+  animation: dash-soft-rise 0.45s var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .harvest-active {
+    animation: none;
+    background-size: 100% 100%;
+  }
+  .harvest-status-box {
+    animation: none;
+  }
+}
+
 /* SEO report check cards — cascade in one-by-one as they scroll into view */
 .sr-card {
   opacity: 0;

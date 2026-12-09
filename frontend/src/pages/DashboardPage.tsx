@@ -38,9 +38,9 @@ interface DashboardPageProps {
 
 const SUGGESTIONS = [
   'Plumbers in East London — no website',
-  'Dentists in Manchester',
-  'Roofers in Birmingham — no website',
-  'Cleaners in Leeds',
+  'Dentists in Manchester with verified email',
+  'Restaurants in London with online food delivery and no table booking',
+  'Roofers in Birmingham with SEO audit',
 ];
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
@@ -65,11 +65,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const [promptInput, setPromptInput] = useState('');
   const [leadLimitSelect, setLeadLimitSelect] = useState<'100' | '250' | '500' | 'custom'>('100');
   const [customLimit, setCustomLimit] = useState('150');
-  const [websiteEnriched, setWebsiteEnriched] = useState(true);
-  const [onlyEmailLead, setOnlyEmailLead] = useState(true);
-  const [basicSeoAudit, setBasicSeoAudit] = useState(false);
-  const [seoRunPageSpeed, setSeoRunPageSpeed] = useState(false);
-  const [seoRunOpenPageRank, setSeoRunOpenPageRank] = useState(false);
 
   const [isScraping, setIsScraping] = useState(false);
   // The streaming job lives in App so every component sees the same live job.
@@ -79,39 +74,88 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [scrapeError, setScrapeError] = useState<string | null>(null);
 
-  const [filterMode, setFilterMode] = useState<'all' | 'noweb' | 'email' | 'hot'>('all');
+  const [filterMode, setFilterMode] = useState<'all' | 'matched' | 'bonus' | 'noweb' | 'email' | 'hot'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [checkoutPlan, setCheckoutPlan] = useState<UpgradePlan | null>(null);
 
-  // Entrance choreography: dark veil → glowing prompt card settles → veil lifts → page loads
-  const [entranceStage, setEntranceStage] = useState<'dark' | 'revealing' | 'done'>('dark');
+  // Entrance choreography: quick veil reveal on first visit, instant on repeat visits
+  const [entranceStage, setEntranceStage] = useState<'dark' | 'revealing' | 'done'>(() => {
+    try {
+      return sessionStorage.getItem('lp_dash_seen') ? 'done' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
 
   useEffect(() => {
+    if (entranceStage === 'done') return;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
       setEntranceStage('done');
       return;
     }
-    const t1 = window.setTimeout(() => setEntranceStage('revealing'), 1150);
-    const t2 = window.setTimeout(() => setEntranceStage('done'), 2350);
+    try {
+      sessionStorage.setItem('lp_dash_seen', '1');
+    } catch {
+      // ignore
+    }
+    const t1 = window.setTimeout(() => setEntranceStage('revealing'), 380);
+    const t2 = window.setTimeout(() => setEntranceStage('done'), 780);
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
     };
-  }, []);
+  }, [entranceStage]);
 
   const effectiveLimit =
     leadLimitSelect === 'custom'
       ? Math.min(1000, Math.max(10, Number(customLimit) || 100))
       : Number(leadLimitSelect);
 
+  const hasWebsiteIntel = useMemo(
+    () => currentJob.leads.some((lead) => Boolean(lead.websiteIntel)),
+    [currentJob.leads]
+  );
+
+  const hasSeoReports = useMemo(
+    () => currentJob.leads.some((lead) => Boolean(lead.report)),
+    [currentJob.leads]
+  );
+
+  useEffect(() => {
+    if (!hasWebsiteIntel && (filterMode === 'matched' || filterMode === 'bonus')) {
+      setFilterMode('all');
+    }
+  }, [hasWebsiteIntel, filterMode]);
+
+  const intelCounts = useMemo(() => {
+    let matched = 0;
+    let bonus = 0;
+    for (const lead of currentJob.leads) {
+      if (lead.websiteIntel?.status === 'matched') matched += 1;
+      else if (lead.websiteIntel?.status === 'uncertain' || lead.websiteIntel?.status === 'unknown') bonus += 1;
+    }
+    return { matched, bonus };
+  }, [currentJob.leads]);
+
   const filteredLeads = useMemo(() => {
     return currentJob.leads.filter((lead) => {
+      if (filterMode === 'matched' && lead.websiteIntel?.status !== 'matched') return false;
+      if (
+        filterMode === 'bonus' &&
+        lead.websiteIntel?.status !== 'uncertain' &&
+        lead.websiteIntel?.status !== 'unknown'
+      ) {
+        return false;
+      }
       if (filterMode === 'noweb' && !lead.noWebsite) return false;
       if (filterMode === 'email' && !lead.email) return false;
       if (filterMode === 'hot' && !lead.hot) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
-        const haystack = `${lead.name} ${lead.area} ${lead.category} ${lead.email || ''}`.toLowerCase();
+        const intelText = lead.websiteIntel
+          ? `${lead.websiteIntel.platform} ${lead.websiteIntel.websiteType} ${lead.websiteIntel.evidence.join(' ')}`
+          : '';
+        const haystack = `${lead.name} ${lead.area} ${lead.category} ${lead.email || ''} ${intelText}`.toLowerCase();
         if (!haystack.includes(q)) return false;
       }
       return true;
@@ -167,11 +211,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         body: JSON.stringify({
           prompt: query,
           target_leads: effectiveLimit,
-          scrape_website: websiteEnriched,
-          must_have_email: onlyEmailLead,
-          audit_seo: basicSeoAudit,
-          seo_run_pagespeed: basicSeoAudit && seoRunPageSpeed,
-          seo_run_open_pagerank: basicSeoAudit && seoRunOpenPageRank,
         }),
       });
 
@@ -406,95 +445,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   />
                 )}
 
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={websiteEnriched}
-                  onClick={() => setWebsiteEnriched((prev) => !prev)}
-                  className={`dash-chip dc-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border font-body text-body-sm cursor-pointer transition-colors whitespace-nowrap ${
-                    websiteEnriched
-                      ? 'border-brand-green bg-accent-green-bg text-accent-green'
-                      : 'border-hairline bg-page text-ink hover:border-brand-blue'
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                    travel_explore
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-hairline bg-page text-muted font-body text-body-sm">
+                  <span className="material-symbols-outlined text-[16px] text-brand-blue" aria-hidden="true">
+                    auto_awesome
                   </span>
-                  <span>Website Enriched</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={onlyEmailLead}
-                  onClick={() => setOnlyEmailLead((prev) => !prev)}
-                  className={`dash-chip dc-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border font-body text-body-sm cursor-pointer transition-colors whitespace-nowrap ${
-                    onlyEmailLead
-                      ? 'border-brand-blue bg-accent-blue-bg text-accent-blue'
-                      : 'border-hairline bg-page text-ink hover:border-brand-blue'
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                    mail
-                  </span>
-                  <span>Only Email Lead</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={basicSeoAudit}
-                  onClick={() => setBasicSeoAudit((prev) => !prev)}
-                  className={`dash-chip dc-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border font-body text-body-sm cursor-pointer transition-colors whitespace-nowrap ${
-                    basicSeoAudit
-                      ? 'border-accent-amber bg-accent-amber-bg text-accent-amber'
-                      : 'border-hairline bg-page text-ink hover:border-brand-blue'
-                  }`}
-                >
-                  <span
-                    className={`material-symbols-outlined text-[16px] ${
-                      basicSeoAudit ? 'text-accent-amber' : 'text-muted'
-                    }`}
-                    aria-hidden="true"
-                  >
-                    speed
-                  </span>
-                  <span>Basic SEO Audit (Free HTML)</span>
-                </button>
+                  <span>AI Planner auto-detects emails, SEO &amp; website conditions from your prompt</span>
+                </span>
               </div>
-
-              {basicSeoAudit && (
-                <div className="flex flex-wrap items-center gap-2 pl-1">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={seoRunPageSpeed}
-                    onClick={() => setSeoRunPageSpeed((prev) => !prev)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-mono text-label-xs cursor-pointer transition-colors whitespace-nowrap ${
-                      seoRunPageSpeed
-                        ? 'border-brand-blue bg-accent-blue-bg text-brand-blue'
-                        : 'border-hairline bg-page text-muted hover:border-brand-blue'
-                    }`}
-                    title="Uses Google PageSpeed API quota"
-                  >
-                    <span>+ PageSpeed API (Quota)</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={seoRunOpenPageRank}
-                    onClick={() => setSeoRunOpenPageRank((prev) => !prev)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-mono text-label-xs cursor-pointer transition-colors whitespace-nowrap ${
-                      seoRunOpenPageRank
-                        ? 'border-brand-blue bg-accent-blue-bg text-brand-blue'
-                        : 'border-hairline bg-page text-muted hover:border-brand-blue'
-                    }`}
-                    title="Uses Open PageRank API quota"
-                  >
-                    <span>+ PageRank API (Quota)</span>
-                  </button>
-                </div>
-              )}
 
               <div className="flex items-center gap-2 shrink-0">
                 {isScraping && activeJobId && (
@@ -512,10 +469,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 <button
                   type="button"
                   disabled={isScraping}
+                  aria-busy={isScraping}
                   onClick={handleStartScraping}
-                  className="h-12 px-6 rounded-full brand-gradient-btn text-card font-body text-body-md font-semibold inline-flex items-center gap-2 cursor-pointer hover:opacity-95 transition-opacity shrink-0 disabled:opacity-60 whitespace-nowrap"
+                  className={`h-12 px-6 rounded-full brand-gradient-btn text-card font-body text-body-md font-semibold inline-flex items-center gap-2 cursor-pointer hover:opacity-95 transition-opacity shrink-0 disabled:opacity-60 disabled:cursor-progress whitespace-nowrap ${isScraping ? 'harvest-active' : ''}`}
                 >
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  <span
+                    className={`material-symbols-outlined text-[18px] ${isScraping ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  >
                     {isScraping ? 'progress_activity' : 'bolt'}
                   </span>
                   <span>{isScraping ? 'Harvesting...' : 'Start Scraping'}</span>
@@ -523,9 +484,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               </div>
             </div>
             {liveStatusText && (
-              <div className="px-4 pb-2 flex items-center gap-2 font-mono text-label-xs text-brand-blue">
-                <span className="w-2 h-2 rounded-full bg-brand-blue animate-pulse" />
-                <span>{liveStatusText}</span>
+              <div
+                role="status"
+                aria-live="polite"
+                className="mx-1 mb-1 px-3.5 py-2.5 rounded-card-sm bg-accent-blue-bg border border-brand-blue/25 flex items-center gap-2.5 harvest-status-box"
+              >
+                <span className="relative flex w-2.5 h-2.5 shrink-0" aria-hidden="true">
+                  <span className="absolute inline-flex w-full h-full rounded-full bg-brand-blue opacity-60 animate-ping" />
+                  <span className="relative inline-flex w-2.5 h-2.5 rounded-full bg-brand-blue" />
+                </span>
+                <span className="font-mono text-label-xs font-bold text-brand-blue tracking-wide truncate">
+                  {liveStatusText}
+                </span>
               </div>
             )}
             </div>
@@ -676,7 +646,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 type="button"
                 onClick={async () => {
                   if (!isPreviewData) {
-                    const res = await apiFetch(`/api/scrape/download/${currentJob.id}?format=xlsx&include_seo=true`);
+                    const seoParam = hasSeoReports ? '&include_seo=true' : '';
+                    const res = await apiFetch(`/api/scrape/download/${currentJob.id}?format=xlsx${seoParam}`);
                     if (res.ok) {
                       const blob = await res.blob();
                       const url = URL.createObjectURL(blob);
@@ -700,7 +671,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 type="button"
                 onClick={async () => {
                   if (!isPreviewData) {
-                    const res = await apiFetch(`/api/scrape/download/${currentJob.id}?format=csv&include_seo=true`);
+                    const seoParam = hasSeoReports ? '&include_seo=true' : '';
+                    const res = await apiFetch(`/api/scrape/download/${currentJob.id}?format=csv${seoParam}`);
                     if (res.ok) {
                       const blob = await res.blob();
                       const url = URL.createObjectURL(blob);
@@ -729,6 +701,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               {(
                 [
                   { key: 'all', label: 'All Leads' },
+                  ...(hasWebsiteIntel
+                    ? [
+                        { key: 'matched' as const, label: `Matched (${intelCounts.matched})` },
+                        { key: 'bonus' as const, label: `Bonus (${intelCounts.bonus})` },
+                      ]
+                    : []),
                   { key: 'noweb', label: 'No Website' },
                   { key: 'email', label: 'With Email' },
                   { key: 'hot', label: 'Hot Priority' },
@@ -834,10 +812,39 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         <span>{item.area}</span>
                         <span className="font-mono tabular-nums">{item.phone}</span>
                       </div>
+                      {item.websiteIntel && item.websiteIntel.evidence.length > 0 && (
+                        <p className="font-body text-label-xs text-muted truncate max-w-xl" title={item.websiteIntel.evidence.join(' • ')}>
+                          Proof: {item.websiteIntel.evidence.slice(0, 2).join(' · ')}
+                        </p>
+                      )}
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {item.websiteIntel && (
+                      <>
+                        {item.websiteIntel.status === 'matched' && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-accent-green-bg text-accent-green font-mono text-label-xs whitespace-nowrap">
+                            MATCHED · {Math.round(item.websiteIntel.confidence * 100)}%
+                          </span>
+                        )}
+                        {item.websiteIntel.status === 'uncertain' && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-accent-amber-bg text-accent-amber font-mono text-label-xs whitespace-nowrap">
+                            UNCERTAIN · BONUS
+                          </span>
+                        )}
+                        {item.websiteIntel.status === 'unknown' && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-page border border-hairline text-muted font-mono text-label-xs whitespace-nowrap">
+                            UNKNOWN · BONUS
+                          </span>
+                        )}
+                        {item.websiteIntel.platform && item.websiteIntel.platform !== 'unknown' && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-page border border-hairline text-ink font-mono text-label-xs whitespace-nowrap">
+                            {item.websiteIntel.platform}
+                          </span>
+                        )}
+                      </>
+                    )}
                     {item.noWebsite ? (
                       <span className="px-2.5 py-0.5 rounded-full bg-accent-red-bg text-accent-red font-mono text-label-xs whitespace-nowrap">
                         NO WEBSITE

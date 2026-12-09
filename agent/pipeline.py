@@ -160,6 +160,7 @@ def filter_lead(
     lead: LeadItem,
     plan: ActionPlan,
     anchor_locations: Optional[List[SubLocation]] = None,
+    allow_unverified_no_website: bool = False,
 ) -> bool:
     """
     Applies criteria from plan.filters to a parsed LeadItem.
@@ -200,7 +201,8 @@ def filter_lead(
             return False
     elif filters.website_requirement == "has_real_website":
         if lead.website_status != "Has Own Website":
-            return False
+            if not (allow_unverified_no_website and lead.website_status == "No Website"):
+                return False
 
     # 2. Phone Requirement Filter
     if filters.must_have_phone:
@@ -342,6 +344,18 @@ def export_leads_to_csv(leads: List[LeadItem], filepath: str) -> None:
     if include_seo:
         fieldnames.extend(["seo_health_score", "lead_pitch_priority", "icebreaker_hook"])
 
+    include_intel = any(bool(getattr(l, "website_intel", None)) for l in leads)
+    if include_intel:
+        fieldnames.extend([
+            "website_intel_status",
+            "website_type",
+            "website_type_confidence",
+            "platform",
+            "signals",
+            "evidence",
+            "website_intel_checked_at",
+        ])
+
     with open(filepath, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
@@ -382,6 +396,20 @@ def export_leads_to_csv(leads: List[LeadItem], filepath: str) -> None:
                     "seo_health_score": score_val if score_val is not None else "",
                     "lead_pitch_priority": sr.get("lead_pitch_priority") or "",
                     "icebreaker_hook": sr.get("icebreaker_hook") or "",
+                })
+            if include_intel:
+                wi = lead.website_intel if isinstance(lead.website_intel, dict) else {}
+                sigs = wi.get("signals") or {}
+                active_sigs = [k for k, v in sigs.items() if v is True] if isinstance(sigs, dict) else []
+                ev = wi.get("evidence") or []
+                row.update({
+                    "website_intel_status": wi.get("status") or "",
+                    "website_type": wi.get("website_type") or "",
+                    "website_type_confidence": wi.get("website_type_confidence") if wi.get("website_type_confidence") is not None else "",
+                    "platform": wi.get("platform") or "",
+                    "signals": "; ".join(active_sigs[:10]),
+                    "evidence": "; ".join(str(x) for x in ev[:5]) if isinstance(ev, list) else str(ev),
+                    "website_intel_checked_at": wi.get("website_intel_checked_at") or "",
                 })
             # Fix #8: sanitize every cell before it reaches the CSV writer.
             row = {key: _csv_safe(val) for key, val in row.items()}
@@ -558,6 +586,21 @@ def _run_pipeline_impl(
     pending_db_leads: List[LeadItem] = []
     quota_credited = 0
 
+    intel_plan = getattr(plan, "website_intelligence", None)
+    intel_enabled = bool(intel_plan and intel_plan.enabled)
+    matched_count = 0
+    bonus_count = 0
+    bonus_cap = max(50, 2 * (effective_limit or 50))
+
+    def _is_bonus_lead(lead_obj: LeadItem) -> bool:
+        if not intel_enabled:
+            return False
+        wi = lead_obj.website_intel if isinstance(lead_obj.website_intel, dict) else {}
+        return wi.get("status") in ("uncertain", "unknown")
+
+    def _target_progress_count() -> int:
+        return matched_count if intel_enabled else len(filtered_leads)
+
     def flush_pending_db_leads() -> None:
         nonlocal pending_db_leads, quota_credited
         with state_lock:
@@ -565,20 +608,21 @@ def _run_pipeline_impl(
                 return
             batch_to_save = pending_db_leads
             pending_db_leads = []
-            leads_count_snapshot = len(filtered_leads)
-            target_cap = effective_limit if effective_limit else leads_count_snapshot
-            credited_target = min(leads_count_snapshot, target_cap)
+            quota_basis = _target_progress_count()
+            leads_count_snapshot = quota_basis if intel_enabled else len(filtered_leads)
+            target_cap = effective_limit if effective_limit else quota_basis
+            credited_target = min(quota_basis, target_cap)
             quota_delta = max(0, credited_target - quota_credited)
             quota_credited += quota_delta
         # Perform SQLite I/O outside state_lock so parallel workers never block each other
-        save_temp_leads_batch_sync(job_id, batch_to_save)
+        save_temp_leads_batch_sync(job_id, batch_to_save, quota_increment=quota_delta)
         update_job_sync(job_id, leads_count=leads_count_snapshot)
         if session_owner and not is_authenticated and quota_delta > 0:
             increment_anonymous_quota_sync(session_owner, quota_delta)
 
     # Helper: Clean, filter, commit in batches to SQLite, and stream live to user
     def save_and_stream_lead(lead: LeadItem) -> bool:
-        nonlocal filtered_leads, job_status
+        nonlocal filtered_leads, job_status, matched_count, bonus_count
 
         if stop_event and stop_event.is_set():
             with state_lock:
@@ -587,17 +631,24 @@ def _run_pipeline_impl(
                 flush_pending_db_leads()
             return False
 
+        # Website Intelligence gate: only accept explicitly evaluated matched/uncertain/unknown leads
+        if intel_enabled:
+            wi_dict = lead.website_intel if isinstance(lead.website_intel, dict) else {}
+            if wi_dict.get("status") not in ("matched", "uncertain", "unknown"):
+                return False
+
         # Professional formatting and cleaning pass on lead
         cleaned_lead = clean_lead_item(lead, country_code=plan.country_code)
 
         # Must Have Email Filter: If enabled, skip leads without verified emails
-        if plan.filters.must_have_email:
+        if plan.filters.must_have_email and not _is_bonus_lead(cleaned_lead):
             if not cleaned_lead.emails:
                 print(f"    -> [Filter Skip: No Email] '{cleaned_lead.name}' has no verified public email. Continuing search...", flush=True)
                 return False
 
         p_key = normalize_phone_key(cleaned_lead.phone)
         e_keys = [normalize_email_key(em) for em in cleaned_lead.emails if normalize_email_key(em)]
+        is_bonus = _is_bonus_lead(cleaned_lead)
 
         batch_callback_lead: Optional[LeadItem] = None
         result_flag = True
@@ -609,15 +660,18 @@ def _run_pipeline_impl(
                 flush_pending_db_leads()
                 return False
 
-            # Strictly enforce target leads limit
-            if effective_limit and len(filtered_leads) >= effective_limit:
-                if plan.target_leads and len(filtered_leads) >= plan.target_leads and effective_limit == plan.target_leads:
+            # Strictly enforce target leads limit (only matched leads count when Website Intel is active)
+            if effective_limit and _target_progress_count() >= effective_limit:
+                if plan.target_leads and _target_progress_count() >= plan.target_leads and effective_limit == plan.target_leads:
                     job_status = "completed"
                 else:
                     job_status = "limit_reached"
                 flush_pending_db_leads()
                 if stop_event and hasattr(stop_event, "set"):
                     stop_event.set()
+                return False
+
+            if is_bonus and bonus_count >= bonus_cap:
                 return False
 
             # Multi-Key Deduplication: normalized phone and email checks
@@ -652,6 +706,15 @@ def _run_pipeline_impl(
                         except Exception:
                             pass
 
+                    old_was_bonus = _is_bonus_lead(existing_lead)
+                    if intel_enabled and old_was_bonus != is_bonus:
+                        if is_bonus:
+                            matched_count = max(0, matched_count - 1)
+                            bonus_count += 1
+                        else:
+                            bonus_count = max(0, bonus_count - 1)
+                            matched_count += 1
+
                     # Clear old mappings
                     old_p = normalize_phone_key(existing_lead.phone)
                     if old_p and old_p in phone_to_lead_idx:
@@ -674,7 +737,17 @@ def _run_pipeline_impl(
                         pending_db_leads.append(cleaned_lead)
                         flush_pending_db_leads()
                         batch_callback_lead = cleaned_lead
-                    result_flag = True
+                    if effective_limit and _target_progress_count() >= effective_limit:
+                        flush_pending_db_leads()
+                        if plan.target_leads and _target_progress_count() >= plan.target_leads and effective_limit == plan.target_leads:
+                            job_status = "completed"
+                        else:
+                            job_status = "limit_reached"
+                        if stop_event and hasattr(stop_event, "set"):
+                            stop_event.set()
+                        result_flag = False
+                    else:
+                        result_flag = True
                 else:
                     # Existing listing has equal or more reviews: skip duplicate to protect outreach
                     print(
@@ -687,6 +760,11 @@ def _run_pipeline_impl(
                 # If not a duplicate, add to qualified list
                 target_idx = len(filtered_leads)
                 filtered_leads.append(cleaned_lead)
+                if intel_enabled:
+                    if is_bonus:
+                        bonus_count += 1
+                    else:
+                        matched_count += 1
                 if p_key:
                     phone_to_lead_idx[p_key] = target_idx
                 for ek in e_keys:
@@ -699,16 +777,17 @@ def _run_pipeline_impl(
                     batch_callback_lead = cleaned_lead
 
                 email_str = f" | Email: {cleaned_lead.emails[0]}" if cleaned_lead.emails else ""
-                safe_print(f"    [+1 Lead Harvested] #{len(filtered_leads)} '{cleaned_lead.name}' ({cleaned_lead.website_status}){email_str}", flush=True)
+                intel_tag = " [BONUS]" if is_bonus else (" [MATCHED]" if intel_enabled else "")
+                safe_print(f"    [+1 Lead Harvested]{intel_tag} #{len(filtered_leads)} '{cleaned_lead.name}' ({cleaned_lead.website_status}){email_str}", flush=True)
 
                 # Check quota limit or user requested target
-                if effective_limit and len(filtered_leads) >= effective_limit:
+                if effective_limit and _target_progress_count() >= effective_limit:
                     flush_pending_db_leads()
-                    if plan.target_leads and len(filtered_leads) >= plan.target_leads and effective_limit == plan.target_leads:
-                        print(f"[Target] Achieved requested target ({len(filtered_leads)}/{plan.target_leads} leads). Stopping dynamic loop.", flush=True)
+                    if plan.target_leads and _target_progress_count() >= plan.target_leads and effective_limit == plan.target_leads:
+                        print(f"[Target] Achieved requested target ({_target_progress_count()}/{plan.target_leads} leads). Stopping dynamic loop.", flush=True)
                         job_status = "completed"
                     else:
-                        print(f"[Quota] Reached lead limit ({len(filtered_leads)}/{effective_limit}). Stopping early.", flush=True)
+                        print(f"[Quota] Reached lead limit ({_target_progress_count()}/{effective_limit}). Stopping early.", flush=True)
                         job_status = "limit_reached"
                     if stop_event and hasattr(stop_event, "set"):
                         stop_event.set()
@@ -724,6 +803,38 @@ def _run_pipeline_impl(
 
         return result_flag
 
+    # Initialize Website Intelligence engine + non-blocking Layer-3 batch queue if enabled
+    intel_engine = None
+    intel_batch_queue = None
+    if intel_enabled:
+        from agent.website_intel.engine import WebsiteIntelEngine
+        from agent.website_intel.batch_queue import Layer3BatchQueue
+        from agent.website_intel.llm_router import FreeLLMRouter
+        from agent.web_enricher import fetch_html as _fetch_subpage_html
+
+        def _on_layer3_resolved(resolved_lead: LeadItem, _res: Any) -> None:
+            if _res.status != "no_match":
+                save_and_stream_lead(resolved_lead)
+
+        intel_batch_queue = Layer3BatchQueue(
+            router=FreeLLMRouter(),
+            on_resolved=_on_layer3_resolved,
+            batch_size=8,
+            idle_flush_sec=3.0,
+        )
+        intel_engine = WebsiteIntelEngine(batch_queue=intel_batch_queue)
+
+        def _website_intel_hook(lead_obj: LeadItem, html_home: Optional[str], headers_home: Dict[str, str]) -> str:
+            return intel_engine.evaluate_lead(
+                lead_obj,
+                html_home,
+                headers_home,
+                intel_plan,
+                subpage_fetcher=lambda sub_url: _fetch_subpage_html(sub_url, timeout=2.0),
+            )
+    else:
+        _website_intel_hook = None
+
     # Page callback for real-time saving, filtering, and quota tracking
     def handle_page_leads(new_raw_leads: List[LeadItem], sub_loc: Optional[Any] = None):
         nonlocal all_raw_leads, filtered_leads, job_status
@@ -737,7 +848,7 @@ def _run_pipeline_impl(
                     job_status = "stopped"
                 return
 
-            if effective_limit and len(filtered_leads) >= effective_limit:
+            if effective_limit and _target_progress_count() >= effective_limit:
                 return
 
             for lead in new_raw_leads:
@@ -795,7 +906,16 @@ def _run_pipeline_impl(
                             seen_root_domains.add(root_dom)
 
                     all_raw_leads.append(lead)
-                    if filter_lead(lead, plan, anchor_locations=anchor_locations):
+                    allow_unverified = bool(
+                        (plan.enrichment.enabled or intel_enabled)
+                        and plan.filters.website_requirement == "has_real_website"
+                    )
+                    if filter_lead(
+                        lead,
+                        plan,
+                        anchor_locations=anchor_locations,
+                        allow_unverified_no_website=allow_unverified,
+                    ):
                         batch_candidates.append(lead)
 
             if not batch_candidates:
@@ -823,7 +943,7 @@ def _run_pipeline_impl(
                             break
 
         # 0. MISSING WEBSITE DISCOVERY (10-worker 2-stage check for 'No Website' leads)
-        if plan.enrichment.enabled and any(l.website_status == "No Website" for l in batch_candidates):
+        if (plan.enrichment.enabled or plan.filters.website_requirement == "no_website") and any(l.website_status == "No Website" for l in batch_candidates):
             try:
                 from agent.website_verifier import verify_missing_websites_concurrently
                 if job_id:
@@ -839,19 +959,25 @@ def _run_pipeline_impl(
                         l for l in batch_candidates
                         if l.website_status in ("No Website", "Social Link Only")
                     ]
+                elif plan.filters.website_requirement == "has_real_website":
+                    batch_candidates = [
+                        l for l in batch_candidates
+                        if l.website_status == "Has Own Website" and l.website_url
+                    ]
             except Exception as ver_err:
                 print(f"    -> [Website Verifier] Skipped due to error: {ver_err}", flush=True)
 
         # 1. IMMEDIATE WEBSITE DEEP SCRAPING (1-by-1 real-time streaming)
-        if plan.enrichment.enabled and any(l.website_status == "Has Own Website" and l.website_url for l in batch_candidates):
+        if (plan.enrichment.enabled or intel_enabled) and any(l.website_status == "Has Own Website" and l.website_url for l in batch_candidates):
             enrichable = [l for l in batch_candidates if l.website_status == "Has Own Website" and l.website_url]
             non_enrichable = [l for l in batch_candidates if l.website_status != "Has Own Website" or not l.website_url]
 
-            # Stream non-website leads immediately if verified email is not required
-            for lead in non_enrichable:
-                if stop_event and stop_event.is_set():
-                    break
-                save_and_stream_lead(lead)
+            # Stream non-website leads immediately unless Website Intelligence is active (website-less leads are skipped)
+            if not intel_enabled:
+                for lead in non_enrichable:
+                    if stop_event and stop_event.is_set():
+                        break
+                    save_and_stream_lead(lead)
 
             # Deep scrape company websites with concurrent streaming callback
             if enrichable and not (stop_event and stop_event.is_set()):
@@ -869,12 +995,13 @@ def _run_pipeline_impl(
                     seo_run_pagespeed=bool(getattr(plan.enrichment, "seo_run_pagespeed", False)),
                     seo_run_open_pagerank=bool(getattr(plan.enrichment, "seo_run_open_pagerank", False)),
                     max_workers=enrich_workers,
-                    max_pages_per_site=3,
+                    max_pages_per_site=5,
                     stop_event=stop_event,
                     on_lead_completed=save_and_stream_lead,
                     default_target_city=batch_default_city,
+                    website_intel_hook=_website_intel_hook,
                 )
-        else:
+        elif not intel_enabled:
             # Google Maps only: Stream every lead 1-by-1 immediately
             for lead in batch_candidates:
                 if stop_event and stop_event.is_set():
@@ -891,7 +1018,7 @@ def _run_pipeline_impl(
         with state_lock:
             if job_status in ("limit_reached", "completed", "stopped"):
                 return
-            if effective_limit and len(filtered_leads) >= effective_limit:
+            if effective_limit and _target_progress_count() >= effective_limit:
                 return
             leads_snapshot = len(filtered_leads)
 
@@ -953,66 +1080,84 @@ def _run_pipeline_impl(
                 except Exception as task_err:
                     print(f"[Warning] Parallel sub-location worker error: {task_err}", flush=True)
 
-    # Step 1: Scrape all initial sub-locations and keywords concurrently
-    execute_task_pool(initial_tasks, start_idx=0, is_expansion=False)
-    next_worker_idx = len(initial_tasks)
+    try:
+        # Step 1: Scrape all initial sub-locations and keywords concurrently
+        execute_task_pool(initial_tasks, start_idx=0, is_expansion=False)
+        if intel_batch_queue is not None:
+            intel_batch_queue.drain(timeout=25.0)
+        next_worker_idx = len(initial_tasks)
 
-    # Dynamic Geo-Expansion Loop: If target leads not yet reached and more leads needed,
-    # expand search grid dynamically to neighboring sectors to satisfy user's goal
-    expansion_round = 1
-    while (
-        effective_limit
-        and len(filtered_leads) < effective_limit
-        and not (stop_event and stop_event.is_set())
-        and job_status == "running"
-        and expansion_round <= 5
-    ):
-        from agent.planner import expand_sub_locations_for_target
-        current_count = len(plan.sub_locations)
-        expanded_locs = expand_sub_locations_for_target(
-            base_sub_locations=plan.sub_locations,
-            target_leads=int(effective_limit * (1 + 0.5 * expansion_round)),
-            keywords=plan.keywords,
-            country_code=plan.country_code or "bd",
-            min_additional_locations=6 * expansion_round,
-            anchor_locations=anchor_locations,
-        )
-        new_locs = expanded_locs[current_count:]
-        if not new_locs:
-            break
+        # Dynamic Geo-Expansion Loop: If target leads not yet reached and more leads needed,
+        # expand search grid dynamically to neighboring sectors to satisfy user's goal
+        expansion_round = 1
+        while (
+            effective_limit
+            and _target_progress_count() < effective_limit
+            and not (stop_event and stop_event.is_set())
+            and job_status == "running"
+            and expansion_round <= 5
+        ):
+            from agent.planner import expand_sub_locations_for_target
+            current_count = len(plan.sub_locations)
+            expanded_locs = expand_sub_locations_for_target(
+                base_sub_locations=plan.sub_locations,
+                target_leads=int(effective_limit * (1 + 0.5 * expansion_round)),
+                keywords=plan.keywords,
+                country_code=plan.country_code or "bd",
+                min_additional_locations=6 * expansion_round,
+                anchor_locations=anchor_locations,
+            )
+            new_locs = expanded_locs[current_count:]
+            if not new_locs:
+                break
 
-        expansion_tasks: List[tuple] = []
-        for sub_loc in new_locs:
-            for keyword in plan.keywords:
-                if try_claim_location_task(sub_loc, keyword):
-                    expansion_tasks.append((sub_loc, keyword))
+            expansion_tasks: List[tuple] = []
+            for sub_loc in new_locs:
+                for keyword in plan.keywords:
+                    if try_claim_location_task(sub_loc, keyword):
+                        expansion_tasks.append((sub_loc, keyword))
 
-        plan.sub_locations.extend(new_locs)
-        if not expansion_tasks:
+            plan.sub_locations.extend(new_locs)
+            if not expansion_tasks:
+                expansion_round += 1
+                continue
+
+            total_tasks += len(expansion_tasks)
+            print(
+                f"\n[Dynamic Expansion] Expanding search grid with {len(new_locs)} additional micro-zones "
+                f"({len(expansion_tasks)} unique searches) to reach target ({_target_progress_count()}/{effective_limit} leads)...",
+                flush=True,
+            )
+
+            execute_task_pool(expansion_tasks, start_idx=next_worker_idx, is_expansion=True)
+            if intel_batch_queue is not None:
+                intel_batch_queue.drain(timeout=25.0)
+            next_worker_idx += len(expansion_tasks)
             expansion_round += 1
-            continue
-
-        total_tasks += len(expansion_tasks)
-        print(
-            f"\n[Dynamic Expansion] Expanding search grid with {len(new_locs)} additional micro-zones "
-            f"({len(expansion_tasks)} unique searches) to reach target ({len(filtered_leads)}/{effective_limit} leads)...",
-            flush=True,
-        )
-
-        execute_task_pool(expansion_tasks, start_idx=next_worker_idx, is_expansion=True)
-        next_worker_idx += len(expansion_tasks)
-        expansion_round += 1
+    finally:
+        if intel_batch_queue is not None:
+            if not (stop_event and stop_event.is_set() and job_status in ("running", "stopped")):
+                intel_batch_queue.drain(timeout=25.0)
+            intel_batch_queue.close()
 
     # Determine status if not stopped/limit_reached
     if job_status == "running":
-        job_status = "completed"
+        if stop_event and stop_event.is_set():
+            job_status = "stopped"
+        else:
+            job_status = "completed"
 
     elapsed_duration = round(time.time() - start_time, 1)
     pipeline_log(f"[Deduplication & Filtering] {len(filtered_leads)}/{len(all_raw_leads)} unique leads qualified and enriched. Status: {job_status}. Runtime: {elapsed_duration}s", "SUCCESS" if job_status == "completed" else "INFO")
 
-    # Trim to exact target requested if batch delivered extra
-    if plan.target_leads and len(filtered_leads) > plan.target_leads:
-        filtered_leads = filtered_leads[:plan.target_leads]
+    # Trim matched leads to exact target requested while preserving Bonus leads
+    if plan.target_leads:
+        if intel_enabled:
+            matched_list = [l for l in filtered_leads if not _is_bonus_lead(l)][:plan.target_leads]
+            bonus_list = [l for l in filtered_leads if _is_bonus_lead(l)][:bonus_cap]
+            filtered_leads = matched_list + bonus_list
+        elif len(filtered_leads) > plan.target_leads:
+            filtered_leads = filtered_leads[:plan.target_leads]
 
     # Flush any remaining leads from the buffer to SQLite
     if job_id:
@@ -1024,7 +1169,7 @@ def _run_pipeline_impl(
             job_id,
             status=job_status,
             current_area="Done" if job_status == "completed" else job_status.capitalize(),
-            leads_count=len(filtered_leads),
+            leads_count=_target_progress_count() if intel_enabled else len(filtered_leads),
             duration_seconds=elapsed_duration,
         )
 
