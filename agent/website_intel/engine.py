@@ -28,27 +28,77 @@ from agent.website_intel.text_extractor import extract_hybrid_clean_text
 EvalOutcome = Literal["matched", "bonus", "discarded", "queued_layer3"]
 
 
+_GENERIC_SCHEMA_TYPES = frozenset({
+    "WebSite", "WebPage", "BreadcrumbList", "ImageObject", "SearchAction",
+    "Organization", "LocalBusiness", "CollectionPage", "ItemList",
+})
+
+
 def _derive_website_type(
     platform: str,
     signals: Dict[str, Any],
     intel_plan: WebsiteIntelligencePlan,
 ) -> str:
-    schema_types = signals.get("schema_types") or []
+    schema_types = [
+        str(s) for s in (signals.get("schema_types") or [])
+        if str(s) not in _GENERIC_SCHEMA_TYPES
+    ]
     if schema_types:
-        return str(schema_types[0])
-    if intel_plan.niche_labels:
-        return intel_plan.niche_labels[0]
-    if signals.get("has_delivery_partner") or signals.get("has_online_order"):
-        return "Online Ordering / Delivery"
+        base_type = schema_types[0]
+    elif intel_plan.niche_labels:
+        base_type = intel_plan.niche_labels[0]
+    elif signals.get("has_delivery_partner") or signals.get("has_online_order"):
+        base_type = "Online Ordering / Delivery"
+    elif signals.get("has_cart") or signals.get("has_checkout"):
+        base_type = f"E-commerce ({platform})" if platform and platform != "Custom" else "E-commerce Store"
+    elif signals.get("has_booking"):
+        base_type = "Online Booking Business"
+    elif signals.get("has_pricing_page") and signals.get("has_live_chat"):
+        base_type = "SaaS / Tech Service"
+    elif intel_plan.raw_condition:
+        base_type = intel_plan.raw_condition[:60]
+    else:
+        base_type = platform if platform and platform != "Custom" else "Business Website"
+
+    if intel_plan.signals_required.get("has_booking") is False and "no booking" not in base_type.lower():
+        if "ordering" in base_type.lower() or "delivery" in base_type.lower() or base_type in ("Restaurant", "FastFoodRestaurant", "FoodEstablishment"):
+            return f"{base_type} (No Booking)"
+    return base_type
+
+
+def _append_negative_signal_evidence(
+    evidence: List[str],
+    signals_required: Dict[str, bool],
+) -> List[str]:
+    out = list(evidence or [])
+    for sig_key, expected in (signals_required or {}).items():
+        if expected is False:
+            short_name = sig_key[4:] if sig_key.startswith("has_") else sig_key
+            tag = f"no_{short_name}: none detected"
+            if tag not in out and len(out) < 10:
+                out.append(tag)
+    return out
+
+
+def _compute_signal_confidence(
+    signals: Dict[str, Any],
+    evidence: List[str],
+    platform: str,
+) -> float:
+    score = 0.78
+    if signals.get("has_delivery_partner"):
+        score += 0.06
     if signals.get("has_cart") or signals.get("has_checkout"):
-        return f"E-commerce ({platform})" if platform and platform != "Custom" else "E-commerce Store"
-    if signals.get("has_booking"):
-        return "Online Booking Business"
-    if signals.get("has_pricing_page") and signals.get("has_live_chat"):
-        return "SaaS / Tech Service"
-    if intel_plan.raw_condition:
-        return intel_plan.raw_condition[:60]
-    return platform if platform and platform != "Custom" else "Business Website"
+        score += 0.05
+    if signals.get("has_online_order"):
+        score += 0.03
+    if platform and platform not in ("Custom", "unknown"):
+        score += 0.02
+    if signals.get("has_schema_org"):
+        score += 0.02
+    if len(evidence) >= 3:
+        score += 0.02
+    return round(min(0.98, score), 2)
 
 
 class WebsiteIntelEngine:
@@ -181,13 +231,15 @@ class WebsiteIntelEngine:
 
         # 4. Fast Exit: purely signal-based prompt (0 AI calls!)
         if not intel_plan.niche_labels:
+            final_evidence = _append_negative_signal_evidence(evidence, intel_plan.signals_required)
+            conf = _compute_signal_confidence(signals, final_evidence, platform)
             matched_res = WebsiteIntelResult(
                 status="matched",
                 website_type=_derive_website_type(platform, signals, intel_plan),
-                website_type_confidence=0.95,
+                website_type_confidence=conf,
                 platform=platform,
                 signals=signals,
-                evidence=evidence,
+                evidence=final_evidence,
                 website_intel_checked_at=checked_at,
                 is_bonus=False,
             )

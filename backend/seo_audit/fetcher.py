@@ -6,6 +6,8 @@ and automatic SSL fallback.
 import time
 import logging
 import re
+import ipaddress
+import socket
 import ssl
 import urllib.request
 from typing import Optional, Dict, List, Tuple
@@ -18,6 +20,67 @@ from curl_cffi.requests.errors import RequestsError
 from backend.seo_audit.config import SEO_AUDIT_TIMEOUT, SEO_AUDIT_MAX_RETRIES
 
 logger = logging.getLogger("seo_audit")
+
+
+class SSRFBlockedError(ValueError):
+    """Raised when a target URL resolves to a non-public (internal) address."""
+
+
+def _is_public_ip(ip_str: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    # is_global excludes loopback, private, link-local, multicast, reserved ranges.
+    return ip.is_global
+
+
+def validate_public_http_url(url: str) -> str:
+    """
+    SSRF guard (Fix #1): validates that a user-supplied URL points at a public
+    host. Rejects non-http(s) schemes, embedded credentials, and any host that
+    resolves to a private/loopback/link-local/reserved address.
+    Returns the cleaned URL; raises SSRFBlockedError otherwise.
+    """
+    clean = (url or "").strip()
+    if not clean.startswith(("http://", "https://")):
+        clean = "https://" + clean
+
+    parsed = urlsplit(clean)
+    if parsed.scheme not in ("http", "https"):
+        raise SSRFBlockedError(f"Unsupported URL scheme: {parsed.scheme!r}")
+    if parsed.username or parsed.password:
+        raise SSRFBlockedError("Credentials in URL are not allowed")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise SSRFBlockedError("URL has no hostname")
+
+    # Literal IPs must be public too.
+    try:
+        if not _is_public_ip(host):
+            raise SSRFBlockedError(f"Non-public host is not allowed: {host}")
+    except ValueError:
+        pass  # Not a literal IP; resolve the hostname below.
+    else:
+        return clean
+
+    try:
+        addr_infos = socket.getaddrinfo(host, None)
+    except (socket.gaierror, OSError) as exc:
+        raise SSRFBlockedError(f"Cannot resolve host {host!r}: {exc}") from exc
+
+    for info in addr_infos:
+        addr = info[4][0]
+        if not _is_public_ip(addr):
+            raise SSRFBlockedError(
+                f"Host {host!r} resolves to a non-public address ({addr}); request blocked."
+            )
+    return clean
+
+
+def _assert_public_final_url(url: str) -> None:
+    """Post-fetch guard: reject responses whose final (post-redirect) host is internal."""
+    validate_public_http_url(url)
 
 
 @dataclass
@@ -56,9 +119,9 @@ def probe_https_url(https_url: str, timeout: float = 3.5) -> Tuple[bool, Optiona
     return False, "Unknown error probing HTTPS"
 
 
+# Fix #1: keep OP_LEGACY_SERVER_CONNECT tolerance for legacy servers that reset
+# HTTP/2, but DO NOT disable certificate verification.
 _LEGACY_SSL_CTX = ssl.create_default_context()
-_LEGACY_SSL_CTX.check_hostname = False
-_LEGACY_SSL_CTX.verify_mode = ssl.CERT_NONE
 _LEGACY_SSL_CTX.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0x4)
 
 
@@ -73,7 +136,7 @@ def _safe_fetch_text(url: str, timeout: float = 4.0) -> Tuple[Optional[int], str
             impersonate="chrome124",
             timeout=timeout,
             allow_redirects=True,
-            verify=False,
+            verify=True,
         )
         if r.status_code == 200 and r.text:
             return r.status_code, r.text, {k.lower(): str(v) for k, v in getattr(r, "headers", {}).items()}
@@ -120,6 +183,13 @@ def check_robots_and_sitemap(base_url: str, timeout: float = 6.0) -> Tuple[bool,
     clean_url = base_url.strip()
     if not clean_url.startswith(("http://", "https://")):
         clean_url = "https://" + clean_url
+
+    # Fix #1: refuse to probe internal hosts.
+    try:
+        clean_url = validate_public_http_url(clean_url)
+    except SSRFBlockedError as ssrf_exc:
+        logger.warning("Blocked robots/sitemap probe for %s: %s", base_url, ssrf_exc)
+        return False, False
 
     parsed = urlsplit(clean_url)
     scheme = parsed.scheme or "https"
@@ -172,6 +242,24 @@ def fetch_page_for_audit(
     if not clean_url.startswith(("http://", "https://")):
         clean_url = "https://" + clean_url
 
+    # Fix #1: block SSRF targets before any network request is made.
+    try:
+        clean_url = validate_public_http_url(clean_url)
+    except SSRFBlockedError as ssrf_exc:
+        logger.warning("Blocked audit fetch for %s: %s", url, ssrf_exc)
+        return FetchResult(
+            url=clean_url,
+            final_url=clean_url,
+            initial_status_code=None,
+            status_code=None,
+            elapsed_seconds=0.0,
+            ttfb_seconds=0.0,
+            html="",
+            headers={},
+            error_message=f"Blocked by SSRF protection: {ssrf_exc}",
+            ssl_failed=False,
+        )
+
     ssl_failed = False
     current_url = clean_url
 
@@ -183,10 +271,12 @@ def fetch_page_for_audit(
                 impersonate="chrome124",
                 timeout=timeout,
                 allow_redirects=True,
-                verify=False,
+                verify=True,
             )
             elapsed = round(time.perf_counter() - start_time, 2)
             final_url = str(getattr(resp, "url", current_url))
+            # Fix #1: a redirect must not land on an internal host.
+            _assert_public_final_url(final_url)
             headers_dict = {k.lower(): str(v) for k, v in getattr(resp, "headers", {}).items()}
 
             # Track redirect history if available
@@ -255,6 +345,8 @@ def fetch_page_for_audit(
                         html_u = u_resp.read().decode("utf-8", errors="replace")
                         elapsed_u = round(time.perf_counter() - start_time, 2)
                         final_url_u = u_resp.geturl() or current_url
+                        # Fix #1: a redirect must not land on an internal host.
+                        _assert_public_final_url(final_url_u)
                         headers_u = {k.lower(): str(v) for k, v in u_resp.headers.items()}
                         has_robots, has_sitemap = check_robots_and_sitemap(final_url_u)
                         return FetchResult(

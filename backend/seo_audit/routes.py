@@ -6,6 +6,7 @@ and White-Label PDF Export Engine.
 import io
 import re
 import json
+from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Header, HTTPException, Response, status
 from pydantic import BaseModel, Field
@@ -17,6 +18,7 @@ from backend.seo_audit.models import (
     AgencyBranding,
     CompetitorComparison,
     PageSpeedResult,
+    ActionPlanItem,
     AIAuditReport,
     GenerateReportRequest,
     ExportPdfRequest,
@@ -120,6 +122,130 @@ def _persist_seo_report_to_temp_lead(job_id: Optional[str], place_id: Optional[s
     return False
 
 
+def _load_temp_lead(job_id: Optional[str], place_id: Optional[str]) -> Dict[str, Any]:
+    """Loads a lead_json dict from temp_leads if present."""
+    if not job_id or not place_id:
+        return {}
+    try:
+        from backend.temp_store import get_sync_connection
+        with get_sync_connection() as conn:
+            row = conn.execute(
+                "SELECT lead_json FROM temp_leads WHERE job_id = ? AND place_id = ?",
+                (job_id, place_id),
+            ).fetchone()
+            if row and row[0]:
+                return json.loads(row[0])
+    except Exception:
+        pass
+    return {}
+
+
+def _build_ai_report_from_cached_seo(
+    seo_report: SEOReport,
+    *,
+    business_name: str,
+    category: str = "",
+    location: str = "",
+    branding: Optional[AgencyBranding] = None,
+) -> AIAuditReport:
+    """Constructs a complete AIAuditReport directly from a cached SEOReport with zero re-crawl."""
+    critical_issues: List[str] = []
+    warnings: List[str] = []
+    passed_checks: List[str] = []
+    explanations: List[Dict[str, str]] = []
+    action_plan: List[ActionPlanItem] = []
+
+    _legacy_aliases = {"website_speed", "canonical_robots", "contact_maps_embed"}
+    for key, issue in (seo_report.issues or {}).items():
+        if key in _legacy_aliases:
+            continue
+        status_low = (issue.audit_status or "").lower()
+        sev_low = (issue.severity or issue.priority or "").lower()
+        line = f"{issue.check_name}: {issue.evidence}" if issue.evidence else issue.check_name
+        if status_low == "pass":
+            passed_checks.append(line)
+        elif status_low == "fail" or sev_low == "critical":
+            critical_issues.append(line)
+            explanations.append({
+                "check": issue.check_name,
+                "impact": f"High-impact SEO or conversion gap ({issue.priority or 'Critical'}).",
+                "recommendation": issue.recommended_fix or "Resolve this issue promptly.",
+            })
+            action_plan.append(ActionPlanItem(
+                title=issue.check_name,
+                timeframe="Quick Win (1-7 Days)",
+                priority="Critical",
+                category="Technical & On-Page SEO",
+                impact=issue.recommended_fix or "Immediate ranking and conversion uplift",
+                description=issue.evidence or "",
+            ))
+        elif status_low in ("warning", "info") or sev_low in ("high", "medium", "warning"):
+            warnings.append(line)
+            explanations.append({
+                "check": issue.check_name,
+                "impact": "Moderate SEO or conversion optimization opportunity.",
+                "recommendation": issue.recommended_fix or "Address to improve search visibility.",
+            })
+            action_plan.append(ActionPlanItem(
+                title=issue.check_name,
+                timeframe="Medium-Term (2-4 Weeks)",
+                priority="High" if sev_low == "high" else "Medium",
+                category="Site Optimization",
+                impact=issue.recommended_fix or "Improved crawlability and rankings",
+                description=issue.evidence or "",
+            ))
+
+    ps_obj = None
+    if seo_report.pagespeed_data and isinstance(seo_report.pagespeed_data, dict):
+        try:
+            ps_obj = PageSpeedResult(**seo_report.pagespeed_data)
+        except Exception:
+            ps_obj = None
+
+    score_label = f"{seo_report.seo_health_score}/100" if seo_report.seo_health_score is not None else "N/A"
+    summary_parts = [
+        f"Automated Open-SEO deep audit for {business_name} ({seo_report.final_url or seo_report.url}) "
+        f"crawled {seo_report.pages_crawled} page(s) and recorded an SEO Health Score of {score_label}.",
+        f"Identified {len(critical_issues)} critical issue(s), {len(warnings)} warning(s), and {len(passed_checks)} passed check(s).",
+    ]
+    if seo_report.icebreaker_hook:
+        summary_parts.append(seo_report.icebreaker_hook)
+
+    limitations: List[str] = []
+    if seo_report.is_js_rendered:
+        limitations.append("Site appears to be JavaScript/SPA rendered; static HTML checks are partial.")
+    if not ps_obj or ps_obj.mobile_score is None:
+        limitations.append("Google PageSpeed Insights metrics were unavailable or not requested.")
+    if not seo_report.open_pagerank_data or seo_report.open_pagerank_data.get("page_rank_decimal") is None:
+        limitations.append("Open PageRank domain authority was unavailable or not configured.")
+
+    return AIAuditReport(
+        business_name=business_name or "Target Business",
+        category=category or "Local Business",
+        website_url=seo_report.url,
+        audited_url=seo_report.final_url or seo_report.url,
+        location=location or "Local Market",
+        audit_date=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+        seo_health_score=seo_report.seo_health_score,
+        audit_scope=[
+            f"Multi-Page Crawl ({seo_report.pages_crawled} pages)",
+            "Technical & Security Headers",
+            "On-Page & Local SEO",
+            "Conversion & Tracking Signals",
+        ],
+        executive_summary=" ".join(summary_parts),
+        critical_issues=critical_issues,
+        warnings=warnings,
+        passed_checks=passed_checks,
+        plain_english_explanations=explanations,
+        action_plan=action_plan[:10],
+        pagespeed_data=ps_obj,
+        data_limitations=limitations,
+        branding=branding,
+        raw_seo_report=seo_report,
+    )
+
+
 class CompanySeoAuditRequest(BaseModel):
     """Post-scrape single-company SEO audit request (accepts job_id+place_id or direct url)."""
     job_id: Optional[str] = None
@@ -136,6 +262,7 @@ class CompanySeoAuditRequest(BaseModel):
     run_pagespeed: bool = Field(default=False, description="Opt-in: Google PageSpeed Insights API")
     run_open_pagerank: bool = Field(default=False, description="Opt-in: Open PageRank API")
     run_ai_report: bool = Field(default=False, description="Opt-in: LLM AI Executive Report")
+    max_pages: Optional[int] = Field(default=20, ge=1, le=25, description="On-demand deep crawl page limit (1-25)")
 
 
 class CompanySeoAuditResponse(BaseModel):
@@ -196,24 +323,11 @@ def seo_audit_endpoint(payload: AuditInput) -> SEOReport:
 @router.post("/seo-audit/company", response_model=CompanySeoAuditResponse, summary="Post-scrape single-company SEO audit")
 def seo_audit_company_endpoint(payload: CompanySeoAuditRequest) -> CompanySeoAuditResponse:
     """
-    Runs a basic SEO audit for a single scraped company (via job_id + place_id)
+    Runs a deep SEO audit for a single scraped company (via job_id + place_id)
     or a direct URL, with explicit opt-in flags for quota-limited APIs.
+    Reuses cached deep-crawl SEOReport in temp_leads to avoid repeat crawls/API calls.
     """
-    lead_data: Dict[str, Any] = {}
-    if payload.job_id and payload.place_id:
-        try:
-            from backend.temp_store import get_sync_connection
-            with get_sync_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute(
-                    "SELECT lead_json FROM temp_leads WHERE job_id = ? AND place_id = ?",
-                    (payload.job_id, payload.place_id),
-                )
-                row = cursor.fetchone()
-                if row:
-                    lead_data = json.loads(row[0])
-        except Exception:
-            pass
+    lead_data: Dict[str, Any] = _load_temp_lead(payload.job_id, payload.place_id)
 
     target_url = (payload.url or lead_data.get("website_url") or "").strip()
     if not target_url:
@@ -222,6 +336,35 @@ def seo_audit_company_endpoint(payload: CompanySeoAuditRequest) -> CompanySeoAud
             detail="Target company has no website URL (provide url or a scraped lead with website_url).",
         )
     target_url = _require_public_url(target_url)
+
+    eff_max_pages = payload.max_pages if payload.max_pages is not None else 20
+
+    # Check temp_leads cache first so repeat clicks make 0 re-crawl and 0 API calls
+    cached_raw = lead_data.get("seo_report")
+    if isinstance(cached_raw, dict):
+        try:
+            cached_seo = SEOReport.model_validate(cached_raw)
+            needs_deep = eff_max_pages >= 15
+            has_deep = (not needs_deep) or bool(cached_seo.deep_crawl_completed)
+            has_ps = (not payload.run_pagespeed) or bool(cached_seo.pagespeed_data)
+            has_opr = (not payload.run_open_pagerank) or bool(cached_seo.open_pagerank_data)
+            if has_deep and has_ps and has_opr:
+                ai_rep = None
+                if payload.run_ai_report:
+                    ai_rep = _build_ai_report_from_cached_seo(
+                        cached_seo,
+                        business_name=payload.business_name or lead_data.get("name") or "Target Business",
+                        category=payload.category or lead_data.get("category") or "",
+                        location=payload.city or lead_data.get("neighborhood") or "",
+                        branding=_get_saved_branding(),
+                    )
+                return CompanySeoAuditResponse(
+                    seo_report=cached_seo,
+                    ai_report=ai_rep,
+                    persisted_to_job=True,
+                )
+        except Exception:
+            pass
 
     audit_input = AuditInput(
         url=target_url,
@@ -237,12 +380,19 @@ def seo_audit_company_endpoint(payload: CompanySeoAuditRequest) -> CompanySeoAud
         run_pagespeed=payload.run_pagespeed,
         run_open_pagerank=payload.run_open_pagerank,
         run_ai_report=payload.run_ai_report,
+        max_pages=eff_max_pages,
     )
+
+    wi_raw = lead_data.get("website_intel")
+    homepage_signals = wi_raw.get("signals") if isinstance(wi_raw, dict) and isinstance(wi_raw.get("signals"), dict) else None
 
     report = audit_single_business(
         audit_input,
         run_pagespeed=payload.run_pagespeed,
         run_open_pagerank=payload.run_open_pagerank,
+        homepage_signals=homepage_signals,
+        max_pages=eff_max_pages,
+        crawl_budget_sec=15.0 if eff_max_pages >= 15 else 6.0,
     )
     persisted = _persist_seo_report_to_temp_lead(payload.job_id, payload.place_id, report)
 
@@ -288,6 +438,8 @@ def seo_audit_bulk_endpoint(payload: List[AuditInput]) -> List[SEOReport]:
 def generate_report_endpoint(payload: GenerateReportRequest) -> AIAuditReport:
     """Generates an evidence-backed, client-ready agency AI audit report with custom section selection."""
     audit_input = payload.audit_input
+    if audit_input is not None and audit_input.url:
+        audit_input.url = _require_public_url(audit_input.url)
     if audit_input is None:
         if not payload.url:
             raise HTTPException(
@@ -331,49 +483,70 @@ def generate_report_endpoint(payload: GenerateReportRequest) -> AIAuditReport:
 @router.post("/seo-audit/export-pdf", summary="Export White-Label Agency Branded PDF Report")
 def export_pdf_endpoint(payload: ExportPdfRequest):
     """Exports a client-ready, white-label branded PDF report using pure ReportLab."""
+    branding = payload.branding or _get_saved_branding()
+
     if payload.report_data:
         report = payload.report_data
-        branding = payload.branding or report.branding or _get_saved_branding()
+        branding = payload.branding or report.branding or branding
     else:
-        audit_input = payload.audit_input
-        if audit_input is None:
-            if not payload.url:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="A valid website URL, audit_input, or report_data is required for PDF export.",
-                )
-            audit_input = AuditInput(
-                url=_require_public_url(payload.url),
-                business_name=payload.business_name,
-                category=payload.category,
-                city=payload.city,
-                target_city=payload.target_city,
-                phone=payload.phone,
-                address=payload.address,
-                rating=payload.rating,
-                reviews_count=payload.reviews_count,
-                job_id=payload.job_id,
-                place_id=payload.place_id,
+        cached_seo: Optional[SEOReport] = payload.raw_seo_report
+        lead_data: Dict[str, Any] = {}
+        if cached_seo is None and payload.job_id and payload.place_id:
+            lead_data = _load_temp_lead(payload.job_id, payload.place_id)
+            if isinstance(lead_data.get("seo_report"), dict):
+                try:
+                    cached_seo = SEOReport.model_validate(lead_data["seo_report"])
+                except Exception:
+                    cached_seo = None
+
+        if cached_seo is not None:
+            report = _build_ai_report_from_cached_seo(
+                cached_seo,
+                business_name=payload.business_name or lead_data.get("name") or "Target Business",
+                category=payload.category or lead_data.get("category") or "",
+                location=payload.city or lead_data.get("neighborhood") or "",
+                branding=branding,
             )
+        else:
+            audit_input = payload.audit_input
+            if audit_input is None:
+                target_url = (payload.url or lead_data.get("website_url") or "").strip()
+                if not target_url:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="A valid website URL, audit_input, raw_seo_report, or cached job_id+place_id is required for PDF export.",
+                    )
+                audit_input = AuditInput(
+                    url=_require_public_url(target_url),
+                    business_name=payload.business_name or lead_data.get("name"),
+                    category=payload.category or lead_data.get("category"),
+                    city=payload.city or lead_data.get("neighborhood"),
+                    target_city=payload.target_city,
+                    phone=payload.phone or lead_data.get("phone"),
+                    address=payload.address or lead_data.get("address"),
+                    rating=payload.rating if payload.rating is not None else lead_data.get("rating"),
+                    reviews_count=payload.reviews_count if payload.reviews_count is not None else lead_data.get("reviews_count"),
+                    job_id=payload.job_id,
+                    place_id=payload.place_id,
+                )
 
-        sections = payload.sections or AuditSectionConfig()
-        branding = payload.branding or _get_saved_branding()
+            sections = payload.sections or AuditSectionConfig()
 
-        competitors = None
-        if sections.competitor_research and audit_input.place_id:
-            competitors = get_competitors_endpoint(audit_input.place_id)
+            competitors = None
+            if sections.competitor_research and audit_input.place_id:
+                competitors = get_competitors_endpoint(audit_input.place_id)
 
-        pagespeed = None
-        if sections.pagespeed_mobile:
-            pagespeed = run_pagespeed_endpoint(PageSpeedRequest(url=audit_input.url))
+            pagespeed = None
+            if sections.pagespeed_mobile:
+                pagespeed = run_pagespeed_endpoint(PageSpeedRequest(url=audit_input.url))
 
-        report = generate_ai_audit_report(
-            audit_input=audit_input,
-            sections=sections,
-            branding=branding,
-            competitors=competitors,
-            pagespeed=pagespeed,
-        )
+            report = generate_ai_audit_report(
+                audit_input=audit_input,
+                sections=sections,
+                branding=branding,
+                competitors=competitors,
+                pagespeed=pagespeed,
+            )
 
     pdf_bytes = generate_audit_pdf(report, branding=branding)
     safe_name = re.sub(r"[^a-zA-Z0-9_\-]", "_", report.business_name or "Audit_Report").strip("_")

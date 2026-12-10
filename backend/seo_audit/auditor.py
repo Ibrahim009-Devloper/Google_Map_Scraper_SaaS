@@ -6,21 +6,28 @@ logging, and 21-column XLSX row formatting.
 
 import logging
 import threading
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from typing import List, Optional, Dict
+from typing import Any, List, Optional, Dict, Tuple
 from urllib.parse import urlparse
 
 from backend.seo_audit.models import AuditInput, SEOReport, AuditIssue
 from backend.seo_audit.fetcher import fetch_page_for_audit, FetchResult, check_robots_and_sitemap
 from backend.seo_audit.analyzer import run_all_seo_checks
+from backend.seo_audit.crawler import crawl_site_for_audit
+from backend.seo_audit.open_seo_checks import run_open_seo_checks, build_prioritized_work_queue
 from backend.seo_audit.scorer import calculate_seo_health_and_pitch, calculate_seo_opportunity_score
 from backend.seo_audit.icebreaker import generate_icebreaker_hook
 from backend.seo_audit.config import SEO_XLSX_COLUMNS
 
 logger = logging.getLogger("seo_audit")
 
-# Thread-safe in-memory cache for root domain audits
-_domain_audit_cache: Dict[str, SEOReport] = {}
+_DEFAULT_FETCH_PAGE_FOR_AUDIT = fetch_page_for_audit
+_DEEP_CRAWL_SEM = threading.Semaphore(3)
+_MAX_DOMAIN_CACHE_ENTRIES = 500
+
+# Thread-safe bounded LRU cache for root domain audits
+_domain_audit_cache: "OrderedDict[Tuple[str, bool, bool, int], SEOReport]" = OrderedDict()
 _cache_lock = threading.Lock()
 
 
@@ -90,15 +97,21 @@ def build_no_website_report(business: AuditInput) -> SEOReport:
 def audit_single_business(
     business: AuditInput,
     cached_html: Optional[str] = None,
+    cached_headers: Optional[Dict[str, str]] = None,
     elapsed_seconds: Optional[float] = None,
     use_cache: bool = True,
     run_pagespeed: Optional[bool] = None,
     run_open_pagerank: Optional[bool] = None,
+    homepage_signals: Optional[Dict[str, Any]] = None,
+    stop_event: Optional[Any] = None,
+    max_pages: Optional[int] = None,
+    crawl_budget_sec: Optional[float] = None,
+    deep_crawl: bool = True,
 ) -> SEOReport:
     """
     Audits a single business website safely with full exception isolation.
-    Uses root-domain deduplication cache to ensure practitioner listings sharing a domain
-    receive identical, non-conflicting metrics instantly.
+    Uses bounded root-domain deduplication cache to ensure practitioner listings
+    sharing a domain receive identical, non-conflicting metrics instantly.
     """
     url = (business.url or "").strip()
     if not url:
@@ -106,13 +119,18 @@ def audit_single_business(
 
     should_pagespeed = bool(business.run_pagespeed if run_pagespeed is None else run_pagespeed)
     should_open_pagerank = bool(business.run_open_pagerank if run_open_pagerank is None else run_open_pagerank)
+    raw_max_pages = max_pages if max_pages is not None else getattr(business, "max_pages", 6)
+    eff_pages = max(1, min(int(raw_max_pages or 6), 25))
 
     root_domain = extract_root_domain(url)
+    cache_key = (root_domain, should_pagespeed, should_open_pagerank, eff_pages)
 
-    # 1. Check Root Domain Cache (skip cache read when quota-limited opt-in APIs are requested)
+    # 1. Check Root Domain Cache
     if use_cache and root_domain and not should_pagespeed and not should_open_pagerank:
         with _cache_lock:
-            cached_rep = _domain_audit_cache.get(root_domain)
+            cached_rep = _domain_audit_cache.get(cache_key)
+            if cached_rep is not None:
+                _domain_audit_cache.move_to_end(cache_key)
         if cached_rep:
             logger.info("Reusing cached SEO audit for domain '%s' (Business: %s)", root_domain, business.business_name or "Unknown")
             # Personalize the icebreaker hook for this specific business name/reviews
@@ -141,7 +159,6 @@ def audit_single_business(
 
         if cached_html is not None:
             if cached_html:
-                is_https = url.startswith("https://")
                 has_robots, has_sitemap = check_robots_and_sitemap(url, timeout=2.0)
                 fetch_res = FetchResult(
                     url=url,
@@ -150,7 +167,7 @@ def audit_single_business(
                     initial_status_code=200,
                     elapsed_seconds=elapsed_seconds if elapsed_seconds is not None else 0.05,
                     html=cached_html,
-                    headers={},
+                    headers=dict(cached_headers or {}),
                     has_robots=has_robots,
                     has_sitemap=has_sitemap,
                 )
@@ -162,7 +179,7 @@ def audit_single_business(
                     initial_status_code=None,
                     elapsed_seconds=elapsed_seconds if elapsed_seconds is not None else 0.0,
                     html="",
-                    headers={},
+                    headers=dict(cached_headers or {}),
                     error_message="Website unreachable or timed out.",
                 )
         else:
@@ -177,6 +194,73 @@ def audit_single_business(
         is_https = check_res.get("is_https", False)
         is_js_rendered = bool(check_res.get("is_js_rendered", False))
         audited_page_type = check_res.get("audited_page_type", "homepage")
+
+        # 1b. Open-SEO Multi-Page Crawl & Technical/Security/Weakness Checks
+        pages_crawled = 0
+        deep_crawl_completed = False
+        broken_links_count = 0
+        redirect_chains_count = 0
+        duplicate_titles_count = 0
+        duplicate_metas_count = 0
+        mixed_content_count = 0
+        security_headers_score: Optional[int] = None
+        work_queue: List[Dict[str, Any]] = []
+
+        is_http_error = fetch_res.status_code is not None and fetch_res.status_code >= 400
+        if fetch_res.html and not is_http_error:
+            allow_live_crawl = bool(
+                deep_crawl
+                and eff_pages > 1
+                and fetch_page_for_audit is _DEFAULT_FETCH_PAGE_FOR_AUDIT
+            )
+            try:
+                if allow_live_crawl:
+                    budget = float(
+                        crawl_budget_sec
+                        if crawl_budget_sec is not None
+                        else (15.0 if eff_pages >= 15 else 6.0)
+                    )
+                    with _DEEP_CRAWL_SEM:
+                        crawl_res = crawl_site_for_audit(
+                            fetch_res.final_url or url,
+                            max_pages=eff_pages,
+                            total_budget_sec=budget,
+                            cached_home_html=fetch_res.html,
+                            cached_home_headers=fetch_res.headers or {},
+                            stop_event=stop_event,
+                        )
+                else:
+                    crawl_res = crawl_site_for_audit(
+                        fetch_res.final_url or url,
+                        max_pages=1,
+                        total_budget_sec=2.0,
+                        cached_home_html=fetch_res.html,
+                        cached_home_headers=fetch_res.headers or {},
+                        stop_event=stop_event,
+                    )
+                open_issues, open_summary = run_open_seo_checks(
+                    crawl_res,
+                    homepage_signals=homepage_signals,
+                    is_js_rendered_hint=is_js_rendered,
+                )
+                for k, v in open_issues.items():
+                    if k not in issues:
+                        issues[k] = v
+                is_js_rendered = bool(is_js_rendered or open_summary.get("is_js_rendered", False))
+                pages_crawled = int(open_summary.get("pages_crawled", len(crawl_res.pages)))
+                deep_crawl_completed = bool(eff_pages >= 15 and pages_crawled >= 1)
+                broken_links_count = int(open_summary.get("broken_links_count", 0))
+                redirect_chains_count = int(open_summary.get("redirect_chains_count", 0))
+                duplicate_titles_count = int(open_summary.get("duplicate_titles_count", 0))
+                duplicate_metas_count = int(open_summary.get("duplicate_metas_count", 0))
+                mixed_content_count = int(open_summary.get("mixed_content_count", 0))
+                security_headers_score = open_summary.get("security_headers_score")
+                work_queue = build_prioritized_work_queue(issues, crawl_res)
+            except Exception as crawl_exc:
+                logger.warning("Open-SEO crawl/check failed for %s: %s", url, crawl_exc)
+                work_queue = build_prioritized_work_queue(issues, None)
+        else:
+            work_queue = build_prioritized_work_queue(issues, None)
 
         # 2. Compute Health Score & Pitch Priority
         health_score, pitch_priority = calculate_seo_health_and_pitch(
@@ -200,7 +284,7 @@ def audit_single_business(
             is_js_rendered=is_js_rendered,
         )
 
-        # 4. Fill in the Scoring & Outreach Columns
+        # 4. Fill in the Scoring & Outreach Columns (Strict N/A Policy)
         if is_js_rendered:
             xlsx_row["SEO Health Score"] = "N/A (JS-Rendered)"
             xlsx_row["SEO Opportunity Score"] = "N/A (JS-Rendered)"
@@ -210,9 +294,8 @@ def audit_single_business(
             opp_score = 100 - health_score
             xlsx_row["SEO Opportunity Score"] = opp_score
         else:
-            default_score_str = "Not Tested" if pitch_priority == "Not Tested" else "N/A"
-            xlsx_row["SEO Health Score"] = default_score_str
-            xlsx_row["SEO Opportunity Score"] = default_score_str
+            xlsx_row["SEO Health Score"] = "N/A"
+            xlsx_row["SEO Opportunity Score"] = "N/A"
             opp_score = None
 
         xlsx_row["Lead Pitch Priority"] = pitch_priority
@@ -269,13 +352,25 @@ def audit_single_business(
             xlsx_row_data=xlsx_row,
             pagespeed_data=pagespeed_dict,
             open_pagerank_data=opr_dict,
+            pages_crawled=pages_crawled,
+            deep_crawl_completed=deep_crawl_completed,
+            broken_links_count=broken_links_count,
+            redirect_chains_count=redirect_chains_count,
+            duplicate_titles_count=duplicate_titles_count,
+            duplicate_metas_count=duplicate_metas_count,
+            mixed_content_count=mixed_content_count,
+            security_headers_score=security_headers_score,
+            work_queue=work_queue,
             error_message=fetch_res.error_message,
         )
 
-        # Store in root domain cache
+        # Store in bounded root domain cache
         if use_cache and root_domain:
             with _cache_lock:
-                _domain_audit_cache[root_domain] = report
+                _domain_audit_cache[cache_key] = report
+                _domain_audit_cache.move_to_end(cache_key)
+                while len(_domain_audit_cache) > _MAX_DOMAIN_CACHE_ENTRIES:
+                    _domain_audit_cache.popitem(last=False)
 
         return report
 

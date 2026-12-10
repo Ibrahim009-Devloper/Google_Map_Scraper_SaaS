@@ -101,12 +101,16 @@ BLACKLISTED_SOCIAL_PATTERNS = (
     "facebook.com/sharer", "facebook.com/share.php", "instagram.com/p/"
 )
 
-# Strict email domain/prefix blacklist (builders, agencies, template defaults)
+# Strict email domain/prefix blacklist (builders, agencies, template defaults, platform vendors)
 BLACKLISTED_EMAIL_DOMAINS = {
     "wix.com", "ndiscovered.com", "hibu.com", "godaddy.com", "squarespace.com",
     "sentry.io", "example.com", "domain.com", "email.com", "yoursite.com",
     "tidakada.com", "gnu.org", "fsf.org", "wordpress.org", "woocommerce.com",
     "elementor.com", "yoast.com", "w3.org", "schema.org",
+    "nhs.net", "flipdish.com", "deliveroo.co.uk", "deliveroo.com", "ubereats.com",
+    "just-eat.co.uk", "doordash.com", "toasttab.com", "opentable.com", "opentable.co.uk",
+    "resdiary.com", "designmynight.com", "sevenrooms.com", "calendly.com", "fresha.com",
+    "mindbodyonline.com", "dentistlocator.co.uk",
 }
 
 TECHNICAL_LOCAL_KEYWORDS = re.compile(
@@ -209,16 +213,21 @@ def is_machine_hash_token(value: str) -> bool:
             return True
     return False
 
-# Known national brands, directory, and aggregator domains
+# Known national brands, directory, healthcare-portal, and aggregator domains
 DIRECTORY_DOMAINS = {
     "rheem.com", "1800dentist.com", "yelp.com", "angi.com",
-    "homeadvisor.com", "thumbtack.com", "yellowpages.com"
+    "homeadvisor.com", "thumbtack.com", "yellowpages.com",
+    "nhs.uk", "dentistlocator.co.uk", "whatclinic.com", "doctify.com",
+    "healthgrades.com", "zocdoc.com", "vitals.com", "webmd.com",
+    "yell.com", "thomsonlocal.com", "192.com", "bark.com",
+    "checkatrade.com", "trustatrader.com", "mybuilder.com", "ratedpeople.com",
 }
 
 # Subpage directory listing path patterns on corporate / manufacturer domains
 DIRECTORY_PATH_PATTERNS = (
     "/find-a-plumber", "/best-plumbers-in-", "/find-a-", "/find-an-",
-    "/contractors/", "/directory/", "/locator/", "/dealers/"
+    "/contractors/", "/directory/", "/locator/", "/dealers/",
+    "/services/dentist/", "/dentists/",
 )
 
 
@@ -674,9 +683,11 @@ def select_best_single_email(emails: Set[str], website_url: str, business_name: 
     if not valid:
         return []
 
-    # Filter out unrelated third-party web agency emails
+    # Filter out unrelated third-party web agency / platform vendor emails (never fall back to third-party domains)
     biz_emails = [e for e in valid if not is_third_party_agency_email(e, website_url, business_name)]
-    candidates = biz_emails if biz_emails else valid
+    if not biz_emails:
+        return []
+    candidates = biz_emails
 
     # Sort by score descending, then by shorter username prefix (info@ preferred over very long words)
     sorted_emails = sorted(
@@ -1542,8 +1553,20 @@ def enrich_single_lead(
         if extract_email_opt:
             all_emails.update(extract_emails_from_page(soup_home, html_home))
 
-        # In-Flight Local SEO Audit (uses already-fetched html_home; quota APIs strictly opt-in)
-        if audit_seo_opt and not (stop_event and stop_event.is_set()):
+        # 2. Website Intelligence evaluation FIRST (reuses already-fetched html_home + headers_home)
+        # Running Website Intel before SEO Audit avoids wasting deep crawls on discarded leads.
+        intel_outcome: Optional[str] = None
+        if website_intel_hook is not None and not (stop_event and stop_event.is_set()):
+            try:
+                intel_outcome = website_intel_hook(lead, html_home, headers_home)
+                _record_intel_outcome(intel_outcome)
+            except Exception as intel_err:
+                logger.warning("Website intel hook failed for %s: %s", clean_url, intel_err)
+                intel_outcome = "discarded"
+                _record_intel_outcome("discarded")
+
+        # 3. In-Flight Open-SEO Audit (tiered 6-page / 6s bulk crawl; skipped on discarded leads)
+        if audit_seo_opt and intel_outcome != "discarded" and not (stop_event and stop_event.is_set()):
             try:
                 from backend.seo_audit.models import AuditInput
                 from backend.seo_audit.auditor import audit_single_business
@@ -1560,13 +1583,21 @@ def enrich_single_lead(
                     place_id=lead.place_id,
                     run_pagespeed=seo_run_pagespeed,
                     run_open_pagerank=seo_run_open_pagerank,
+                    max_pages=6,
                 )
+                hp_signals = (lead.website_intel or {}).get("signals") if isinstance(lead.website_intel, dict) else None
                 seo_rep = audit_single_business(
                     audit_in,
                     cached_html=html_home,
+                    cached_headers=headers_home,
+                    homepage_signals=hp_signals,
                     elapsed_seconds=elapsed_seconds,
                     run_pagespeed=seo_run_pagespeed,
                     run_open_pagerank=seo_run_open_pagerank,
+                    max_pages=6,
+                    crawl_budget_sec=6.0,
+                    stop_event=stop_event,
+                    deep_crawl=(fetch_html is _default_fetch_html),
                 )
                 lead.seo_report = seo_rep.model_dump(mode="json")
             except Exception as seo_err:
@@ -1627,15 +1658,6 @@ def enrich_single_lead(
                 primary_email = lead.emails[0]
                 lead.email_type = classify_email_type(primary_email, clean_url)
                 lead.email_verification_status = verify_email_mx(primary_email)
-
-        # 4. Website Intelligence evaluation (reuses already-fetched html_home + headers_home)
-        if website_intel_hook is not None and not (stop_event and stop_event.is_set()):
-            try:
-                outcome = website_intel_hook(lead, html_home, headers_home)
-                _record_intel_outcome(outcome)
-            except Exception as intel_err:
-                logger.warning("Website intel hook failed for %s: %s", clean_url, intel_err)
-                _record_intel_outcome("discarded")
 
         # Explicitly free lxml C-tree memory
         try:

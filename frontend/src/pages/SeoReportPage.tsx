@@ -193,8 +193,8 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
               technical_seo: true,
               onpage_seo: true,
               competitor_research: true,
-              pagespeed_mobile: true,
-              open_pagerank: true,
+              pagespeed_mobile: false,
+              open_pagerank: false,
               ai_summary: true,
               ads_tracking: true,
               inner_pages: true,
@@ -372,13 +372,13 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
               <div className="p-3.5 rounded-md bg-page border border-hairline flex flex-col gap-1">
                 <span className="font-body text-label-xs text-muted">SEO Health Score</span>
                 <span className="font-mono text-h2 text-accent-amber tabular-nums">
-                  {report.seoHealthScore}/100
+                  {report.seoHealthScore !== null ? `${report.seoHealthScore}/100` : 'N/A'}
                 </span>
               </div>
               <div className="p-3.5 rounded-md bg-page border border-hairline flex flex-col gap-1">
                 <span className="font-body text-label-xs text-muted">Opportunity Score</span>
                 <span className="font-mono text-h2 text-accent-blue tabular-nums">
-                  {report.opportunityScore}/100
+                  {report.opportunityScore !== null ? `${report.opportunityScore}/100` : 'N/A'}
                 </span>
               </div>
               <div className="p-3.5 rounded-md bg-page border border-hairline flex flex-col gap-1">
@@ -529,6 +529,61 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
             })}
           </div>
         </section>
+
+        {/* OPEN-SEO PRIORITIZED WORK QUEUE */}
+        {report.workQueue && report.workQueue.length > 0 && (
+          <section aria-label="Open-SEO Prioritized Work Queue" className="bg-card border border-hairline rounded-lg p-6 flex flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-headline text-card-title text-ink">
+                  Prioritized SEO &amp; Website Work Queue
+                </h2>
+                <p className="font-body text-body-sm text-muted">
+                  Sorted Critical → Warning → Info{report.pagesCrawled ? ` · ${report.pagesCrawled} page(s) crawled` : ''}
+                  {report.isJsRendered ? ' · JS-Rendered (Partial Audit)' : ''}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-col gap-2.5">
+              {report.workQueue.map((item, idx) => {
+                const badgeCls =
+                  item.severity === 'Critical'
+                    ? 'bg-accent-red-bg text-accent-red'
+                    : item.severity === 'Warning'
+                    ? 'bg-accent-amber-bg text-accent-amber'
+                    : 'bg-accent-blue-bg text-accent-blue';
+                return (
+                  <div
+                    key={`${item.checkKey}-${idx}`}
+                    className="p-3.5 rounded-md bg-page border border-hairline flex flex-col gap-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-body text-body-sm font-semibold text-ink">
+                        {item.title}
+                      </span>
+                      <span className={`px-2.5 py-0.5 rounded-full font-mono text-label-xs ${badgeCls}`}>
+                        {item.severity.toUpperCase()}
+                      </span>
+                    </div>
+                    {item.evidence && (
+                      <p className="font-body text-label-xs text-muted">{item.evidence}</p>
+                    )}
+                    {item.affectedUrls.length > 0 && (
+                      <p className="font-mono text-label-xs text-muted break-all">
+                        URLs: {item.affectedUrls.slice(0, 3).join(', ')}
+                      </p>
+                    )}
+                    {item.howToFix && (
+                      <p className="font-body text-label-xs text-ink">
+                        <span className="font-semibold">Fix:</span> {item.howToFix}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* ON-DEMAND PAGESPEED & PAGERANK */}
         <section
@@ -817,13 +872,13 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
                 <div className="p-3.5 rounded-md bg-page border border-hairline">
                   <span className="text-label-xs text-muted block">SEO Health</span>
                   <span className="font-mono text-h2 text-ink tabular-nums">
-                    {report.seoHealthScore}/100
+                    {report.seoHealthScore !== null ? `${report.seoHealthScore}/100` : 'N/A'}
                   </span>
                 </div>
                 <div className="p-3.5 rounded-md bg-page border border-hairline">
                   <span className="text-label-xs text-muted block">Opportunity</span>
                   <span className="font-mono text-h2 text-accent-blue tabular-nums">
-                    {report.opportunityScore}/100
+                    {report.opportunityScore !== null ? `${report.opportunityScore}/100` : 'N/A'}
                   </span>
                 </div>
                 <div className="p-3.5 rounded-md bg-page border border-hairline">

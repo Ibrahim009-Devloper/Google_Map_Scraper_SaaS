@@ -67,11 +67,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const [customLimit, setCustomLimit] = useState('150');
 
   const [isScraping, setIsScraping] = useState(false);
+  const [isStopping, setIsStopping] = useState(false);
   // The streaming job lives in App so every component sees the same live job.
   const activeJobId = activeLiveJobId;
   const [liveStatusText, setLiveStatusText] = useState<string | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
   const [scrapeError, setScrapeError] = useState<string | null>(null);
 
   const [filterMode, setFilterMode] = useState<'all' | 'matched' | 'bonus' | 'noweb' | 'email' | 'hot'>('all');
@@ -181,12 +183,27 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   }, []);
 
   const handleStopScraping = async () => {
-    if (!activeJobId) return;
+    if (!activeJobId || isStopping) return;
+    setIsStopping(true);
+    setLiveStatusText('Stopping scrape job...');
     try {
-      await apiFetch(`/api/scrape/stop/${activeJobId}`, { method: 'POST' });
-      onToast('Stopping scrape job...');
+      const res = await apiFetch(`/api/scrape/stop/${activeJobId}`, { method: 'POST' });
+      if (res.ok) {
+        if (eventSourceRef.current) {
+          eventSourceRef.current.close();
+          eventSourceRef.current = null;
+        }
+        setIsScraping(false);
+        onActiveJobChange(null, promptInput);
+        setLiveStatusText(null);
+        onToast('Scraper stopped. Saved leads preserved.');
+      } else {
+        onToast('Stopping scrape job...');
+      }
     } catch {
-      // ignore
+      onToast('Stopping scrape job...');
+    } finally {
+      setIsStopping(false);
     }
   };
 
@@ -344,6 +361,72 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     }
   };
 
+  const handleDownloadLeadPdf = async (item: LeadItem) => {
+    if (!item.websiteUrl || downloadingPdfId) return;
+    setDownloadingPdfId(item.id);
+    try {
+      const hasFullCached = Boolean(
+        item.report?.deepCrawlCompleted && item.report?.pageSpeed && item.report?.pageRank
+      );
+      let rawSeo: Record<string, any> | undefined;
+      if (!hasFullCached) {
+        onToast(`Running full 20-page Open-SEO audit + PageSpeed + PageRank for ${item.name}...`);
+        const auditRes = await apiFetch('/api/seo-audit/company', {
+          method: 'POST',
+          body: JSON.stringify({
+            job_id: isPreviewData ? undefined : currentJob.id,
+            place_id: isPreviewData ? undefined : item.id,
+            url: item.websiteUrl,
+            business_name: item.name,
+            category: item.category,
+            city: item.area,
+            phone: item.phone !== '—' ? item.phone : undefined,
+            run_pagespeed: true,
+            run_open_pagerank: true,
+            max_pages: 20,
+          }),
+        });
+        const auditData = await readJson<Record<string, any>>(auditRes, 'Full SEO audit failed');
+        if (!auditRes.ok) {
+          throw new Error(extractApiError(auditData, 'Full SEO audit failed'));
+        }
+        rawSeo = auditData.seo_report;
+      }
+
+      const pdfRes = await apiFetch('/api/seo-audit/export-pdf', {
+        method: 'POST',
+        body: JSON.stringify({
+          job_id: isPreviewData ? undefined : currentJob.id,
+          place_id: isPreviewData ? undefined : item.id,
+          url: item.websiteUrl,
+          business_name: item.name,
+          category: item.category,
+          city: item.area,
+          ...(rawSeo ? { raw_seo_report: rawSeo } : {}),
+        }),
+      });
+      if (!pdfRes.ok) {
+        throw new Error('Failed to generate PDF report');
+      }
+      const blob = await pdfRes.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${item.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-seo-audit.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onToast(
+        hasFullCached
+          ? `Downloaded cached Full SEO PDF for ${item.name}`
+          : `Downloaded Full SEO PDF for ${item.name}`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'PDF download failed.');
+    } finally {
+      setDownloadingPdfId(null);
+    }
+  };
+
   return (
     <div className="bg-page text-ink font-body antialiased min-h-screen flex flex-col">
       <WorkspaceHeader
@@ -457,13 +540,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 {isScraping && activeJobId && (
                   <button
                     type="button"
+                    disabled={isStopping}
                     onClick={handleStopScraping}
-                    className="h-12 px-4 rounded-full border border-accent-red bg-accent-red-bg text-accent-red font-body text-body-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 whitespace-nowrap"
+                    className="h-12 px-4 rounded-full border border-accent-red bg-accent-red-bg text-accent-red font-body text-body-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 disabled:opacity-60 disabled:cursor-wait whitespace-nowrap"
                   >
                     <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                       stop_circle
                     </span>
-                    <span>Stop</span>
+                    <span>{isStopping ? 'Stopping...' : 'Stop'}</span>
                   </button>
                 )}
                 <button
@@ -704,7 +788,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   ...(hasWebsiteIntel
                     ? [
                         { key: 'matched' as const, label: `Matched (${intelCounts.matched})` },
-                        { key: 'bonus' as const, label: `Bonus (${intelCounts.bonus})` },
+                        { key: 'bonus' as const, label: `Bonus: Uncertain / Unknown (${intelCounts.bonus})` },
                       ]
                     : []),
                   { key: 'noweb', label: 'No Website' },
@@ -849,9 +933,23 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       <span className="px-2.5 py-0.5 rounded-full bg-accent-red-bg text-accent-red font-mono text-label-xs whitespace-nowrap">
                         NO WEBSITE
                       </span>
+                    ) : item.websiteStatusLabel === 'Unreachable Website' ? (
+                      <span className="px-2.5 py-0.5 rounded-full bg-page border border-hairline text-muted font-mono text-label-xs whitespace-nowrap">
+                        Unreachable Website
+                      </span>
                     ) : (
                       <span className="px-2.5 py-0.5 rounded-full bg-accent-green-bg text-accent-green font-mono text-label-xs whitespace-nowrap">
                         Has website
+                      </span>
+                    )}
+
+                    {item.report && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-accent-amber-bg text-accent-amber font-mono text-label-xs whitespace-nowrap">
+                        {item.report.seoHealthScore !== null
+                          ? `SEO ${item.report.seoHealthScore}/100`
+                          : item.report.isJsRendered
+                          ? 'SEO N/A (JS)'
+                          : 'SEO N/A'}
                       </span>
                     )}
 
@@ -870,6 +968,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       <span className="px-2.5 py-0.5 rounded-full bg-accent-amber-bg text-accent-amber font-mono text-label-xs whitespace-nowrap">
                         HOT LEAD
                       </span>
+                    )}
+
+                    {!item.noWebsite && item.websiteUrl && (
+                      <button
+                        type="button"
+                        disabled={downloadingPdfId === item.id}
+                        onClick={() => handleDownloadLeadPdf(item)}
+                        className="px-3 py-1 rounded-full bg-card border border-brand-blue text-brand-blue font-body text-label-xs font-semibold hover:bg-brand-blue hover:text-card inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                      >
+                        {downloadingPdfId === item.id ? 'Building PDF...' : 'Full SEO PDF'}
+                      </button>
                     )}
 
                     <button

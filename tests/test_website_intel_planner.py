@@ -29,7 +29,8 @@ def test_email_and_seo_prompts_enable_full_website_enrichment():
     p_seo = create_offline_fallback_plan("Roofers in Dallas, TX with SEO audit and pagespeed", skip_geocode=True)
     assert p_seo.enrichment.enabled is True
     assert p_seo.enrichment.audit_seo is True
-    assert p_seo.enrichment.seo_run_pagespeed is True
+    # PageSpeed is strictly on-demand (Full SEO PDF / single audit) to avoid bulk 429 rate limits
+    assert p_seo.enrichment.seo_run_pagespeed is False
 
 
 def test_website_intel_prompt_compiles_signals_niche_and_strips_keyword_clause():

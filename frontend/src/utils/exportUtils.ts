@@ -1,7 +1,24 @@
 import { LeadItem, SeoReportData } from '../types';
 
+function csvSafeCell(value: string): string {
+  const s = String(value ?? '');
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  const clean = safe.replace(/"/g, '""');
+  return /[",\n]/.test(clean) ? `"${clean}"` : clean;
+}
+
+function activeSignalsSummary(signals?: Record<string, any>): string {
+  if (!signals || typeof signals !== 'object') return '';
+  return Object.entries(signals)
+    .filter(([, v]) => v === true)
+    .map(([k]) => k)
+    .slice(0, 10)
+    .join('; ');
+}
+
 export function exportLeadsToCsv(leads: LeadItem[], filename = 'leadpulse-leads.csv'): void {
   const hasIntel = leads.some((l) => Boolean(l.websiteIntel));
+  const hasSeo = leads.some((l) => l.seoScore !== null && l.seoScore !== undefined);
   const headers = [
     'Business Name',
     'Category',
@@ -12,10 +29,12 @@ export function exportLeadsToCsv(leads: LeadItem[], filename = 'leadpulse-leads.
     'Email',
     'Website Status',
     'Website URL',
-    'SEO Score',
+    ...(hasSeo ? ['SEO Score'] : []),
     'Priority',
     'Hot Lead',
-    ...(hasIntel ? ['Intel Status', 'Website Type', 'Intel Confidence', 'Platform', 'Intel Evidence'] : []),
+    ...(hasIntel
+      ? ['Intel Status', 'Website Type', 'Intel Confidence', 'Platform', 'Key Signals', 'Intel Evidence', 'Intel Checked At']
+      : []),
   ];
 
   const rows = leads.map((lead) => [
@@ -26,9 +45,9 @@ export function exportLeadsToCsv(leads: LeadItem[], filename = 'leadpulse-leads.
     String(lead.reviewsCount ?? ''),
     lead.phone,
     lead.email ?? '',
-    lead.noWebsite ? 'NO WEBSITE' : 'Has Website',
+    lead.websiteStatusLabel || (lead.noWebsite ? 'NO WEBSITE' : 'Has Website'),
     lead.websiteUrl ?? '',
-    String(lead.seoScore),
+    ...(hasSeo ? [lead.seoScore !== null && lead.seoScore !== undefined ? String(lead.seoScore) : 'N/A'] : []),
     lead.priority,
     lead.hot ? 'Yes' : 'No',
     ...(hasIntel
@@ -37,18 +56,15 @@ export function exportLeadsToCsv(leads: LeadItem[], filename = 'leadpulse-leads.
           lead.websiteIntel?.websiteType ?? '',
           lead.websiteIntel ? String(lead.websiteIntel.confidence) : '',
           lead.websiteIntel?.platform ?? '',
-          lead.websiteIntel?.evidence.slice(0, 4).join('; ') ?? '',
+          activeSignalsSummary(lead.websiteIntel?.signals),
+          lead.websiteIntel?.evidence.slice(0, 5).join('; ') ?? '',
+          lead.websiteIntel?.checkedAt ?? '',
         ]
       : []),
   ]);
 
-  const escapeCell = (value: string) => {
-    const clean = value.replace(/"/g, '""');
-    return /[",\n]/.test(clean) ? `"${clean}"` : clean;
-  };
-
   const csvContent =
-    [headers, ...rows].map((row) => row.map(escapeCell).join(',')).join('\n') + '\n';
+    '\ufeff' + [headers, ...rows].map((row) => row.map((cell) => csvSafeCell(String(cell))).join(',')).join('\n') + '\n';
 
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -64,6 +80,7 @@ export function exportLeadsToCsv(leads: LeadItem[], filename = 'leadpulse-leads.
 export async function exportLeadsToXlsx(leads: LeadItem[], filename = 'leadpulse-leads.xlsx'): Promise<void> {
   const XLSX = await import('xlsx');
   const hasIntel = leads.some((l) => Boolean(l.websiteIntel));
+  const hasSeo = leads.some((l) => l.seoScore !== null && l.seoScore !== undefined);
   const worksheetData = leads.map((lead) => ({
     'Business Name': lead.name,
     Category: lead.category,
@@ -72,9 +89,9 @@ export async function exportLeadsToXlsx(leads: LeadItem[], filename = 'leadpulse
     Reviews: lead.reviewsCount,
     Phone: lead.phone,
     Email: lead.email ?? '—',
-    'Website Status': lead.noWebsite ? 'No Website' : 'Has Website',
+    'Website Status': lead.websiteStatusLabel || (lead.noWebsite ? 'No Website' : 'Has Website'),
     'Website URL': lead.websiteUrl ?? '—',
-    'SEO Score': lead.seoScore,
+    ...(hasSeo ? { 'SEO Score': lead.seoScore !== null && lead.seoScore !== undefined ? lead.seoScore : 'N/A' } : {}),
     Priority: lead.priority,
     'Hot Lead': lead.hot ? 'Yes' : 'No',
     ...(hasIntel
@@ -83,7 +100,9 @@ export async function exportLeadsToXlsx(leads: LeadItem[], filename = 'leadpulse
           'Website Type': lead.websiteIntel?.websiteType ?? '',
           'Intel Confidence': lead.websiteIntel ? lead.websiteIntel.confidence : '',
           Platform: lead.websiteIntel?.platform ?? '',
-          'Intel Evidence': lead.websiteIntel?.evidence.slice(0, 4).join('; ') ?? '',
+          'Key Signals': activeSignalsSummary(lead.websiteIntel?.signals),
+          'Intel Evidence': lead.websiteIntel?.evidence.slice(0, 5).join('; ') ?? '',
+          'Intel Checked At': lead.websiteIntel?.checkedAt ?? '',
         }
       : {}),
   }));
@@ -141,8 +160,8 @@ export async function downloadWhiteLabelPdf(
   y += 24;
   const boxW = (pageWidth - margin * 2 - 24) / 4;
   const metrics = [
-    { label: 'SEO Health Score', value: `${report.seoHealthScore}/100` },
-    { label: 'Opportunity Score', value: `${report.opportunityScore}/100` },
+    { label: 'SEO Health Score', value: report.seoHealthScore !== null ? `${report.seoHealthScore}/100` : 'N/A' },
+    { label: 'Opportunity Score', value: report.opportunityScore !== null ? `${report.opportunityScore}/100` : 'N/A' },
     { label: 'HTTP & TTFB', value: report.httpTtfb },
     { label: 'Word Count', value: String(report.wordCount) },
   ];

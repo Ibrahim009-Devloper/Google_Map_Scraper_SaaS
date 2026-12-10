@@ -222,6 +222,12 @@ def strip_filter_phrases(text: str) -> str:
     out = re.sub(r"\b(?:with|must\s+have|has|have|only\s+with)\s+(?:a\s+)?phones?(?:\s+numbers?)?\b", " ", out, flags=re.I)
     out = re.sub(r"\b(?:with|and|plus)?\s*(?:basic\s+)?(?:local\s+)?seo\s*audits?(?:\s+and\s+(?:pagespeed|pagerank))?\b", " ", out, flags=re.I)
     out = re.sub(
+        r"\b(?:analy[sz]e\s+(?:their\s+)?websites?|identify\s+weaknesses?(?:\s+or\s+missing\s+features?)?|missing\s+features?|check\s+for\s+seo\s+issues?|full\s+seo\s+report)\b(?:\s+and\s+(?:identify\s+weaknesses?|missing\s+features?|check\s+for\s+seo\s+issues?))*",
+        " ",
+        out,
+        flags=re.I,
+    )
+    out = re.sub(
         r"\b(?:selling|that\s+sell|who\s+sell|offering|specializing\s+in|specialising\s+in|providing|supplying)\s+[^,.]+?(?=\s+\b(?:in|at|near|around|within)\b|[,.;]|$)",
         " ",
         out,
@@ -1187,9 +1193,27 @@ def create_offline_fallback_plan(
     is_has_website = bool(re.search(r"\bwith\s+(?:a\s+|their\s+own\s+)?(?:real\s+)?websites?\b", prompt_lower)) and not is_no_website
     must_have_phone = bool(re.search(r"\b(?:with|must\s+have|has|have|only\s+with)\s+(?:a\s+)?phones?(?:\s+numbers?)?\b", prompt_lower))
     must_have_email = bool(re.search(r"\b(?:with|must\s+have|has|have|only\s+with|only)\s+(?:an?\s+|verified\s+)?emails?(?:\s+(?:address(?:es)?|leads?))?\b", prompt_lower))
-    is_seo_audit = any(w in prompt_lower for w in ["seo", "audit", "page score", "website review", "technical analysis"])
-    seo_run_pagespeed = is_seo_audit and any(w in prompt_lower for w in ["pagespeed", "page speed", "core web vitals"])
-    seo_run_open_pagerank = is_seo_audit and any(w in prompt_lower for w in ["pagerank", "page rank", "domain authority"])
+    is_seo_audit = any(
+        w in prompt_lower
+        for w in [
+            "seo",
+            "audit",
+            "page score",
+            "website review",
+            "technical analysis",
+            "analyse website",
+            "analyze website",
+            "analyse their website",
+            "analyze their website",
+            "weakness",
+            "weaknesses",
+            "missing feature",
+            "full report",
+        ]
+    )
+    # Revision #1: NEVER auto-run PageSpeed or Open PageRank during bulk scrapes (on-demand only via Full SEO PDF)
+    seo_run_pagespeed = False
+    seo_run_open_pagerank = False
     intel_plan = compile_website_intelligence_plan(user_prompt)
     if is_no_website:
         intel_plan = WebsiteIntelligencePlan()
@@ -1344,10 +1368,9 @@ def apply_deterministic_safeguards(plan: ActionPlan, user_prompt: str) -> Action
         plan.filters.website_requirement = det.filters.website_requirement
     if det.enrichment.audit_seo:
         plan.enrichment.audit_seo = True
-    if det.enrichment.seo_run_pagespeed:
-        plan.enrichment.seo_run_pagespeed = True
-    if det.enrichment.seo_run_open_pagerank:
-        plan.enrichment.seo_run_open_pagerank = True
+    # Revision #1: bulk scrapes never auto-run quota-limited PageSpeed / Open PageRank
+    plan.enrichment.seo_run_pagespeed = False
+    plan.enrichment.seo_run_open_pagerank = False
 
     # Sanitize & merge Website Intelligence plan (only allow known SUPPORTED_SIGNALS keys)
     if plan.website_intelligence is None:

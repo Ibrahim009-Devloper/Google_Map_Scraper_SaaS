@@ -88,6 +88,7 @@ class AuditInput(BaseModel):
     run_pagespeed: bool = Field(default=False, description="Opt-in: Call Google PageSpeed Insights API (quota-limited)")
     run_open_pagerank: bool = Field(default=False, description="Opt-in: Call Open PageRank API (quota-limited)")
     run_ai_report: bool = Field(default=False, description="Opt-in: Generate LLM AI Executive Summary (quota-limited)")
+    max_pages: Optional[int] = Field(default=None, ge=1, le=25, description="Max pages for Open-SEO deep crawl (6 bulk, 20 on-demand)")
 
     def get_actual_city(self) -> Optional[str]:
         """Extracts actual city from full address using standard US address regex."""
@@ -168,6 +169,15 @@ class SEOReport(BaseModel):
     xlsx_row_data: Dict[str, Any] = Field(default_factory=dict)
     pagespeed_data: Optional[Dict[str, Any]] = None
     open_pagerank_data: Optional[Dict[str, Any]] = None
+    pages_crawled: int = 1
+    deep_crawl_completed: bool = False
+    broken_links_count: int = 0
+    redirect_chains_count: int = 0
+    duplicate_titles_count: int = 0
+    duplicate_metas_count: int = 0
+    mixed_content_count: int = 0
+    security_headers_score: Optional[int] = None
+    work_queue: List[Dict[str, Any]] = Field(default_factory=list)
     error_message: Optional[str] = None
 
 
@@ -278,6 +288,7 @@ class GenerateReportRequest(BaseModel):
     run_pagespeed: bool = Field(default=False, description="Opt-in: Call Google PageSpeed Insights API (quota-limited)")
     run_open_pagerank: bool = Field(default=False, description="Opt-in: Call Open PageRank API (quota-limited)")
     run_ai_report: bool = Field(default=False, description="Opt-in: Generate LLM AI Executive Summary (quota-limited)")
+    max_pages: Optional[int] = Field(default=None, ge=1, le=25, description="Max pages for Open-SEO deep crawl (6 bulk, 20 on-demand)")
     sections: Optional[AuditSectionConfig] = Field(default_factory=AuditSectionConfig)
     branding: Optional[AgencyBranding] = None
 
@@ -299,7 +310,9 @@ class ExportPdfRequest(BaseModel):
     run_pagespeed: bool = Field(default=False, description="Opt-in: Call Google PageSpeed Insights API (quota-limited)")
     run_open_pagerank: bool = Field(default=False, description="Opt-in: Call Open PageRank API (quota-limited)")
     run_ai_report: bool = Field(default=False, description="Opt-in: Generate LLM AI Executive Summary (quota-limited)")
+    max_pages: Optional[int] = Field(default=None, ge=1, le=25, description="Max pages for Open-SEO deep crawl (6 bulk, 20 on-demand)")
     sections: Optional[AuditSectionConfig] = Field(default_factory=AuditSectionConfig)
     branding: Optional[AgencyBranding] = None
     report_data: Optional[AIAuditReport] = None
+    raw_seo_report: Optional[SEOReport] = None
 

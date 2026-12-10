@@ -1295,23 +1295,9 @@ async def download_scraped_leads(
     should_include_intel = any(bool(getattr(l, "website_intel", None)) for l in leads)
 
     if format == "xlsx":
+        # generate_leads_excel natively builds the 3-sheet executive workbook
+        # (Verified Leads, SEO & Website Checks, Full SEO Audit Report) when any lead has seo_report.
         excel_bytes = generate_leads_excel(leads, title=f"Job {job_id}", include_enrichment=include_enrichment)
-        if should_include_seo:
-            try:
-                from backend.seo_audit.models import SEOReport
-                from backend.seo_audit.xlsx_appender import append_seo_columns_to_excel
-                seo_reports_map = {}
-                for l in leads:
-                    if l.seo_report and isinstance(l.seo_report, dict):
-                        rep = SEOReport(**l.seo_report)
-                        if l.place_id:
-                            seo_reports_map[l.place_id] = rep
-                        if l.website_url:
-                            seo_reports_map[l.website_url] = rep
-                if seo_reports_map:
-                    excel_bytes = append_seo_columns_to_excel(excel_bytes, seo_reports_map)
-            except Exception as seo_xlsx_err:
-                logger.warning("Failed to append SEO columns to XLSX for job %s: %s", job_id, seo_xlsx_err)
         return Response(
             content=excel_bytes,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1389,9 +1375,9 @@ async def download_scraped_leads(
             sr = lead.seo_report if isinstance(lead.seo_report, dict) else {}
             sr_issues = sr.get("issues") or {}
             row.update({
-                "seo_health_score": sr.get("seo_health_score") if sr.get("seo_health_score") is not None else "",
-                "lead_pitch_priority": sr.get("lead_pitch_priority") or "",
-                "ssl_status": sr.get("ssl_status") or "",
+                "seo_health_score": sr.get("seo_health_score") if sr.get("seo_health_score") is not None else "N/A",
+                "lead_pitch_priority": sr.get("lead_pitch_priority") or "N/A",
+                "ssl_status": sr.get("ssl_status") or "N/A",
                 "title_status": (sr_issues.get("title_tag") or {}).get("xlsx_summary", ""),
                 "meta_description_status": (sr_issues.get("meta_description") or {}).get("xlsx_summary", ""),
                 "h1_status": (sr_issues.get("h1_status") or {}).get("xlsx_summary", ""),

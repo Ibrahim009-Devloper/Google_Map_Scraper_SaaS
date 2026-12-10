@@ -49,6 +49,19 @@ _BOOKING_DOMAINS = (
     "quandoo.",
     "setmore.com",
     "zocdoc.com",
+    "resdiary.",
+    "designmynight.",
+    "dishcult.",
+    "tableagent.",
+    "libroreserve.",
+    "favouritetable.",
+    "simpleerb.",
+    "dojo.app",
+    "resos.",
+    "accessmybooking.",
+    "tablecheck.",
+    "eatapp.",
+    "getwisely.",
 )
 
 _LIVE_CHAT_TOKENS = (
@@ -208,6 +221,12 @@ def extract_universal_signals(html: str, url: str = "") -> Tuple[Dict[str, Any],
 
             if not signals["has_email"] and href_low.startswith("mailto:"):
                 signals["has_email"] = True
+            if not signals["has_booking"] and href_low.startswith("mailto:"):
+                mailto_addr = href_low.split(":", 1)[1].split("?", 1)[0].strip()
+                local_part = mailto_addr.split("@", 1)[0]
+                if any(tok in local_part for tok in ("booking", "bookings", "reservation", "reservations", "reserve", "table")):
+                    signals["has_booking"] = True
+                    _add_evidence(evidence, f"booking_email: {mailto_addr[:50]}")
 
             if not signals["has_phone"] and href_low.startswith("tel:"):
                 signals["has_phone"] = True
@@ -260,7 +279,19 @@ def extract_universal_signals(html: str, url: str = "") -> Tuple[Dict[str, Any],
         if has_email_input and any(k in form_text or k in form_html for k in ("newsletter", "subscribe", "updates", "mailing list")):
             signals["has_newsletter"] = True
 
-    # 3. Scripts, pixels, live chat & reviews widgets
+    # 3. Scripts, iframes, pixels, live chat & reviews widgets
+    if not signals["has_booking"]:
+        for node in tree.css("iframe[src], script[src]"):
+            src_low = (node.attributes.get("src") or "").strip().lower()
+            if not src_low:
+                continue
+            for dom in _BOOKING_DOMAINS:
+                if dom in src_low:
+                    signals["has_booking"] = True
+                    _add_evidence(evidence, f"booking_widget: {dom.rstrip('.')}")
+                    break
+            if signals["has_booking"]:
+                break
     if not signals["has_live_chat"]:
         for tok in _LIVE_CHAT_TOKENS:
             if tok in raw_lower:
@@ -299,6 +330,13 @@ def extract_universal_signals(html: str, url: str = "") -> Tuple[Dict[str, Any],
     visible_text = body_node.text(separator=" ", strip=True)[:40000] if body_node else html[:20000]
     if not signals["has_email"] and _EMAIL_RE.search(visible_text):
         signals["has_email"] = True
+    if not signals["has_booking"]:
+        for em in _EMAIL_RE.findall(visible_text):
+            local_part = em.lower().split("@", 1)[0]
+            if any(tok in local_part for tok in ("booking", "bookings", "reservation", "reservations", "reserve")):
+                signals["has_booking"] = True
+                _add_evidence(evidence, f"booking_email: {em.lower()[:50]}")
+                break
     if not signals["has_phone"] and _PHONE_RE.search(visible_text):
         signals["has_phone"] = True
 

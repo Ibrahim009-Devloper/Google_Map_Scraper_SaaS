@@ -41,12 +41,23 @@ export interface PageRankMetrics {
   source?: string;
 }
 
+export interface WorkQueueItem {
+  checkKey: string;
+  title: string;
+  severity: 'Critical' | 'Warning' | 'Info';
+  status: string;
+  affectedCount: number;
+  affectedUrls: string[];
+  evidence: string;
+  howToFix: string;
+}
+
 export interface SeoReportData {
   id: string;
   businessName: string;
   priority: LeadPriority;
-  seoHealthScore: number;
-  opportunityScore: number;
+  seoHealthScore: number | null;
+  opportunityScore: number | null;
   grade: string;
   httpTtfb: string;
   wordCount: number;
@@ -65,6 +76,10 @@ export interface SeoReportData {
   competitors: CompetitorRow[];
   pageSpeed?: PageSpeedMetrics;
   pageRank?: PageRankMetrics;
+  pagesCrawled?: number;
+  deepCrawlCompleted?: boolean;
+  isJsRendered?: boolean;
+  workQueue?: WorkQueueItem[];
   createdAt: string;
   depthMode?: 'quick' | 'deep';
 }
@@ -91,10 +106,11 @@ export interface LeadItem {
   area: string;
   phone: string;
   noWebsite: boolean;
+  websiteStatusLabel?: string;
   websiteUrl?: string;
   email: string | null;
   hot: boolean;
-  seoScore: number;
+  seoScore: number | null;
   priority: LeadPriority;
   report?: SeoReportData;
   websiteIntel?: WebsiteIntelData;

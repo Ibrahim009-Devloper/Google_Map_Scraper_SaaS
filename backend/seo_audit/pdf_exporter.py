@@ -327,7 +327,8 @@ def generate_audit_pdf(
             score_badge_bg = crit_bg
     else:
         score_str = "N/A"
-        score_status_str = "JS-RENDERED (MANUAL REVIEW)"
+        is_js_site = bool(report.raw_seo_report and report.raw_seo_report.is_js_rendered)
+        score_status_str = "JS-RENDERED (MANUAL REVIEW)" if is_js_site else "NOT TESTED / UNREACHABLE"
         score_status_color = muted_color
         score_badge_bg = card_bg
 
@@ -391,6 +392,87 @@ def generate_audit_pdf(
     ]))
     story.append(exec_table)
     story.append(Spacer(1, 10))
+
+    # =========================================================================
+    # 4b. OPEN-SEO DEEP CRAWL SNAPSHOT & PRIORITIZED WORK QUEUE
+    # =========================================================================
+    raw_seo = report.raw_seo_report
+    if raw_seo is not None:
+        ps_dict = raw_seo.pagespeed_data or {}
+        opr_dict = raw_seo.open_pagerank_data or {}
+        mob_ps = ps_dict.get("mobile_score")
+        desk_ps = ps_dict.get("desktop_score")
+        opr_val = opr_dict.get("page_rank_decimal")
+        sec_score = raw_seo.security_headers_score
+
+        snap_rows = [
+            [
+                Paragraph("Pages Crawled", style_table_header),
+                Paragraph("Broken Links", style_table_header),
+                Paragraph("Redirect Chains", style_table_header),
+                Paragraph("Security Headers", style_table_header),
+                Paragraph("PageSpeed (M/D)", style_table_header),
+                Paragraph("Open PageRank", style_table_header),
+            ],
+            [
+                Paragraph(f"<b>{raw_seo.pages_crawled}</b>", style_cell_desc),
+                Paragraph(f"<b>{raw_seo.broken_links_count}</b>", style_cell_desc),
+                Paragraph(f"<b>{raw_seo.redirect_chains_count}</b>", style_cell_desc),
+                Paragraph(f"<b>{sec_score}%</b>" if sec_score is not None else "N/A", style_cell_desc),
+                Paragraph(
+                    f"<b>{mob_ps if mob_ps is not None else 'N/A'} / {desk_ps if desk_ps is not None else 'N/A'}</b>",
+                    style_cell_desc,
+                ),
+                Paragraph(f"<b>{opr_val}/10</b>" if opr_val is not None else "N/A", style_cell_desc),
+            ],
+        ]
+        story.append(Paragraph("Open-SEO Deep Crawl & Performance Snapshot", style_section_title))
+        snap_table = Table(snap_rows, colWidths=[85, 85, 95, 95, 95, 85])
+        snap_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1E293B")),
+            ("BACKGROUND", (0, 1), (-1, 1), card_bg),
+            ("GRID", (0, 0), (-1, -1), 0.5, border_color),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ]))
+        story.append(snap_table)
+        story.append(Spacer(1, 8))
+
+        if raw_seo.work_queue:
+            story.append(Paragraph("Prioritized Open-SEO Work Queue (Critical → Warning → Info)", style_section_title))
+            wq_rows = [[
+                Paragraph("Severity", style_table_header),
+                Paragraph("Check & Evidence", style_table_header),
+                Paragraph("Affected URLs & How to Fix", style_table_header),
+            ]]
+            for item in raw_seo.work_queue[:15]:
+                sev = str(item.get("severity") or "Info")
+                sev_hex = "#DC2626" if sev == "Critical" else ("#D97706" if sev == "Warning" else "#2563EB")
+                urls_list = item.get("affected_urls") or []
+                urls_preview = ", ".join(str(u) for u in urls_list[:3])
+                fix_cell = f"<b>Fix:</b> {_safe_xml(item.get('how_to_fix') or 'Review and resolve.')}"
+                if urls_preview:
+                    fix_cell = f"<b>URLs:</b> {_safe_xml(urls_preview)}<br/>{fix_cell}"
+                wq_rows.append([
+                    Paragraph(f"<font color='{sev_hex}'><b>{_safe_xml(sev.upper())}</b></font>", style_cell_desc),
+                    Paragraph(f"<b>{_safe_xml(item.get('title') or item.get('check_key'))}</b><br/>{_safe_xml(item.get('evidence') or '')}", style_cell_desc),
+                    Paragraph(fix_cell, style_cell_desc),
+                ])
+            wq_table = Table(wq_rows, colWidths=[65, 210, 265])
+            wq_table.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), primary_color),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("GRID", (0, 0), (-1, -1), 0.5, border_color),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+            ]))
+            story.append(wq_table)
+            story.append(Spacer(1, 10))
 
     # =========================================================================
     # 5. PRIORITIZED ACTION PLAN ROADMAP

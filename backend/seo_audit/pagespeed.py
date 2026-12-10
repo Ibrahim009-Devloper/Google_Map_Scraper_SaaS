@@ -187,6 +187,13 @@ def fetch_pagespeed_strategy(
         )
 
 
+from concurrent.futures import ThreadPoolExecutor
+import threading
+
+_PS_COOLDOWN_LOCK = threading.Lock()
+_PS_COOLDOWN_UNTIL = 0.0
+
+
 def audit_pagespeed(
     url: str,
     api_key: Optional[str] = None,
@@ -194,20 +201,48 @@ def audit_pagespeed(
     timeout: float = PAGESPEED_TIMEOUT,
 ) -> PageSpeedAuditReport:
     """
-    Runs PageSpeed Insights for both Mobile and (optionally) Desktop.
-    Returns complete PageSpeedAuditReport with guaranteed non-null sub-results.
+    Runs PageSpeed Insights for both Mobile and (optionally) Desktop concurrently
+    within a bounded timeout and respects a 60-second cooldown after HTTP 429.
     """
+    global _PS_COOLDOWN_UNTIL
     timestamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    mobile_res = fetch_pagespeed_strategy(url, strategy="mobile", api_key=api_key, timeout=timeout)
-    
-    if check_desktop and mobile_res.status != "Unavailable":
-        desktop_res = fetch_pagespeed_strategy(url, strategy="desktop", api_key=api_key, timeout=timeout)
+
+    with _PS_COOLDOWN_LOCK:
+        in_cooldown = time.monotonic() < _PS_COOLDOWN_UNTIL
+    if in_cooldown:
+        skipped = PageSpeedStrategyResult(
+            strategy="mobile",
+            status="Unavailable",
+            diagnostics="Rate Limited / Skipped (60s cooldown active)",
+        )
+        return PageSpeedAuditReport(
+            url=url,
+            status="Unavailable",
+            mobile=skipped,
+            desktop=PageSpeedStrategyResult(strategy="desktop", status="Not Checked", diagnostics="Skipped during cooldown"),
+            audit_timestamp=timestamp,
+        )
+
+    eff_timeout = min(float(timeout or 8.0), 10.0)
+    if check_desktop:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_mob = pool.submit(fetch_pagespeed_strategy, url, "mobile", api_key, eff_timeout)
+            f_desk = pool.submit(fetch_pagespeed_strategy, url, "desktop", api_key, eff_timeout)
+            mobile_res = f_mob.result()
+            desktop_res = f_desk.result()
     else:
+        mobile_res = fetch_pagespeed_strategy(url, strategy="mobile", api_key=api_key, timeout=eff_timeout)
         desktop_res = PageSpeedStrategyResult(
             strategy="desktop",
             status="Not Checked",
-            diagnostics="Desktop audit skipped or mobile was unavailable"
+            diagnostics="Desktop audit skipped",
         )
+
+    for r in (mobile_res, desktop_res):
+        if r and ("429" in str(r.error_message or "") or "quota" in str(r.diagnostics or "").lower()):
+            with _PS_COOLDOWN_LOCK:
+                _PS_COOLDOWN_UNTIL = time.monotonic() + 60.0
+            break
 
     overall_status = "Completed" if (mobile_res.status in ("Pass", "Warning", "Critical") or desktop_res.status in ("Pass", "Warning", "Critical")) else "Unavailable"
     if mobile_res.status == "Not Checked" and desktop_res.status == "Not Checked":
@@ -218,7 +253,7 @@ def audit_pagespeed(
         status=overall_status,
         mobile=mobile_res,
         desktop=desktop_res,
-        audit_timestamp=timestamp
+        audit_timestamp=timestamp,
     )
 
 

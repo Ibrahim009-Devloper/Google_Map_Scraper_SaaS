@@ -283,11 +283,33 @@ export function mapBackendSeoReportToUi(
     }
   }
 
-  const score = typeof raw?.seo_health_score === 'number' ? raw.seo_health_score : 0;
-  const opp =
+  const score: number | null =
+    typeof raw?.seo_health_score === 'number' ? raw.seo_health_score : null;
+  const opp: number | null =
     typeof raw?.opportunity_score === 'number'
       ? raw.opportunity_score
-      : Math.max(0, 100 - score);
+      : score !== null
+      ? Math.max(0, 100 - score)
+      : null;
+
+  const rawQueue = Array.isArray(raw?.work_queue) ? raw.work_queue : [];
+  const workQueue = rawQueue
+    .filter((item: any) => item && typeof item === 'object')
+    .map((item: any) => {
+      const sevRaw = String(item.severity || 'Info').toLowerCase();
+      const severity: 'Critical' | 'Warning' | 'Info' =
+        sevRaw === 'critical' ? 'Critical' : sevRaw === 'warning' ? 'Warning' : 'Info';
+      return {
+        checkKey: String(item.check_key || ''),
+        title: String(item.title || item.check_key || 'Check'),
+        severity,
+        status: String(item.status || severity),
+        affectedCount: Number(item.affected_count || 1),
+        affectedUrls: Array.isArray(item.affected_urls) ? item.affected_urls.map(String) : [],
+        evidence: String(item.evidence || ''),
+        howToFix: String(item.how_to_fix || ''),
+      };
+    });
 
   const aiRep = meta?.aiReport;
 
@@ -297,7 +319,7 @@ export function mapBackendSeoReportToUi(
     priority: mapPriorityLabel(raw?.lead_pitch_priority),
     seoHealthScore: score,
     opportunityScore: opp,
-    grade: computeGrade(raw?.seo_health_score),
+    grade: computeGrade(score),
     httpTtfb:
       raw?.ttfb_seconds != null
         ? `${raw.http_status_summary || '200 OK'} · ${raw.ttfb_seconds}s`
@@ -318,6 +340,10 @@ export function mapBackendSeoReportToUi(
     competitors: meta?.competitors || [],
     pageSpeed,
     pageRank,
+    pagesCrawled: typeof raw?.pages_crawled === 'number' ? raw.pages_crawled : undefined,
+    deepCrawlCompleted: Boolean(raw?.deep_crawl_completed),
+    isJsRendered: Boolean(raw?.is_js_rendered),
+    workQueue,
     createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     depthMode: meta?.depthMode || 'quick',
   };
@@ -327,10 +353,19 @@ export function mapBackendLeadToUi(raw: Record<string, any>, idx: number): LeadI
   const name = raw?.name || 'Unknown Business';
   const websiteStatus = raw?.website_status || 'No Website';
   const websiteUrl = raw?.website_url || undefined;
+  const isDeadSite = websiteStatus === 'Dead / Unreachable Website';
   const noWebsite =
     websiteStatus === 'No Website' ||
     websiteStatus === 'Social Link Only' ||
-    !websiteUrl;
+    (!isDeadSite && !websiteUrl);
+  const websiteStatusLabel =
+    websiteStatus === 'No Website'
+      ? 'NO WEBSITE'
+      : websiteStatus === 'Social Link Only'
+      ? 'Social Only'
+      : isDeadSite
+      ? 'Unreachable Website'
+      : 'Has Website';
   const emails = Array.isArray(raw?.emails) ? raw.emails : [];
   const primaryEmail = emails.length > 0 ? emails[0] : null;
   const seoRaw = raw?.seo_report && typeof raw.seo_report === 'object' ? raw.seo_report : null;
@@ -346,9 +381,7 @@ export function mapBackendLeadToUi(raw: Record<string, any>, idx: number): LeadI
       })
     : undefined;
 
-  const score =
-    uiReport?.seoHealthScore ??
-    (noWebsite ? 0 : 70);
+  const score: number | null = uiReport ? uiReport.seoHealthScore : null;
 
   let websiteIntel: WebsiteIntelData | undefined;
   const wiRaw = raw?.website_intel && typeof raw.website_intel === 'object' ? raw.website_intel : null;
@@ -376,6 +409,7 @@ export function mapBackendLeadToUi(raw: Record<string, any>, idx: number): LeadI
     area: raw?.neighborhood || raw?.address || 'Local Area',
     phone: raw?.phone || '—',
     noWebsite,
+    websiteStatusLabel,
     websiteUrl,
     email: primaryEmail,
     hot: noWebsite || Boolean(primaryEmail && (raw?.rating ?? 0) >= 4.2),
