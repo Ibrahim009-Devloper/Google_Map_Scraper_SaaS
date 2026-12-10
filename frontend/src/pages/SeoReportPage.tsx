@@ -342,7 +342,7 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <h1 className="font-headline text-h2 text-ink">{report.businessName}</h1>
                 <span className={`px-3 py-1 rounded-full font-mono text-label-xs ${priorityBadgeClass()}`}>
-                  {report.priority}
+                  {report.priority === 'Low' ? 'Low Pitch Priority' : report.priority}
                 </span>
               </div>
 
@@ -718,74 +718,76 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
         </section>
 
         {/* LOCAL COMPETITOR COMPARISON */}
-        <section
-          aria-labelledby="competitor-heading"
-          className="bg-card border border-hairline rounded-lg p-6 flex flex-col gap-3"
-        >
-          <h2 id="competitor-heading" className="font-headline text-card-title text-ink">
-            Local Competitor Comparison
-          </h2>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse font-body text-label-sm">
-              <thead>
-                <tr className="border-b border-hairline text-muted font-mono text-label-xs">
-                  <th className="py-2 pr-3">Business</th>
-                  <th className="py-2 px-2">Rating</th>
-                  <th className="py-2 px-2">Reviews</th>
-                  <th className="py-2 px-2">SEO Score</th>
-                  <th className="py-2 px-2">Schema</th>
-                  <th className="py-2 px-2">NAP</th>
-                  <th className="py-2 pl-2">Tracking</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-hairline">
-                {report.competitors.map((row) => (
-                  <tr key={row.business}>
-                    <td className="py-2.5 pr-3 font-semibold text-ink">{row.business}</td>
-                    <td className="py-2.5 px-2 font-mono tabular-nums">{row.rating}</td>
-                    <td className="py-2.5 px-2 font-mono tabular-nums">{row.reviews}</td>
-                    <td
-                      className={`py-2.5 px-2 font-mono tabular-nums ${
-                        row.seoScore >= 80
-                          ? 'text-accent-green'
-                          : row.seoScore >= 60
-                          ? 'text-accent-amber'
-                          : 'text-accent-red'
-                      }`}
-                    >
-                      {row.seoScore}
-                    </td>
-                    <td
-                      className={`py-2.5 px-2 ${
-                        row.schema === 'Yes' ? 'text-accent-green' : 'text-accent-red'
-                      }`}
-                    >
-                      {row.schema}
-                    </td>
-                    <td
-                      className={`py-2.5 px-2 ${
-                        row.nap === 'Yes'
-                          ? 'text-accent-green'
-                          : row.nap === 'Partial'
-                          ? 'text-accent-amber'
-                          : 'text-accent-red'
-                      }`}
-                    >
-                      {row.nap}
-                    </td>
-                    <td
-                      className={`py-2.5 pl-2 ${
-                        row.tracking === 'None' ? 'text-accent-red' : 'text-accent-green'
-                      }`}
-                    >
-                      {row.tracking}
-                    </td>
+        {report.competitors.length > 0 && (
+          <section
+            aria-labelledby="competitor-heading"
+            className="bg-card border border-hairline rounded-lg p-6 flex flex-col gap-3"
+          >
+            <h2 id="competitor-heading" className="font-headline text-card-title text-ink">
+              Local Competitor Comparison
+            </h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse font-body text-label-sm">
+                <thead>
+                  <tr className="border-b border-hairline text-muted font-mono text-label-xs">
+                    <th className="py-2 pr-3">Business</th>
+                    <th className="py-2 px-2">Rating</th>
+                    <th className="py-2 px-2">Reviews</th>
+                    <th className="py-2 px-2">SEO Score</th>
+                    <th className="py-2 px-2">Schema</th>
+                    <th className="py-2 px-2">NAP</th>
+                    <th className="py-2 pl-2">Tracking</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                </thead>
+                <tbody className="divide-y divide-hairline">
+                  {report.competitors.map((row) => (
+                    <tr key={row.business}>
+                      <td className="py-2.5 pr-3 font-semibold text-ink">{row.business}</td>
+                      <td className="py-2.5 px-2 font-mono tabular-nums">{row.rating}</td>
+                      <td className="py-2.5 px-2 font-mono tabular-nums">{row.reviews}</td>
+                      <td
+                        className={`py-2.5 px-2 font-mono tabular-nums ${
+                          row.seoScore >= 80
+                            ? 'text-accent-green'
+                            : row.seoScore >= 60
+                            ? 'text-accent-amber'
+                            : 'text-accent-red'
+                        }`}
+                      >
+                        {row.seoScore}
+                      </td>
+                      <td
+                        className={`py-2.5 px-2 ${
+                          row.schema === 'Yes' ? 'text-accent-green' : 'text-accent-red'
+                        }`}
+                      >
+                        {row.schema}
+                      </td>
+                      <td
+                        className={`py-2.5 px-2 ${
+                          row.nap === 'Yes'
+                            ? 'text-accent-green'
+                            : row.nap === 'Partial'
+                            ? 'text-accent-amber'
+                            : 'text-accent-red'
+                        }`}
+                      >
+                        {row.nap}
+                      </td>
+                      <td
+                        className={`py-2.5 pl-2 ${
+                          row.tracking === 'None' ? 'text-accent-red' : 'text-accent-green'
+                        }`}
+                      >
+                        {row.tracking}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
       </main>
 
       {/* FOOTER */}

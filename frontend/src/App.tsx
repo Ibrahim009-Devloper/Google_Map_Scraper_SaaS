@@ -548,7 +548,6 @@ export default function App() {
   const handleAuditCompleted = (report: SeoReportData) => {
     setActiveReport(report);
     setRecentAudits((prev) => [report, ...prev]);
-    setCredits((prev) => Math.max(0, prev - 10));
     setNotifications((prev) => [
       {
         id: `notif-${Date.now()}`,

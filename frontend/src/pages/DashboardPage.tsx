@@ -285,6 +285,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     }
 
     setScrapeError(null);
+    setPlanSteps([]);
     setPendingStartPrompt(query);
     setFilterMode('all');
     setSearchQuery('');
@@ -931,7 +932,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               {(
                 [
                   { key: 'all', label: 'All Leads' },
-                  ...(hasWebsiteIntel
+                  ...(!pendingStartPrompt && hasWebsiteIntel
                     ? [
                         { key: 'matched' as const, label: `Matched (${intelCounts.matched})` },
                         ...(intelCounts.bonus > 0
@@ -1161,16 +1162,18 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             )}
           </div>
 
-          <div className="flex justify-center pt-1">
-            <button
-              type="button"
-              disabled={isLoadingMore}
-              onClick={handleLoadMore}
-              className="px-5 py-2.5 rounded-full bg-card border border-hairline text-ink font-body text-body-sm font-semibold hover:border-brand-blue cursor-pointer disabled:opacity-60"
-            >
-              {isLoadingMore ? 'Loading more leads...' : 'Load more leads'}
-            </button>
-          </div>
+          {(isPreviewData || (currentJob.leads.length > 0 && currentJob.totalLeads > currentJob.leads.length)) && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                disabled={isLoadingMore}
+                onClick={handleLoadMore}
+                className="px-5 py-2.5 rounded-full bg-card border border-hairline text-ink font-body text-body-sm font-semibold hover:border-brand-blue cursor-pointer disabled:opacity-60"
+              >
+                {isLoadingMore ? 'Loading more leads...' : 'Load more leads'}
+              </button>
+            </div>
+          )}
         </section>
 
         {/* 7. FEATURE STRIP (4 ITEMS) */}

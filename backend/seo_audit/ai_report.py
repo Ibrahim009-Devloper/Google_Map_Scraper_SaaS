@@ -411,7 +411,7 @@ def generate_ai_audit_report(
         system_instruction = (
             "You are a Senior SEO Strategist writing an executive client presentation for a local business. "
             "STRICT RULES:\n"
-            "1. Grounding: You must ONLY refer to the issues and facts provided in the JSON input. NEVER invent, hallucinate, or assume issues not explicitly provided.\n"
+            "1. Grounding & Numeric Precision: You must ONLY refer to the issues and facts provided in the JSON input. NEVER invent, hallucinate, or assume issues not explicitly provided. NEVER invert percentages or counts (for example, if input says '1 out of 12 images (8%) lack descriptive alt text', write '8% of images are missing descriptive alt text' — NEVER write 'only 8% have alt text').\n"
             "2. Unselected Sections: Do not mention topics outside the provided audit_scope.\n"
             "3. Tone: Professional, authoritative, actionable, client-ready agency tone.\n"
             "4. Return strict JSON with exact keys: 'executive_summary' (string: 2-3 concise paragraphs) and 'action_plan_insights' (array of strings: key strategic takeaways)."

@@ -79,7 +79,7 @@ RULES:
      * Any contact/social/tech request (emails, social media links like Facebook/Instagram/LinkedIn/WhatsApp, CMS/Shopify/WordPress).
      * Any hiring/recruiting intent (e.g. "who are looking for software engineers", "hiring nurses", "job openings") -> set "website_intelligence.enabled": true, "signals_required": {"has_careers": true}, "niche_labels": ["<role> hiring"].
      * Any custom product, service, or website feature condition (e.g. "selling avocados", "online food delivery", "no table booking", "selling brass fittings", "has live chat") -> set "website_intelligence.enabled": true with matching "signals_required" and/or "niche_labels".
-     * Any SEO, website audit, weaknesses, weak/outdated/bad website, or speed request -> set "audit_seo": true. For "weak website" / "bad website" / "poor website", set "filters.max_seo_score": 65 and "filters.website_requirement": "has_real_website" — do NOT put "weak website" in niche_labels and do NOT chain multiple False signals in signals_required. (Keep "seo_run_pagespeed": false and "seo_run_open_pagerank": false on bulk scrapes.)
+     * Any SEO, website audit, weaknesses, weak/outdated/bad website, or speed request -> set "audit_seo": true. For "weak website" / "bad website" / "poor website", set "filters.max_seo_score": 55 and "filters.website_requirement": "has_real_website" — do NOT put "weak website" in niche_labels and do NOT chain multiple False signals in signals_required. (Keep "seo_run_pagespeed": false and "seo_run_open_pagerank": false on bulk scrapes.)
    - Set "filters.must_have_email": true ONLY if the user specifically asks for leads with email / verified email / only email leads. NEVER put "has_email": true in "website_intelligence.signals_required" (emails are extracted across contact pages by the enricher, not homepage-only signals).
    - When "website_intelligence.enabled" is true:
      - "signals_required": map ONLY from these allowed boolean keys: has_cart, has_checkout, has_online_order, has_delivery_partner, has_pricing_page, has_booking, has_contact_form, has_quote_form, has_live_chat, has_newsletter, has_phone, has_social_links, has_ssl, has_privacy_policy, has_ga4, has_gtm, has_meta_pixel, has_google_ads, has_tiktok_pixel, has_schema_org, has_blog, has_careers, has_reviews_widget, has_recent_copyright.
@@ -346,7 +346,7 @@ def compile_website_intelligence_plan(user_prompt: str) -> WebsiteIntelligencePl
     niche_labels: List[str] = []
     # Match custom product/service/hiring phrases like "selling brass fittings", "who are looking for software engineers", "avocado bikri kore"
     niche_patterns = [
-        r"\b(?:selling|that\s+sell|who\s+sell|sells|offering|that\s+offer|specializing\s+in|specialising\s+in|providing|supplying)\s+([a-zA-Z0-9\s&/\-]{3,60}?)(?=\s+(?:in|at|near|around|within|with|without|but|and\s+no|on\s+(?:their|its|the)?\s*websites?)\b|[,.;]|$)",
+        r"\b(?:selling|that\s+sell|who\s+sell|sells|offering|that\s+offer|specializing\s+in|specialising\s+in|providing|supplying|that\s+do|who\s+do|that\s+handle|that\s+process|that\s+help|who\s+help|that\s+bring|who\s+bring)\s+([a-zA-Z0-9\s&/\-]{3,80}?)(?=\s+(?:in|at|near|around|within|with|without|but|and\s+no|on\s+(?:their|its|the)?\s*websites?)\b|[,.;]|$)",
         r"\b(?:(?:who|that)\s+are\s+looking\s+for|looking\s+to\s+hire|currently\s+hiring|actively\s+hiring|\bhiring|\brecruiting)\s+([a-zA-Z0-9\s&/\-]{3,60}?)(?=\s+(?:in|at|near|around|within|with|without|but)\b|[,.;]|$)",
         r"([^\s,.;]+(?:\s+[^\s,.;]+){0,5})\s+(?:বিক্রি\s+করে|সাপ্লাই\s+করে|সার্ভিস\s+দেয়|bikri\s+kore|sell\s+kore)",
     ]
@@ -1377,7 +1377,7 @@ def create_offline_fallback_plan(
         max_rating=fb_max_r,
         min_reviews=fb_min_rev if fb_min_rev is not None else 0,
         max_reviews=fb_max_rev,
-        max_seo_score=65 if is_weak_website else None,
+        max_seo_score=55 if is_weak_website else None,
         max_pages_per_search=6 if (final_target and final_target >= 100) else 3,
     )
 
@@ -1455,8 +1455,9 @@ def apply_deterministic_safeguards(plan: ActionPlan, user_prompt: str) -> Action
         plan.filters.max_reviews = det.filters.max_reviews
     if det.filters.min_reviews > 0 and (not plan.filters.min_reviews or plan.filters.min_reviews == 0):
         plan.filters.min_reviews = det.filters.min_reviews
-    if det.filters.max_seo_score is not None and plan.filters.max_seo_score is None:
-        plan.filters.max_seo_score = det.filters.max_seo_score
+    if det.filters.max_seo_score is not None:
+        if plan.filters.max_seo_score is None or plan.filters.max_seo_score > det.filters.max_seo_score:
+            plan.filters.max_seo_score = det.filters.max_seo_score
     if det.filters.must_have_phone:
         plan.filters.must_have_phone = True
     if det.filters.must_have_email:

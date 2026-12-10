@@ -82,7 +82,7 @@ def test_weak_website_uses_seo_score_and_strips_impossible_false_ands():
     )
     out = apply_deterministic_safeguards(plan, prompt)
     assert out.enrichment.audit_seo is True
-    assert out.filters.max_seo_score == 65
+    assert out.filters.max_seo_score == 55
     assert out.filters.website_requirement == "has_real_website"
     assert out.website_intelligence.niche_labels == []
     assert out.website_intelligence.signals_required == {}
@@ -199,3 +199,18 @@ def test_planner_key_cooldown():
     assert _is_key_cooling_down(test_key) is False
     _mark_key_cooldown(test_key, "Error code: 429 - tokens per day (TPD)")
     assert _is_key_cooling_down(test_key) is True
+
+
+def test_t12_visa_prompt_triggers_website_intelligence_and_directory_blocking():
+    from agent.planner import compile_website_intelligence_plan
+    from agent.web_enricher import is_directory_or_franchise_subpage
+
+    wi = compile_website_intelligence_plan(
+        "5 agencies in London that do UK visa processing and bring people from Bangladesh"
+    )
+    assert wi.enabled is True
+    assert len(wi.niche_labels) >= 1
+
+    assert is_directory_or_franchise_subpage("https://wanderlog.com/place/details/10057497/test") is True
+    assert is_directory_or_franchise_subpage("https://usmapiz.org/details/bon-appetit-restaurant-ChIJrVs") is True
+    assert is_directory_or_franchise_subpage("https://www.sw1dentalstudio.co.uk/") is False

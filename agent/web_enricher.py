@@ -231,6 +231,9 @@ DIRECTORY_DOMAINS = {
     "mapquest.com", "hotfitness.net", "foursquare.com", "tripadvisor.com",
     "zomato.com", "grubhub.com", "seamless.com", "doordash.com", "just-eat.co.uk",
     "dentistnearme.uk", "dentistnearme.co.uk", "findadentist.com", "dentalguide.co.uk",
+    "wanderlog.com", "usmapiz.org", "unilocal.co.uk", "bizseek.co.uk", "bizzr.uk",
+    "sbruk.com", "tradehand.com", "provenexpert.com", "locaji.co.uk", "eatwithnia.com",
+    "sydney.com", "restaurantguru.com", "sluurpy.co.uk",
 }
 
 # Subpage directory listing path patterns on corporate / manufacturer domains

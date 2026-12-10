@@ -71,6 +71,7 @@ BLACKLIST_DOMAINS = {
     "gelbeseiten.de", "dasoertliche.de", "11880.com", "sluurpy.co.uk",
     "restaurantguru.com", "menupix.com", "zomato.com", "ubereats.com",
     "deliveroo.co.uk", "just-eat.co.uk", "doordash.com", "grubhub.com",
+    "wanderlog.com", "usmapiz.org", "unilocal.co.uk", "sydney.com",
 }
 
 _DIRECTORY_PATH_RE = re.compile(
