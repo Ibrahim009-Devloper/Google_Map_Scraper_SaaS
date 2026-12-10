@@ -638,10 +638,10 @@ def _run_pipeline_impl(
                 flush_pending_db_leads()
             return False
 
-        # Website Intelligence gate: only accept verified matched (and optional uncertain) leads; drop unknown/unreachable
+        # Website Intelligence gate: return ONLY verified matched leads (drop uncertain/unknown/no_match)
         if intel_enabled:
             wi_dict = lead.website_intel if isinstance(lead.website_intel, dict) else {}
-            if wi_dict.get("status") not in ("matched", "uncertain"):
+            if wi_dict.get("status") != "matched":
                 return False
 
         # Professional formatting and cleaning pass on lead

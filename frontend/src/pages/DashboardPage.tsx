@@ -934,7 +934,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   ...(hasWebsiteIntel
                     ? [
                         { key: 'matched' as const, label: `Matched (${intelCounts.matched})` },
-                        { key: 'bonus' as const, label: `Bonus: Uncertain / Unknown (${intelCounts.bonus})` },
+                        ...(intelCounts.bonus > 0
+                          ? [{ key: 'bonus' as const, label: `Bonus: Uncertain (${intelCounts.bonus})` }]
+                          : []),
                       ]
                     : []),
                   { key: 'noweb', label: 'No Website' },
