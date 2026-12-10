@@ -53,7 +53,7 @@ def fetch_open_pagerank(
         return OpenPageRankResult(
             domain=domain,
             status="Unavailable",
-            details="OPEN_PAGERANK_API_KEY not configured",
+            details="Open PageRank service is currently unavailable on this server.",
         )
 
     proxies = {"http": OPEN_PAGERANK_PROXY, "https": OPEN_PAGERANK_PROXY} if OPEN_PAGERANK_PROXY else None

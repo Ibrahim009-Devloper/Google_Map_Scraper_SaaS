@@ -747,8 +747,9 @@ async def start_scraping_job(
                     "message": f"Daily limit reached ({used_today}/{user_limit}). Ask the admin to increase your limit.",
                 },
             )
-        requested = payload.target_leads or remaining_today
-        effective_limit_for_job = min(requested, remaining_today)
+        requested = payload.target_leads  # None means let AI Planner extract count from prompt
+        effective_limit_for_job = min(requested, remaining_today) if requested else None
+        max_allowed_for_job = remaining_today
     else:
         session_owner = security.get_client_identifier(request)
         is_authenticated = False
@@ -780,6 +781,7 @@ async def start_scraping_job(
                 },
             )
         effective_limit_for_job = min(requested, remaining_free)
+        max_allowed_for_job = remaining_free
 
     # Concurrency Lock: 1 active job per user/IP (Fix #3: atomic claim,
     # so concurrent requests cannot both pass the check before registering).
@@ -816,7 +818,7 @@ async def start_scraping_job(
 
     # Step 1: AI Planner (run in worker thread so parallel /api/scrape/start requests never block the event loop)
     try:
-        target_to_use = effective_limit_for_job or payload.target_leads
+        target_to_use = effective_limit_for_job
         action_plan = await asyncio.to_thread(
             generate_plan,
             payload.prompt,
@@ -829,6 +831,11 @@ async def start_scraping_job(
 
         if target_to_use and target_to_use > 0:
             action_plan.target_leads = target_to_use
+        else:
+            # Honor planner-extracted prompt count (e.g. "5 dentists in Dallas, TX"),
+            # defaulting to 100 only if the prompt specified no count, and always capping at remaining quota.
+            planned_count = action_plan.target_leads or 100
+            action_plan.target_leads = min(planned_count, max_allowed_for_job)
 
         # 100% Prompt-Driven Planner: preserve planner-detected enrichment, email, SEO,
         # and Website Intelligence settings. Legacy payload booleans act strictly as

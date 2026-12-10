@@ -203,6 +203,7 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
             phone: report.phone || undefined,
             rating: Number.isFinite(Number(report.rating)) ? Number(report.rating) : undefined,
             reviews_count: report.reviewsCount || undefined,
+            max_pages: report.pagesCrawled && report.pagesCrawled > 1 ? report.pagesCrawled : 20,
             sections: {
               technical_seo: true,
               onpage_seo: true,
@@ -217,15 +218,25 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
         }).then(async (r) => {
           const d = await readJson<Record<string, any>>(r, 'AI summary failed');
           if (!r.ok) throw new Error(extractApiError(d, 'AI summary failed'));
+          const freshScore =
+            typeof d.seo_health_score === 'number'
+              ? d.seo_health_score
+              : typeof d.raw_seo_report?.seo_health_score === 'number'
+              ? d.raw_seo_report.seo_health_score
+              : report.seoHealthScore;
           return {
             executiveSummary: d.executive_summary || d.executiveSummary,
-            icebreakerHook: d.icebreakerHook || report.icebreakerHook,
+            icebreakerHook: d.icebreakerHook || d.raw_seo_report?.icebreaker_hook || report.icebreakerHook,
+            seoHealthScore: freshScore,
+            opportunityScore: freshScore !== null ? Math.max(0, 100 - freshScore) : report.opportunityScore,
           };
         }),
       ]);
 
       onUpdateReport({
         ...report,
+        seoHealthScore: summaryRes.seoHealthScore,
+        opportunityScore: summaryRes.opportunityScore,
         pageSpeed: ps ?? report.pageSpeed,
         pageRank: pr ?? report.pageRank,
         executiveSummary: summaryRes.executiveSummary || report.executiveSummary,

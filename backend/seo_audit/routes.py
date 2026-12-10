@@ -458,6 +458,7 @@ def generate_report_endpoint(payload: GenerateReportRequest) -> AIAuditReport:
             reviews_count=payload.reviews_count,
             job_id=payload.job_id,
             place_id=payload.place_id,
+            max_pages=payload.max_pages,
         )
 
     sections = payload.sections or AuditSectionConfig()

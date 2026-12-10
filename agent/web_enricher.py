@@ -27,7 +27,7 @@ import ssl
 import urllib.request
 import urllib.error
 from urllib.parse import urljoin, urlparse, unquote
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 from typing import List, Optional, Set, Tuple, Dict, Any, Callable
 
 logger = logging.getLogger(__name__)
@@ -110,7 +110,8 @@ BLACKLISTED_EMAIL_DOMAINS = {
     "nhs.net", "flipdish.com", "deliveroo.co.uk", "deliveroo.com", "ubereats.com",
     "just-eat.co.uk", "doordash.com", "toasttab.com", "opentable.com", "opentable.co.uk",
     "resdiary.com", "designmynight.com", "sevenrooms.com", "calendly.com", "fresha.com",
-    "mindbodyonline.com", "dentistlocator.co.uk",
+    "mindbodyonline.com", "dentistlocator.co.uk", "mapquest.com", "hotfitness.net",
+    "foursquare.com", "tripadvisor.com", "zomato.com", "grubhub.com", "seamless.com",
 }
 
 TECHNICAL_LOCAL_KEYWORDS = re.compile(
@@ -221,6 +222,8 @@ DIRECTORY_DOMAINS = {
     "healthgrades.com", "zocdoc.com", "vitals.com", "webmd.com",
     "yell.com", "thomsonlocal.com", "192.com", "bark.com",
     "checkatrade.com", "trustatrader.com", "mybuilder.com", "ratedpeople.com",
+    "mapquest.com", "hotfitness.net", "foursquare.com", "tripadvisor.com",
+    "zomato.com", "grubhub.com", "seamless.com", "doordash.com", "just-eat.co.uk",
 }
 
 # Subpage directory listing path patterns on corporate / manufacturer domains
@@ -786,6 +789,8 @@ def extract_emails_from_page(soup: BeautifulSoup, raw_html: str) -> Set[str]:
         sanitized_html = re.sub(r"data:[a-z0-9/+.-]+;base64,[a-z0-9+/=]+", " ", sanitized_html, flags=re.I)
         sanitized_html = re.sub(r"<!--[\s\S]*?-->", " ", sanitized_html)
         sanitized_html = re.sub(r"/\*[\s\S]*?\*/", " ", sanitized_html)
+        # Prevent literal JSON/JS escape sequences like "\nhello@domain.com" from gluing "n" onto the email
+        sanitized_html = re.sub(r"\\[nrt]", " ", sanitized_html)
         for match in EMAIL_REGEX.findall(sanitized_html):
             cleaned = match.strip().strip(".,;:\"'()[]<>{} \t\r\n").lower()
             if is_valid_email(cleaned):
@@ -1736,27 +1741,35 @@ def enrich_leads_concurrently(
             )
             future_to_pid[future] = lead.place_id
 
-        for future in as_completed(future_to_pid):
+        pending = set(future_to_pid.keys())
+        while pending:
             if stop_event and stop_event.is_set():
-                for f in future_to_pid:
+                for f in pending:
                     f.cancel()
                 break
-            pid = future_to_pid[future]
-            try:
-                enriched_lead = future.result()
-                lead_map[pid] = enriched_lead
-                if on_lead_completed:
-                    with intel_outcomes_lock:
-                        outcome = intel_outcomes.get(pid)
-                    if website_intel_hook is not None:
-                        if outcome in ("matched", "bonus"):
+            done, pending = wait(pending, timeout=0.4, return_when=FIRST_COMPLETED)
+            for future in done:
+                if stop_event and stop_event.is_set():
+                    for f in pending:
+                        f.cancel()
+                    pending = set()
+                    break
+                pid = future_to_pid[future]
+                try:
+                    enriched_lead = future.result()
+                    lead_map[pid] = enriched_lead
+                    if on_lead_completed:
+                        with intel_outcomes_lock:
+                            outcome = intel_outcomes.get(pid)
+                        if website_intel_hook is not None:
+                            if outcome in ("matched", "bonus"):
+                                on_lead_completed(enriched_lead)
+                        elif outcome not in ("discarded", "queued_layer3"):
                             on_lead_completed(enriched_lead)
-                    elif outcome not in ("discarded", "queued_layer3"):
-                        on_lead_completed(enriched_lead)
-            except Exception as e:
-                print(f"[Warning] Error enriching lead {pid}: {e}")
-                if on_lead_completed and pid in lead_map and website_intel_hook is None:
-                    on_lead_completed(lead_map[pid])
+                except Exception as e:
+                    print(f"[Warning] Error enriching lead {pid}: {e}")
+                    if on_lead_completed and pid in lead_map and website_intel_hook is None:
+                        on_lead_completed(lead_map[pid])
     finally:
         if stop_event and stop_event.is_set():
             # Instant non-blocking shutdown without waiting for running HTTP threads

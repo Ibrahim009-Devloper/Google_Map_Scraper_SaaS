@@ -182,9 +182,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     displayedTotalLeads > 0
       ? Math.min(100, Math.round((displayedEmailCount / displayedTotalLeads) * 100))
       : 0;
+  const displayedReachableCount =
+    currentJob.leads.length > 0
+      ? currentJob.leads.filter(
+          (l) => !l.noWebsite && l.websiteStatusLabel !== 'Unreachable Website'
+        ).length
+      : Math.max(0, displayedTotalLeads - displayedNoWebCount);
   const hasWebsitePercent =
     displayedTotalLeads > 0
-      ? Math.max(0, 100 - noWebPercent)
+      ? Math.min(100, Math.round((displayedReachableCount / displayedTotalLeads) * 100))
       : 0;
 
   useEffect(() => {
@@ -685,7 +691,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 >
                   {jobHistory.map((job) => (
                     <option key={job.id} value={job.id}>
-                      {job.locationLabel} ({job.totalLeads.toLocaleString()})
+                      {job.locationLabel} ({job.totalLeads.toLocaleString()}) · {job.createdAt}
                     </option>
                   ))}
                 </select>
@@ -727,7 +733,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </article>
 
             <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col justify-between gap-3">
-              <span className="font-body text-body-sm text-muted">Has Website Share</span>
+              <span className="font-body text-body-sm text-muted">Reachable Website Share</span>
               <span className="font-mono text-stat text-accent-blue tabular-nums">
                 {displayedTotalLeads > 0 ? `${hasWebsitePercent}%` : '—'}
               </span>
@@ -929,21 +935,27 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             ) : filteredLeads.length === 0 ? (
               <div className="bg-card border border-hairline rounded-lg p-8 text-center flex flex-col items-center gap-3">
                 <p className="font-headline text-card-title text-ink">
-                  No leads match the current filter
+                  {currentJob.leads.length === 0
+                    ? 'No businesses found for this search'
+                    : 'No leads match the current filter'}
                 </p>
                 <p className="font-body text-body-sm text-muted">
-                  Try clearing your search query or switching back to All Leads.
+                  {currentJob.leads.length === 0
+                    ? 'Try a broader location or different business category in the prompt box above.'
+                    : 'Try clearing your search query or switching back to All Leads.'}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFilterMode('all');
-                    setSearchQuery('');
-                  }}
-                  className="px-4 py-2 rounded-full bg-ink text-card font-body text-body-sm font-semibold cursor-pointer"
-                >
-                  Reset filters
-                </button>
+                {currentJob.leads.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterMode('all');
+                      setSearchQuery('');
+                    }}
+                    className="px-4 py-2 rounded-full bg-ink text-card font-body text-body-sm font-semibold cursor-pointer"
+                  >
+                    Reset filters
+                  </button>
+                )}
               </div>
             ) : (
               filteredLeads.map((item) => (
