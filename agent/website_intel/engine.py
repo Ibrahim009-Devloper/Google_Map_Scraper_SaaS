@@ -295,13 +295,39 @@ class WebsiteIntelEngine:
             return None
 
         runner = self._get_gliclass()
+        extra_evidence: List[str] = list(evidence)
+        has_semantic_trap = bool((intel_plan.reject_if or "").strip())
+        target_paths = list(intel_plan.target_paths or [])
+        fetched_target_urls: List[str] = []
+
+        # When Planner specifies target_paths (e.g. /careers, greenhouse.io, /shop, /products),
+        # proactively fetch up to 2 best target pages so GLiClass & AI Verifier inspect real proof.
+        if target_paths and subpage_fetcher is not None and html and url:
+            target_links = discover_high_value_internal_links(
+                html, url, max_links=2, target_paths=target_paths
+            )
+            target_chunks: List[str] = []
+            for link in target_links:
+                try:
+                    sub_html = subpage_fetcher(link)
+                    if sub_html:
+                        sub_txt = extract_hybrid_clean_text(sub_html, max_words=90)
+                        if sub_txt:
+                            fetched_target_urls.append(link)
+                            target_chunks.append(f"Page({link}): {sub_txt}")
+                except Exception:
+                    continue
+            if target_chunks:
+                home_short = " ".join((clean_text or "").split()[:55])
+                focused = " | ".join(target_chunks + ([f"Home: {home_short}"] if home_short else []))
+                focused_words = focused.split()
+                clean_text = " ".join(focused_words[:140])
+
         best_label, best_score = runner.score_labels(clean_text, intel_plan.niche_labels)
         kw_hit = _literal_niche_match(clean_text, intel_plan.niche_labels)
-        extra_evidence: List[str] = list(evidence)
 
-        # If score < 0.70 and no literal product hit yet, check up to 2 high-value internal links
-        # (/shop, /products, /menu, /services) so products listed on /shop aren't missed on homepage.
-        if best_score < 0.70 and not kw_hit and subpage_fetcher is not None and html and url:
+        # Fallback subpage check if target_paths wasn't set and homepage was weak
+        if not fetched_target_urls and best_score < 0.70 and not kw_hit and subpage_fetcher is not None and html and url:
             extra_links = discover_high_value_internal_links(html, url, max_links=2)
             extra_chunks: List[str] = []
             for link in extra_links:
@@ -310,47 +336,29 @@ class WebsiteIntelEngine:
                     if sub_html:
                         sub_txt = extract_hybrid_clean_text(sub_html, max_words=80)
                         if sub_txt:
-                            extra_chunks.append(sub_txt)
+                            fetched_target_urls.append(link)
+                            extra_chunks.append(f"Page({link}): {sub_txt}")
                 except Exception:
                     continue
             if extra_chunks:
-                enriched_text = " ".join([clean_text] + extra_chunks)
-                enriched_words = enriched_text.split()
-                if len(enriched_words) > 280:
-                    enriched_text = " ".join(enriched_words[:280])
-                clean_text = enriched_text
+                home_short = " ".join((clean_text or "").split()[:60])
+                enriched_words = " | ".join(extra_chunks + ([f"Home: {home_short}"] if home_short else [])).split()
+                clean_text = " ".join(enriched_words[:140])
                 best_label, best_score = runner.score_labels(clean_text, intel_plan.niche_labels)
                 kw_hit = _literal_niche_match(clean_text, intel_plan.niche_labels)
 
-        if kw_hit:
-            extra_evidence.append(f"keyword_match: {kw_hit}")
-            if best_score < 0.78:
-                best_label = kw_hit
-                best_score = max(best_score, 0.78)
+        if fetched_target_urls:
+            extra_evidence.append(f"checked_url: {fetched_target_urls[0]}")
 
-        if best_score >= 0.70:
-            matched_res = WebsiteIntelResult(
-                status="matched",
-                website_type=best_label or intel_plan.niche_labels[0],
-                website_type_confidence=best_score,
-                platform=platform,
-                signals=signals,
-                evidence=(extra_evidence + [f"gliclass: {best_label} ({best_score:.2f})"])[:10],
-                website_intel_checked_at=checked_at,
-                is_bonus=False,
-            )
-            lead.website_intel = matched_res.to_lead_dict()
-            set_cached_verdict(domain, query_hash, matched_res)
-            return "matched"
-
-        if best_score < 0.30:
+        # Layer-2 GLiClass 0-token negative gate: clearly irrelevant sites discarded immediately (0 LLM tokens!)
+        if best_score < 0.25 and not kw_hit:
             no_match_res = WebsiteIntelResult(
                 status="no_match",
                 website_type=best_label or "no_match",
                 website_type_confidence=best_score,
                 platform=platform,
                 signals=signals,
-                evidence=evidence,
+                evidence=extra_evidence,
                 website_intel_checked_at=checked_at,
                 is_bonus=False,
             )
@@ -358,7 +366,30 @@ class WebsiteIntelEngine:
             set_cached_verdict(domain, query_hash, no_match_res)
             return "discarded"
 
-        # 6. Still 0.30-0.69 -> escalate to Layer 3 non-blocking LLM batch queue
+        # If NO semantic false-positive trap (reject_if == ""), allow fast 0-token local match
+        if not has_semantic_trap:
+            if kw_hit:
+                extra_evidence.append(f"keyword_match: {kw_hit}")
+                if best_score < 0.78:
+                    best_label = kw_hit
+                    best_score = max(best_score, 0.78)
+            if best_score >= 0.78:
+                matched_res = WebsiteIntelResult(
+                    status="matched",
+                    website_type=best_label or intel_plan.niche_labels[0],
+                    website_type_confidence=best_score,
+                    platform=platform,
+                    signals=signals,
+                    evidence=(extra_evidence + [f"gliclass: {best_label} ({best_score:.2f})"])[:10],
+                    website_intel_checked_at=checked_at,
+                    is_bonus=False,
+                )
+                lead.website_intel = matched_res.to_lead_dict()
+                set_cached_verdict(domain, query_hash, matched_res)
+                return "matched"
+
+        # Layer 3: Nuanced / trap-prone condition (reject_if set) OR uncertain GLiClass (0.25-0.77)
+        # -> send compact ~120-word snippet to batched 10-key Free LLM Verifier
         if self._batch_queue is not None:
             self._batch_queue.enqueue(
                 Layer3PendingJobItem(
@@ -367,7 +398,7 @@ class WebsiteIntelEngine:
                     query_hash=query_hash,
                     platform=platform,
                     signals=signals,
-                    evidence=evidence,
+                    evidence=extra_evidence,
                     clean_text=clean_text,
                     intel_plan=intel_plan,
                 )
@@ -380,7 +411,7 @@ class WebsiteIntelEngine:
             website_type_confidence=best_score,
             platform=platform,
             signals=signals,
-            evidence=evidence,
+            evidence=extra_evidence,
             website_intel_checked_at=checked_at,
             is_bonus=True,
         )

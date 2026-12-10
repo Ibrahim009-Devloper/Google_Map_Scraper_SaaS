@@ -46,7 +46,7 @@ def _is_within_ttl(checked_at_str: Optional[str], ttl_days: int = 30) -> bool:
         return False
 
 
-CACHE_SCHEMA_VERSION = 2
+CACHE_SCHEMA_VERSION = 3
 
 
 def compute_query_hash(intel_plan: WebsiteIntelligencePlan) -> str:
@@ -55,6 +55,9 @@ def compute_query_hash(intel_plan: WebsiteIntelligencePlan) -> str:
         "schema_version": CACHE_SCHEMA_VERSION,
         "signals_required": dict(sorted((intel_plan.signals_required or {}).items())),
         "niche_labels": sorted(lbl.strip().lower() for lbl in (intel_plan.niche_labels or []) if lbl and lbl.strip()),
+        "target_paths": sorted(p.strip().lower() for p in (intel_plan.target_paths or []) if p and p.strip()),
+        "proof_criteria": (intel_plan.proof_criteria or "").strip().lower(),
+        "reject_if": (intel_plan.reject_if or "").strip().lower(),
         "is_complex_logic": bool(intel_plan.is_complex_logic),
         "raw_condition": (intel_plan.raw_condition or "").strip().lower() if intel_plan.is_complex_logic else "",
     }

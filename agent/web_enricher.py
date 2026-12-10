@@ -93,6 +93,10 @@ JUNK_USERNAMES = {
     "mailer-daemon", "postmaster", "hostmaster", "webmaster",
     "abuse", "security", "security-alert", "security.alerts", "alerts", "alert",
     "infosecurity", "infosecurity.alerts", "spam", "daemon", "root",
+    # Non-outreach corporate compliance, press, investor, and privacy inboxes
+    "esg", "pr", "press", "media", "privacy", "dpo", "legal", "gdpr",
+    "compliance", "investor", "investors", "ir", "accessibility",
+    "ethics", "whistleblower", "dataprivacy", "dataprotection",
 }
 
 # Strict blacklist for social handles/URLs (builder, agency, and share dialogs)

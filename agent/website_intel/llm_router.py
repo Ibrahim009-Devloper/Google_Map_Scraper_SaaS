@@ -62,14 +62,15 @@ _OPENAI_COMPAT_URLS = {
     "openrouter": "https://openrouter.ai/api/v1/chat/completions",
 }
 
-_SYSTEM_PROMPT = """You are a strict B2B website qualification classifier.
-You will receive a user qualification rule and a JSON list of websites (each with id, domain, platform, key signals, and ~150 words of clean text).
-Return ONLY a valid JSON array (no markdown fences, no commentary) with one object per website:
-[{"id": "<site_id>", "match": true|false|null, "website_type": "<short category or 'uncertain'>", "confidence": 0.0-1.0, "evidence": "<concise proof from text/signals>"}]
+_SYSTEM_PROMPT = """You are a strict B2B lead verifier.
+Input: proof_criteria, reject_if, and a JSON list of websites (id, domain, signals, compact ~110-word snippet).
+Output ONLY a JSON array (no markdown):
+[{"id":"<id>","match":true|false|null,"website_type":"<short label or uncertain>","confidence":0.0-1.0,"evidence":"<page URL + concrete proof>"}]
 Rules:
-- Be honest: if evidence is weak or ambiguous, set "match": null and "confidence" < 0.70.
-- Never guess true without clear evidence in signals or clean_text.
-- Every input id must appear in the output array."""
+- If reject_if applies (e.g. agency offering service instead of hiring, or no open positions), MUST set "match": false.
+- Set "match": true ONLY when concrete proof matching proof_criteria appears in text/signals (confidence >= 0.75).
+- If evidence is weak or ambiguous, set "match": null and confidence < 0.70. Never fabricate proof.
+- Include every input id."""
 
 
 def _default_providers() -> List[Dict[str, str]]:
@@ -182,23 +183,26 @@ class FreeLLMRouter:
     def _build_user_prompt(self, items: List[BatchSiteInput], intel_plan: WebsiteIntelligencePlan) -> str:
         compact_sites = []
         for it in items:
-            true_sigs = [k for k, v in (it.signals or {}).items() if v is True][:12]
+            true_sigs = [k for k, v in (it.signals or {}).items() if v is True][:8]
             compact_sites.append(
                 {
                     "id": it.site_id,
                     "domain": it.domain,
-                    "platform": it.platform,
-                    "active_signals": true_sigs,
-                    "text": (it.clean_text or "")[:1100],
+                    "signals": true_sigs,
+                    "text": (it.clean_text or "")[:750],
                 }
             )
-        payload = {
+        payload: Dict[str, Any] = {
             "rule": intel_plan.raw_condition or ", ".join(intel_plan.niche_labels),
-            "signals_required": intel_plan.signals_required,
-            "niche_labels": intel_plan.niche_labels,
             "sites": compact_sites,
         }
-        return json.dumps(payload, ensure_ascii=False)
+        if intel_plan.proof_criteria:
+            payload["proof_criteria"] = intel_plan.proof_criteria
+        if intel_plan.reject_if:
+            payload["reject_if"] = intel_plan.reject_if
+        if intel_plan.signals_required:
+            payload["signals_required"] = intel_plan.signals_required
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
     def _call_provider(self, client: httpx.Client, provider: Dict[str, str], user_prompt: str) -> Optional[str]:
         name = provider["name"].lower()

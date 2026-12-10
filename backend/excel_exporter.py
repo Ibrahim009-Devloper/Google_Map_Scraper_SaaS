@@ -140,6 +140,14 @@ def generate_leads_excel(
 
     include_intel = any(bool(getattr(l, "website_intel", None)) for l in leads)
     if include_intel:
+        def _wi_sort_key(l: LeadItem):
+            wi = l.website_intel if isinstance(getattr(l, "website_intel", None), dict) else {}
+            st = str(wi.get("status") or "").lower()
+            rank = 0 if st == "matched" else (1 if st == "uncertain" else 2)
+            conf = float(wi.get("website_type_confidence") or 0.0)
+            return (rank, -conf)
+        leads = sorted(leads, key=_wi_sort_key)
+    if include_intel:
         def _wi(l: LeadItem) -> dict:
             return l.website_intel if isinstance(getattr(l, "website_intel", None), dict) else {}
 

@@ -62,6 +62,22 @@ class WebsiteIntelligencePlan(BaseModel):
         default="",
         description="Natural-language summary of the user's website qualification criteria",
     )
+    target_paths: List[str] = Field(
+        default_factory=list,
+        description="Planner-chosen URL path/domain keywords to inspect on each website (e.g. ['careers', 'jobs', 'greenhouse.io'] or ['shop', 'products'])",
+    )
+    proof_criteria: str = Field(
+        default="",
+        description="Concise 1-sentence strict proof rule for the AI Verifier",
+    )
+    reject_if: str = Field(
+        default="",
+        description="Concise 1-sentence false-positive trap to reject (e.g. outsourcing agency offering service instead of hiring)",
+    )
+    verifiable_on_website: bool = Field(
+        default=True,
+        description="False if the user's requested condition cannot be verified from public websites (e.g. private revenue or owner age)",
+    )
 
 
 class ActionPlan(BaseModel):

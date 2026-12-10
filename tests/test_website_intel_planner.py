@@ -173,3 +173,70 @@ def test_hiring_intent_enables_website_enrichment_and_plain_english_steps():
     # Must stay plain English — no internal technical jargon
     for jargon in ("gliclass", "curl_cffi", "selectolax", "json", "sse", "enrichment.enabled"):
         assert jargon not in joined
+
+
+def test_universal_target_paths_reject_if_routes_to_verifier_and_blocks_junk_corp_emails(tmp_path, monkeypatch):
+    from backend import temp_store
+    from agent.schemas import LeadItem
+    from agent.web_enricher import is_valid_email
+    from agent.website_intel.engine import WebsiteIntelEngine
+    from agent.website_intel.gliclass_runner import discover_high_value_internal_links
+
+    monkeypatch.setattr(temp_store, "TEMP_DB_PATH", tmp_path / "univ_verifier.db")
+    temp_store.init_db_sync()
+
+    plan = create_offline_fallback_plan(
+        "Looking for software company in London, UK. who are looking for software engineers",
+        skip_geocode=True,
+    )
+    wi = plan.website_intelligence
+    assert wi.target_paths and "greenhouse.io" in wi.target_paths
+    assert wi.proof_criteria
+    assert wi.reject_if
+
+    # Dynamic target link discovery finds external ATS (greenhouse.io) + internal /careers
+    home_html = (
+        "<html><body><h1>Acme Software</h1>"
+        "<a href='/careers'>Careers</a>"
+        "<a href='https://boards.greenhouse.io/acmesoftware'>Open Roles</a>"
+        "<p>We build cloud software and provide software engineers.</p></body></html>"
+    )
+    found_links = discover_high_value_internal_links(
+        home_html, "https://acme.example.com", max_links=2, target_paths=wi.target_paths
+    )
+    assert any("boards.greenhouse.io/acmesoftware" in u for u in found_links)
+
+    # With reject_if set, outsourcing agency must NOT auto-match via GLiClass; it routes to Layer-3 Verifier
+    queued = []
+
+    class DummyQueue:
+        def enqueue(self, item):
+            queued.append(item)
+
+    class HighScoreRunner:
+        def score_labels(self, text, labels):
+            return (labels[0], 0.91)
+
+    engine = WebsiteIntelEngine(gliclass_runner=HighScoreRunner(), batch_queue=DummyQueue())
+    lead = LeadItem(
+        place_id="agency_1",
+        name="GoodCore Outsourcing",
+        website_status="Has Own Website",
+        website_url="https://goodcore.example.com",
+    )
+    outcome = engine.evaluate_lead(
+        lead,
+        home_html,
+        {},
+        wi,
+        subpage_fetcher=lambda u: "<html><body><h2>No open positions right now</h2></body></html>",
+    )
+    assert outcome == "queued_layer3"
+    assert len(queued) == 1
+    assert "boards.greenhouse.io/acmesoftware" in queued[0].clean_text
+
+    # Non-outreach corporate emails rejected
+    assert is_valid_email("esg@blackberry.com") is False
+    assert is_valid_email("pr@sprinklr.com") is False
+    assert is_valid_email("privacy@acme.com") is False
+    assert is_valid_email("careers@acme.com") is True

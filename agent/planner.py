@@ -61,6 +61,10 @@ RULES:
    - When "website_intelligence.enabled" is true:
      - "signals_required": map ONLY from these allowed boolean keys: has_cart, has_checkout, has_online_order, has_delivery_partner, has_pricing_page, has_booking, has_contact_form, has_quote_form, has_live_chat, has_newsletter, has_phone, has_email, has_social_links, has_ssl, has_privacy_policy, has_ga4, has_gtm, has_meta_pixel, has_google_ads, has_tiktok_pixel, has_schema_org, has_blog, has_careers, has_reviews_widget, has_recent_copyright.
      - "niche_labels": concise product/service/hiring labels to verify on websites (e.g. ["avocados"], ["software engineer hiring"]). Leave [] if purely signal-based.
+     - "target_paths": list of 3-8 URL path or ATS/store domain keywords where the proof lives on a website (e.g. for hiring: ["careers", "jobs", "hiring", "join-us", "greenhouse.io", "lever.co", "workable.com", "ashbyhq.com"]; for products/food/medicine: ["shop", "products", "store", "menu", "catalog"]; for pricing: ["pricing", "plans"]).
+     - "proof_criteria": 1 concise sentence stating what concrete evidence MUST appear on the website/target page to qualify.
+     - "reject_if": 1 concise sentence stating the main false-positive trap to REJECT (e.g. for hiring: "Reject outsourcing/staffing agencies that only provide engineers as a service, or careers pages with no active matching job opening"). Leave "" if there is no semantic trap.
+     - "verifiable_on_website": set false ONLY if the user asks for private off-website data that cannot be verified on public websites (e.g. private revenue, owner age, personal credit score). Otherwise true.
      - "is_complex_logic": true ONLY if the condition uses compound OR / exception / multi-clause logic that simple AND signals + labels cannot express.
      - "raw_condition": concise natural-language summary of what to verify on each website.
 6. RATING & REVIEWS FILTERS:
@@ -112,6 +116,10 @@ Output JSON Schema:
     "enabled": boolean,
     "signals_required": { "signal_key": boolean },
     "niche_labels": [string, ...],
+    "target_paths": [string, ...],
+    "proof_criteria": string,
+    "reject_if": string,
+    "verifiable_on_website": boolean,
     "is_complex_logic": boolean,
     "raw_condition": string
   }
@@ -336,12 +344,30 @@ def compile_website_intelligence_plan(user_prompt: str) -> WebsiteIntelligencePl
         raw_cond_parts.append(f"{k}={'yes' if v else 'no'}")
     raw_cond_parts.extend(niche_labels)
 
+    target_paths: List[str] = []
+    proof_criteria = ""
+    reject_if = ""
+    if signals_required.get("has_careers") is True:
+        target_paths = [
+            "careers", "jobs", "hiring", "join-us", "work-with-us", "open-positions",
+            "greenhouse.io", "lever.co", "workable.com", "ashbyhq.com", "bamboohr.com", "teamtailor.com",
+        ]
+        role_hint = ", ".join(niche_labels) if niche_labels else "open roles"
+        proof_criteria = f"Website or careers/ATS page must show an active job opening for {role_hint}."
+        reject_if = "Reject outsourcing/staffing agencies that only provide talent as a service, or pages with no active matching job opening."
+    elif niche_labels:
+        target_paths = ["shop", "products", "store", "menu", "services", "catalog"]
+        proof_criteria = f"Website or target page must show clear evidence of offering/selling {', '.join(niche_labels)}."
+
     return WebsiteIntelligencePlan(
         enabled=enabled,
         signals_required=signals_required,
         niche_labels=niche_labels,
         is_complex_logic=is_complex_logic,
         raw_condition=", ".join(raw_cond_parts) if enabled else "",
+        target_paths=target_paths,
+        proof_criteria=proof_criteria,
+        reject_if=reject_if,
     )
 
 
@@ -1411,6 +1437,12 @@ def apply_deterministic_safeguards(plan: ActionPlan, user_prompt: str) -> Action
         )
         if not plan.website_intelligence.raw_condition:
             plan.website_intelligence.raw_condition = det.website_intelligence.raw_condition
+        if not plan.website_intelligence.target_paths and det.website_intelligence.target_paths:
+            plan.website_intelligence.target_paths = list(det.website_intelligence.target_paths)
+        if not plan.website_intelligence.proof_criteria and det.website_intelligence.proof_criteria:
+            plan.website_intelligence.proof_criteria = det.website_intelligence.proof_criteria
+        if not plan.website_intelligence.reject_if and det.website_intelligence.reject_if:
+            plan.website_intelligence.reject_if = det.website_intelligence.reject_if
     plan.website_intelligence.signals_required = sanitized_sigs
     if plan.filters.website_requirement == "no_website":
         plan.website_intelligence = WebsiteIntelligencePlan()

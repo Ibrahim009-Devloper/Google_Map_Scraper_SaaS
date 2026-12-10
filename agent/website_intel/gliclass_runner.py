@@ -142,11 +142,12 @@ def discover_high_value_internal_links(
     html: str,
     base_url: str,
     max_links: int = 2,
+    target_paths: Optional[List[str]] = None,
 ) -> List[str]:
     """
-    Discovers up to `max_links` safe, same-root-domain internal HTML subpages
-    (/shop, /products, /menu, /services, /order) for Layer-2 uncertainty retry.
-    Rejects private/loopback IPs (SSRF), off-domain URLs, and binary assets (.pdf, images).
+    Discovers up to `max_links` safe HTML subpages (or explicitly allowed external
+    ATS/store domains listed in `target_paths`, e.g. greenhouse.io, lever.co).
+    Rejects private/loopback IPs (SSRF) and binary assets (.pdf, images).
     """
     if not html or not base_url or not is_safe_public_url(base_url):
         return []
@@ -157,6 +158,10 @@ def discover_high_value_internal_links(
 
     parsed_base = urlparse(base_url)
     normalized_base = f"{parsed_base.scheme}://{parsed_base.netloc}{parsed_base.path.rstrip('/') or '/'}"
+
+    norm_targets = [str(t or "").strip().lower().strip("/") for t in (target_paths or []) if str(t or "").strip()]
+    allowed_ext_domains = {t for t in norm_targets if "." in t}
+    path_tokens = [t for t in norm_targets if "." not in t]
 
     tree = HTMLParser(html)
     scored: Dict[str, int] = {}
@@ -170,8 +175,15 @@ def discover_high_value_internal_links(
             if not is_safe_public_url(resolved_str):
                 continue
             parsed = urlparse(resolved_str)
-            if extract_domain(resolved_str) != base_domain:
+            link_domain = extract_domain(resolved_str)
+            is_same_domain = (link_domain == base_domain)
+            is_allowed_ext = any(
+                link_domain == ext or link_domain.endswith("." + ext)
+                for ext in allowed_ext_domains
+            )
+            if not is_same_domain and not is_allowed_ext:
                 continue
+
             path = parsed.path or "/"
             if _BINARY_EXT_RE.search(path):
                 continue
@@ -182,9 +194,20 @@ def discover_high_value_internal_links(
             label = " ".join((node.text(separator=" ", strip=True) or "").split())
             haystack = f"{re.sub(r'[-_/]+', ' ', path)} {label}".lower()
             best_prio = 0
-            for pat, prio in _HIGH_VALUE_SUBPAGE_PRIORITIES:
-                if pat.search(haystack) and prio > best_prio:
-                    best_prio = prio
+
+            # Planner-specified target_paths get top priority (150 for external ATS/store, 120 for path/label match)
+            if is_allowed_ext:
+                best_prio = 150
+            elif path_tokens:
+                for tok in path_tokens:
+                    if tok in haystack:
+                        best_prio = max(best_prio, 120)
+
+            if best_prio == 0 and is_same_domain:
+                for pat, prio in _HIGH_VALUE_SUBPAGE_PRIORITIES:
+                    if pat.search(haystack) and prio > best_prio:
+                        best_prio = prio
+
             if best_prio > 0 and best_prio > scored.get(canonical, 0):
                 scored[canonical] = best_prio
         except Exception:

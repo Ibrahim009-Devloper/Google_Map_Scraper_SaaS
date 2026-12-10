@@ -1309,6 +1309,13 @@ async def download_scraped_leads(
     include_enrichment = is_job_enrichment or has_data_enrichment
     should_include_seo = bool(include_seo) or bool(job and job.get("audit_seo")) or any(bool(l.seo_report) for l in leads)
     should_include_intel = any(bool(getattr(l, "website_intel", None)) for l in leads)
+    if should_include_intel:
+        def _wi_dl_sort(l: LeadItem):
+            wi = l.website_intel if isinstance(getattr(l, "website_intel", None), dict) else {}
+            st = str(wi.get("status") or "").lower()
+            rank = 0 if st == "matched" else (1 if st == "uncertain" else 2)
+            return (rank, -float(wi.get("website_type_confidence") or 0.0))
+        leads = sorted(leads, key=_wi_dl_sort)
 
     if format == "xlsx":
         # generate_leads_excel natively builds the 3-sheet executive workbook
