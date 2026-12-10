@@ -124,7 +124,7 @@ _COPYRIGHT_RE = re.compile(
 
 def _add_evidence(evidence: List[str], item: str, limit: int = 10) -> None:
     if item and item not in evidence and len(evidence) < limit:
-        evidence.append(item[:120])
+        evidence.append(item[:240])
 
 
 def _extract_schema_types(tree: HTMLParser) -> List[str]:

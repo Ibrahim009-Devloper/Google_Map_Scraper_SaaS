@@ -97,6 +97,7 @@ JUNK_USERNAMES = {
     "esg", "pr", "press", "media", "privacy", "dpo", "legal", "gdpr",
     "compliance", "investor", "investors", "ir", "accessibility",
     "ethics", "whistleblower", "dataprivacy", "dataprotection",
+    "officer", "grievance", "nodal",
 }
 
 # Strict blacklist for social handles/URLs (builder, agency, and share dialogs)

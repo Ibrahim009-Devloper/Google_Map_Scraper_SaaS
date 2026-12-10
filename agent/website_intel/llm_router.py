@@ -63,14 +63,15 @@ _OPENAI_COMPAT_URLS = {
 }
 
 _SYSTEM_PROMPT = """You are a strict B2B lead verifier.
-Input: proof_criteria, reject_if, and a JSON list of websites (id, domain, signals, compact ~110-word snippet).
+Input: proof_criteria, reject_if, and a JSON list of websites (id, domain, signals, compact snippet).
 Output ONLY a JSON array (no markdown):
-[{"id":"<id>","match":true|false|null,"website_type":"<short label or uncertain>","confidence":0.0-1.0,"evidence":"<page URL + concrete proof>"}]
+[{"id":"<id>","match":true|false|null,"website_type":"<short label or uncertain>","confidence":0.0-1.0,"evidence":"<page URL + concise complete proof in <=22 words>"}]
 Rules:
+- Treat close domain synonyms and sub-specialties as valid matches (e.g. Software Developer, Backend/Frontend/Full Stack/C++/.NET/Python/Java Developer match Software Engineer).
 - If reject_if applies (e.g. agency offering service instead of hiring, or no open positions), MUST set "match": false.
 - Set "match": true ONLY when concrete proof matching proof_criteria appears in text/signals (confidence >= 0.75).
 - If evidence is weak or ambiguous, set "match": null and confidence < 0.70. Never fabricate proof.
-- Include every input id."""
+- Keep evidence concise (<=22 words, complete sentence, never cut mid-word). Include every input id."""
 
 
 def _default_providers() -> List[Dict[str, str]]:
@@ -189,7 +190,7 @@ class FreeLLMRouter:
                     "id": it.site_id,
                     "domain": it.domain,
                     "signals": true_sigs,
-                    "text": (it.clean_text or "")[:750],
+                    "text": (it.clean_text or "")[:950],
                 }
             )
         payload: Dict[str, Any] = {
@@ -315,7 +316,11 @@ class FreeLLMRouter:
             conf = _parse_confidence(row.get("confidence"))
             match_val = row.get("match")
             wtype = str(row.get("website_type") or "uncertain").strip() or "uncertain"
-            ev = str(row.get("evidence") or "").strip()[:140]
+            ev_raw = str(row.get("evidence") or "").strip()
+            if len(ev_raw) > 260:
+                ev = ev_raw[:257].rsplit(" ", 1)[0].rstrip(".,;:") + "..."
+            else:
+                ev = ev_raw
 
             if match_val is True:
                 if conf >= 0.70:

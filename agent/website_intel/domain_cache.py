@@ -46,7 +46,7 @@ def _is_within_ttl(checked_at_str: Optional[str], ttl_days: int = 30) -> bool:
         return False
 
 
-CACHE_SCHEMA_VERSION = 3
+CACHE_SCHEMA_VERSION = 4
 
 
 def compute_query_hash(intel_plan: WebsiteIntelligencePlan) -> str:

@@ -301,13 +301,17 @@ class WebsiteIntelEngine:
         fetched_target_urls: List[str] = []
 
         # When Planner specifies target_paths (e.g. /careers, greenhouse.io, /shop, /products),
-        # proactively fetch up to 2 best target pages so GLiClass & AI Verifier inspect real proof.
+        # proactively fetch up to 2 best target pages (plus 1-hop ATS/open-roles link if found inside)
+        # so GLiClass & AI Verifier inspect real listings.
         if target_paths and subpage_fetcher is not None and html and url:
             target_links = discover_high_value_internal_links(
                 html, url, max_links=2, target_paths=target_paths
             )
             target_chunks: List[str] = []
+            visited_targets: set[str] = set()
+            hop_candidates: List[str] = []
             for link in target_links:
+                visited_targets.add(link)
                 try:
                     sub_html = subpage_fetcher(link)
                     if sub_html:
@@ -315,13 +319,33 @@ class WebsiteIntelEngine:
                         if sub_txt:
                             fetched_target_urls.append(link)
                             target_chunks.append(f"Page({link}): {sub_txt}")
+                        # Check 1-hop deeper links inside target page (e.g. ATS board or /open-positions)
+                        if not hop_candidates:
+                            deeper = discover_high_value_internal_links(
+                                sub_html, link, max_links=2, target_paths=target_paths
+                            )
+                            for d_link in deeper:
+                                if d_link not in visited_targets:
+                                    hop_candidates.append(d_link)
                 except Exception:
                     continue
+            # Follow at most 1 deeper hop (e.g. /careers -> boards.greenhouse.io/... or /open-positions)
+            if hop_candidates:
+                hop_url = hop_candidates[0]
+                try:
+                    hop_html = subpage_fetcher(hop_url)
+                    if hop_html:
+                        hop_txt = extract_hybrid_clean_text(hop_html, max_words=90)
+                        if hop_txt:
+                            fetched_target_urls.insert(0, hop_url)
+                            target_chunks.insert(0, f"Page({hop_url}): {hop_txt}")
+                except Exception:
+                    pass
             if target_chunks:
-                home_short = " ".join((clean_text or "").split()[:55])
-                focused = " | ".join(target_chunks + ([f"Home: {home_short}"] if home_short else []))
+                home_short = " ".join((clean_text or "").split()[:45])
+                focused = " | ".join(target_chunks[:2] + ([f"Home: {home_short}"] if home_short else []))
                 focused_words = focused.split()
-                clean_text = " ".join(focused_words[:140])
+                clean_text = " ".join(focused_words[:155])
 
         best_label, best_score = runner.score_labels(clean_text, intel_plan.niche_labels)
         kw_hit = _literal_niche_match(clean_text, intel_plan.niche_labels)
