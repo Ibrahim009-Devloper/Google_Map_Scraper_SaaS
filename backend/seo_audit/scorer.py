@@ -44,12 +44,31 @@ def calculate_seo_health_and_pitch(
     active_noindex = False
     server_error = False
 
+    _legacy_aliases = {"website_speed", "canonical_robots", "contact_maps_embed"}
+    _open_seo_penalties = {
+        "broken_internal_links": 8,
+        "mixed_content": 6,
+        "redirect_chains": 4,
+        "duplicate_titles": 4,
+        "duplicate_metas": 3,
+        "duplicate_content": 4,
+        "security_headers": 2,
+        "missing_contact_form": 2,
+        "missing_analytics": 0,
+        "js_rendered_spa": 0,
+    }
+
     for check_key, issue in issues.items():
-        if issue.audit_status == "Unverified":
+        if check_key in _legacy_aliases or issue.audit_status == "Unverified":
             continue
 
         verified_checks_count += 1
-        base_penalty = SEO_CHECK_PENALTIES.get(check_key, 8)
+        if check_key in SEO_CHECK_PENALTIES:
+            base_penalty = SEO_CHECK_PENALTIES[check_key]
+        elif check_key in _open_seo_penalties:
+            base_penalty = _open_seo_penalties[check_key]
+        else:
+            base_penalty = 4
 
         if issue.audit_status == "Fail":
             penalties_incurred += base_penalty

@@ -61,6 +61,18 @@ function parseRouteFromHash(): {
   return { route: 'landing', authMode: 'login' };
 }
 
+const EMPTY_READY_JOB: ScrapeJobSummary = {
+  id: 'ready_empty',
+  prompt: '',
+  locationLabel: 'No active search yet — enter a prompt above',
+  totalLeads: 0,
+  noWebsiteCount: 0,
+  emailsFoundCount: 0,
+  accuracyPercent: 0,
+  createdAt: 'Ready',
+  leads: [],
+};
+
 export default function App() {
   const initialParsed = parseRouteFromHash();
 
@@ -89,8 +101,9 @@ export default function App() {
     return 2450;
   });
 
-  const [jobHistory, setJobHistory] = useState<ScrapeJobSummary[]>([INITIAL_JOB]);
-  const [currentJobId, setCurrentJobId] = useState<string>(INITIAL_JOB.id);
+  const initialJobSeed = session ? EMPTY_READY_JOB : INITIAL_JOB;
+  const [jobHistory, setJobHistory] = useState<ScrapeJobSummary[]>([initialJobSeed]);
+  const [currentJobId, setCurrentJobId] = useState<string>(initialJobSeed.id);
   // Tracks the job the dashboard is currently streaming, so sidebar / stop / live
   // leads all resolve to the right job even before it lands in jobHistory.
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
@@ -228,6 +241,18 @@ export default function App() {
       // ignore offline quota check
     }
     try {
+      const aRes = await apiFetch('/api/scrape/active');
+      if (aRes.ok) {
+        const aData = await aRes.json();
+        if (aData?.job?.job_id) {
+          setActiveJobId(String(aData.job.job_id));
+          setActiveJobPrompt(String(aData.job.prompt || ''));
+        }
+      }
+    } catch {
+      // ignore offline active job check
+    }
+    try {
       const hRes = await apiFetch('/api/scrape/history');
       if (hRes.ok) {
         const hData = await hRes.json();
@@ -240,7 +265,7 @@ export default function App() {
             totalLeads: Number(j.leads_count || 0),
             noWebsiteCount: 0,
             emailsFoundCount: 0,
-            accuracyPercent: 95,
+            accuracyPercent: 0,
             createdAt: j.created_at
               ? new Date(j.created_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
               : 'Recent',
@@ -254,14 +279,14 @@ export default function App() {
                 ? { ...m, leads: old.leads, totalLeads: old.totalLeads, noWebsiteCount: old.noWebsiteCount, emailsFoundCount: old.emailsFoundCount }
                 : m;
             });
-            // The demo job must not sit above real runs in the "My Jobs" list.
-            return [...merged, INITIAL_JOB];
+            return merged;
           });
-          // Once real runs exist the dashboard must stop showing the design preview:
-          // select the newest saved job and hydrate its leads (table, filters, exports).
+          // Once real runs exist, select the newest saved job and hydrate its leads.
           const newest = mapped[0];
           if (newest && newest.id !== INITIAL_JOB.id) {
-            setCurrentJobId((prev) => (prev === INITIAL_JOB.id ? newest.id : prev));
+            setCurrentJobId((prev) =>
+              prev === INITIAL_JOB.id || prev === EMPTY_READY_JOB.id ? newest.id : prev
+            );
             void hydrateJobLeads(newest.id);
           }
         }

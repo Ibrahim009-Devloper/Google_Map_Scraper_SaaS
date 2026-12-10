@@ -46,9 +46,13 @@ def _is_within_ttl(checked_at_str: Optional[str], ttl_days: int = 30) -> bool:
         return False
 
 
+CACHE_SCHEMA_VERSION = 2
+
+
 def compute_query_hash(intel_plan: WebsiteIntelligencePlan) -> str:
     """Computes a stable SHA-256 hash representing the exact qualification criteria."""
     payload = {
+        "schema_version": CACHE_SCHEMA_VERSION,
         "signals_required": dict(sorted((intel_plan.signals_required or {}).items())),
         "niche_labels": sorted(lbl.strip().lower() for lbl in (intel_plan.niche_labels or []) if lbl and lbl.strip()),
         "is_complex_logic": bool(intel_plan.is_complex_logic),
@@ -59,7 +63,7 @@ def compute_query_hash(intel_plan: WebsiteIntelligencePlan) -> str:
 
 
 def get_cached_domain_layer1(domain: str, ttl_days: int = 30) -> Optional[Dict[str, Any]]:
-    """Returns cached Layer-1 extraction dict if present and younger than ttl_days."""
+    """Returns cached Layer-1 extraction dict if present, current schema version, and younger than ttl_days."""
     norm = normalize_cache_domain(domain)
     if not norm:
         return None
@@ -73,10 +77,13 @@ def get_cached_domain_layer1(domain: str, ttl_days: int = 30) -> Optional[Dict[s
                 ).fetchone()
         if not row or not _is_within_ttl(row["checked_at"], ttl_days=ttl_days):
             return None
+        signals = json.loads(row["signals_json"] or "{}")
+        if not isinstance(signals, dict) or signals.get("_cache_v") != CACHE_SCHEMA_VERSION:
+            return None
         return {
             "domain": norm,
             "platform": row["platform"] or "Custom",
-            "signals": json.loads(row["signals_json"] or "{}"),
+            "signals": {k: v for k, v in signals.items() if k != "_cache_v"},
             "evidence": json.loads(row["evidence_json"] or "[]"),
             "clean_text": row["clean_text"] or "",
             "checked_at": row["checked_at"],
@@ -98,6 +105,8 @@ def set_cached_domain_layer1(
     if not norm:
         return
     ts = checked_at or datetime.datetime.now(datetime.timezone.utc).isoformat()
+    stamped_signals = dict(signals or {})
+    stamped_signals["_cache_v"] = CACHE_SCHEMA_VERSION
     try:
         with temp_store._sync_db_lock:
             with temp_store.get_sync_connection() as conn:
@@ -110,7 +119,7 @@ def set_cached_domain_layer1(
                     (
                         norm,
                         platform or "Custom",
-                        json.dumps(signals or {}, ensure_ascii=False),
+                        json.dumps(stamped_signals, ensure_ascii=False),
                         json.dumps(evidence or [], ensure_ascii=False),
                         clean_text or "",
                         ts,

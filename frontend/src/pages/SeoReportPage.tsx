@@ -123,6 +123,13 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
       });
       const data = await readJson<Record<string, any>>(res, 'Failed to load PageSpeed metrics');
       if (!res.ok) throw new Error(extractApiError(data, 'Failed to load PageSpeed metrics.'));
+      if (
+        String(data.status || '').toLowerCase() === 'unavailable' ||
+        (data.mobile_score == null && data.mobile == null && data.desktop_score == null && data.desktop == null)
+      ) {
+        onToast(data.details || 'Google PageSpeed Insights is temporarily unavailable.');
+        return null;
+      }
       const mapped: PageSpeedMetrics = {
         mobile: Number(data.mobile_score ?? data.mobile ?? 0),
         desktop: Number(data.desktop_score ?? data.desktop ?? 0),
@@ -154,6 +161,13 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
       });
       const data = await readJson<Record<string, any>>(res, 'Failed to load PageRank');
       if (!res.ok) throw new Error(extractApiError(data, 'Failed to load PageRank.'));
+      if (
+        String(data.status || data.source || '').toLowerCase() === 'unavailable' &&
+        data.page_rank_decimal == null
+      ) {
+        onToast(data.details || 'Open PageRank is temporarily unavailable.');
+        return null;
+      }
       const mapped: PageRankMetrics = {
         score: data.score || (data.page_rank_decimal != null ? `${data.page_rank_decimal}/10` : 'N/A'),
         globalRank: data.globalRank || (data.rank ? `#${data.rank}` : 'N/A'),

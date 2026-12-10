@@ -110,7 +110,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
   const effectiveLimit =
     leadLimitSelect === 'custom'
-      ? Math.min(1000, Math.max(10, Number(customLimit) || 100))
+      ? Math.min(1000, Math.max(1, Math.floor(Number(customLimit))))
       : Number(leadLimitSelect);
 
   const hasWebsiteIntel = useMemo(
@@ -164,14 +164,28 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     });
   }, [currentJob.leads, filterMode, searchQuery]);
 
+  const displayedTotalLeads =
+    currentJob.leads.length > 0 ? currentJob.leads.length : currentJob.totalLeads;
+  const displayedNoWebCount =
+    currentJob.leads.length > 0
+      ? currentJob.leads.filter((l) => l.noWebsite).length
+      : currentJob.noWebsiteCount;
+  const displayedEmailCount =
+    currentJob.leads.length > 0
+      ? currentJob.leads.filter((l) => Boolean(l.email)).length
+      : currentJob.emailsFoundCount;
   const noWebPercent =
-    currentJob.totalLeads > 0
-      ? Math.min(100, Math.round((currentJob.noWebsiteCount / currentJob.totalLeads) * 100))
-      : 31;
+    displayedTotalLeads > 0
+      ? Math.min(100, Math.round((displayedNoWebCount / displayedTotalLeads) * 100))
+      : 0;
   const emailPercent =
-    currentJob.totalLeads > 0
-      ? Math.min(100, Math.round((currentJob.emailsFoundCount / currentJob.totalLeads) * 100))
-      : 51;
+    displayedTotalLeads > 0
+      ? Math.min(100, Math.round((displayedEmailCount / displayedTotalLeads) * 100))
+      : 0;
+  const hasWebsitePercent =
+    displayedTotalLeads > 0
+      ? Math.max(0, 100 - noWebPercent)
+      : 0;
 
   useEffect(() => {
     return () => {
@@ -208,10 +222,31 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   };
 
   const handleStartScraping = async () => {
-    const query = promptInput.trim() || 'Plumbers in East London with no website';
-    if (!promptInput.trim()) {
-      setPromptInput(query);
+    const query = promptInput.trim();
+    if (!query) {
+      setScrapeError('Please enter a search prompt first.');
+      onToast('Please enter a search prompt first.');
+      return;
     }
+
+    if (leadLimitSelect === 'custom') {
+      const parsedCustom = Number(customLimit);
+      if (!customLimit.trim() || !Number.isFinite(parsedCustom) || parsedCustom < 1 || parsedCustom > 1000) {
+        setScrapeError('Custom lead limit must be between 1 and 1000.');
+        onToast('Custom lead limit must be between 1 and 1000.');
+        return;
+      }
+    }
+
+    // If the user explicitly wrote a count in the prompt (e.g. "5 dentists in Dallas, TX")
+    // and did NOT pick a Custom limit, let the backend AI Planner honor the prompt's count.
+    const promptHasExplicitCount = /^\s*\d+\b|\b\d+\s+(?:leads?|results?|businesses?)\b/i.test(query);
+    const payloadTargetLeads =
+      leadLimitSelect === 'custom'
+        ? effectiveLimit
+        : promptHasExplicitCount
+        ? undefined
+        : effectiveLimit;
 
     if (eventSourceRef.current) {
       eventSourceRef.current.close();
@@ -227,7 +262,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         method: 'POST',
         body: JSON.stringify({
           prompt: query,
-          target_leads: effectiveLimit,
+          ...(payloadTargetLeads !== undefined ? { target_leads: payloadTargetLeads } : {}),
         }),
       });
 
@@ -519,7 +554,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   <input
                     id="custom-lead-limit"
                     type="number"
-                    min={10}
+                    min={1}
                     max={1000}
                     value={customLimit}
                     onChange={(e) => setCustomLimit(e.target.value)}
@@ -537,7 +572,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                {isScraping && activeJobId && (
+                {activeJobId && (
                   <button
                     type="button"
                     disabled={isStopping}
@@ -571,15 +606,27 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               <div
                 role="status"
                 aria-live="polite"
-                className="mx-1 mb-1 px-3.5 py-2.5 rounded-card-sm bg-accent-blue-bg border border-brand-blue/25 flex items-center gap-2.5 harvest-status-box"
+                className="mx-1 mb-1 px-3.5 py-2.5 rounded-card-sm bg-accent-blue-bg border border-brand-blue/25 flex items-center justify-between gap-2.5 harvest-status-box"
               >
-                <span className="relative flex w-2.5 h-2.5 shrink-0" aria-hidden="true">
-                  <span className="absolute inline-flex w-full h-full rounded-full bg-brand-blue opacity-60 animate-ping" />
-                  <span className="relative inline-flex w-2.5 h-2.5 rounded-full bg-brand-blue" />
-                </span>
-                <span className="font-mono text-label-xs font-bold text-brand-blue tracking-wide truncate">
-                  {liveStatusText}
-                </span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="relative flex w-2.5 h-2.5 shrink-0" aria-hidden="true">
+                    <span className="absolute inline-flex w-full h-full rounded-full bg-brand-blue opacity-60 animate-ping" />
+                    <span className="relative inline-flex w-2.5 h-2.5 rounded-full bg-brand-blue" />
+                  </span>
+                  <span className="font-mono text-label-xs font-bold text-brand-blue tracking-wide truncate">
+                    {liveStatusText}
+                  </span>
+                </div>
+                {activeJobId && (
+                  <button
+                    type="button"
+                    disabled={isStopping}
+                    onClick={handleStopScraping}
+                    className="px-3 py-1 rounded-full border border-accent-red bg-accent-red-bg text-accent-red font-body text-label-xs font-semibold cursor-pointer hover:opacity-90 disabled:opacity-60 shrink-0"
+                  >
+                    {isStopping ? 'Stopping...' : 'Stop Job'}
+                  </button>
+                )}
               </div>
             )}
             </div>
@@ -652,17 +699,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col justify-between gap-3">
               <span className="font-body text-body-sm text-muted">Total Leads Found</span>
               <span className="font-mono text-stat text-ink tabular-nums">
-                {currentJob.totalLeads.toLocaleString()}
+                {displayedTotalLeads.toLocaleString()}
               </span>
               <div className="w-full h-1.5 rounded-full bg-page overflow-hidden">
-                <div className="h-full brand-gradient" style={{ width: '100%' }} />
+                <div className="h-full brand-gradient" style={{ width: displayedTotalLeads > 0 ? '100%' : '0%' }} />
               </div>
             </article>
 
             <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col justify-between gap-3">
               <span className="font-body text-body-sm text-muted">No Website — Ready to Pitch</span>
               <span className="font-mono text-stat text-accent-amber tabular-nums">
-                {currentJob.noWebsiteCount.toLocaleString()}
+                {displayedNoWebCount.toLocaleString()}
               </span>
               <div className="w-full h-1.5 rounded-full bg-page overflow-hidden">
                 <div className="h-full bg-accent-amber" style={{ width: `${noWebPercent}%` }} />
@@ -672,7 +719,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col justify-between gap-3">
               <span className="font-body text-body-sm text-muted">Emails Found</span>
               <span className="font-mono text-stat text-accent-green tabular-nums">
-                {currentJob.emailsFoundCount.toLocaleString()}
+                {displayedEmailCount.toLocaleString()}
               </span>
               <div className="w-full h-1.5 rounded-full bg-page overflow-hidden">
                 <div className="h-full bg-accent-green" style={{ width: `${emailPercent}%` }} />
@@ -680,14 +727,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </article>
 
             <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col justify-between gap-3">
-              <span className="font-body text-body-sm text-muted">No Website Accuracy</span>
+              <span className="font-body text-body-sm text-muted">Has Website Share</span>
               <span className="font-mono text-stat text-accent-blue tabular-nums">
-                {currentJob.accuracyPercent}%
+                {displayedTotalLeads > 0 ? `${hasWebsitePercent}%` : '—'}
               </span>
               <div className="w-full h-1.5 rounded-full bg-page overflow-hidden">
                 <div
                   className="h-full brand-gradient"
-                  style={{ width: `${currentJob.accuracyPercent}%` }}
+                  style={{ width: `${hasWebsitePercent}%` }}
                 />
               </div>
             </article>
@@ -775,6 +822,38 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 className="px-4 py-2 rounded-sm brand-gradient-btn text-card font-body text-body-sm font-semibold cursor-pointer whitespace-nowrap"
               >
                 Download All CSV
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!isPreviewData && currentJob.id !== 'ready_empty') {
+                    const res = await apiFetch(`/api/scrape/download/${currentJob.id}?format=json`);
+                    if (res.ok) {
+                      const blob = await res.blob();
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `leads_${currentJob.id}.json`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      onToast(`Exported ${displayedTotalLeads} leads to JSON`);
+                      return;
+                    }
+                  }
+                  const blob = new Blob([JSON.stringify(currentJob.leads, null, 2)], {
+                    type: 'application/json',
+                  });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'leadpulse-leads.json';
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  onToast(`Exported ${currentJob.leads.length} leads to JSON`);
+                }}
+                className="px-3.5 py-2 rounded-sm bg-card border border-hairline text-ink font-body text-body-sm font-semibold hover:border-brand-blue cursor-pointer whitespace-nowrap"
+              >
+                Download JSON
               </button>
             </div>
           </div>
