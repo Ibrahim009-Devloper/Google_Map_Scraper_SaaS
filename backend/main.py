@@ -1121,7 +1121,7 @@ async def stream_scraping_events(
                 "job_id": job_id,
                 "status": current_status,
                 "current_area": current_job["current_area"],
-                "leads_count": max(int(current_job.get("leads_count") or 0), len(all_job_leads)),
+                "leads_count": len(all_job_leads) if is_terminal_event else max(int(current_job.get("leads_count") or 0), len(all_job_leads)),
                 "target_leads": current_job.get("target_leads", 100),
                 "started_at": current_job.get("started_at"),
                 "duration_seconds": current_job.get("duration_seconds", 0.0),
@@ -1132,8 +1132,7 @@ async def stream_scraping_events(
                 if len(all_job_leads) == 0 and current_status != "failed":
                     data["message"] = "0 leads found matching your search criteria. Try broadening your location, category, or filters."
                 try:
-                    if len(all_job_leads) <= 300:
-                        data["final_leads"] = [l.model_dump() for l in all_job_leads]
+                    data["final_leads"] = [l.model_dump() for l in all_job_leads]
                 except Exception:
                     pass
 
@@ -1255,9 +1254,15 @@ async def stop_scraping_job(
     }
 
 
+_CLEAN_INTL_PHONE_RE = re.compile(r"^\+\d[\d\s().-]+$")
+
+
 def _csv_safe(value):
-    """Fix #8: neutralize CSV/Excel formula injection (=, +, -, @, Tab, CR prefixes)."""
+    """Fix #8 / N11: neutralize CSV/Excel formula injection (=, +, -, @, Tab, CR prefixes),
+    while leaving clean international phone numbers unprefixed."""
     if isinstance(value, str) and value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        if value[0] == "+" and _CLEAN_INTL_PHONE_RE.match(value):
+            return value
         return "'" + value
     return value
 

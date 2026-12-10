@@ -52,6 +52,7 @@ from backend.temp_store import (
     add_job_log_sync,
     save_temp_leads_batch_sync,
     delete_temp_lead_sync,
+    get_temp_leads_sync,
     increment_anonymous_quota_sync,
     get_anonymous_quota_sync,
 )
@@ -298,13 +299,19 @@ def export_leads_to_json(leads: List[LeadItem], filepath: str) -> None:
         f.write("]\n")
 
 
+_CLEAN_INTL_PHONE_RE = re.compile(r"^\+\d[\d\s().-]+$")
+
+
 def _csv_safe(value: Any) -> Any:
     """
-    Fix #8: neutralize CSV/Excel formula injection. If a cell begins with
+    Fix #8 / N11: neutralize CSV/Excel formula injection. If a cell begins with
     =, +, -, @, Tab or CR, Excel/Sheets may evaluate it as a formula. Prefix
-    such values with a single quote so they are treated as plain text.
+    such values with a single quote so they are treated as plain text, while
+    leaving clean international phone numbers (+1 (713) 555-1234) unprefixed.
     """
     if isinstance(value, str) and value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        if value[0] == "+" and _CLEAN_INTL_PHONE_RE.match(value):
+            return value
         return "'" + value
     return value
 
@@ -701,6 +708,9 @@ def _run_pipeline_impl(
                         flush=True,
                     )
                     if job_id and existing_lead.place_id != cleaned_lead.place_id:
+                        pending_db_leads[:] = [
+                            l for l in pending_db_leads if l.place_id != existing_lead.place_id
+                        ]
                         try:
                             delete_temp_lead_sync(job_id, existing_lead.place_id)
                         except Exception:
@@ -1157,11 +1167,32 @@ def _run_pipeline_impl(
             bonus_list = [l for l in filtered_leads if _is_bonus_lead(l)][:bonus_cap]
             filtered_leads = matched_list + bonus_list
         elif len(filtered_leads) > plan.target_leads:
+            dropped_leads = filtered_leads[plan.target_leads:]
             filtered_leads = filtered_leads[:plan.target_leads]
+            if job_id:
+                dropped_ids = {d.place_id for d in dropped_leads}
+                pending_db_leads[:] = [l for l in pending_db_leads if l.place_id not in dropped_ids]
+                for d in dropped_leads:
+                    try:
+                        delete_temp_lead_sync(job_id, d.place_id)
+                    except Exception:
+                        pass
 
     # Flush any remaining leads from the buffer to SQLite
     if job_id:
         flush_pending_db_leads()
+
+    # Reconcile temp_leads so a job with website_intelligence OFF never retains > target_leads
+    # or stale replaced duplicates in temp_store.
+    if job_id and not intel_enabled:
+        keep_ids = {l.place_id for l in filtered_leads}
+        try:
+            stored_leads = get_temp_leads_sync(job_id)
+            for s_lead in stored_leads:
+                if s_lead.place_id not in keep_ids:
+                    delete_temp_lead_sync(job_id, s_lead.place_id)
+        except Exception:
+            pass
 
     # Update final state in temp_store
     if job_id:

@@ -112,6 +112,7 @@ BLACKLISTED_EMAIL_DOMAINS = {
     "resdiary.com", "designmynight.com", "sevenrooms.com", "calendly.com", "fresha.com",
     "mindbodyonline.com", "dentistlocator.co.uk", "mapquest.com", "hotfitness.net",
     "foursquare.com", "tripadvisor.com", "zomato.com", "grubhub.com", "seamless.com",
+    "dentistnearme.uk", "dentistnearme.co.uk", "findadentist.com", "dentalguide.co.uk",
 }
 
 TECHNICAL_LOCAL_KEYWORDS = re.compile(
@@ -224,6 +225,7 @@ DIRECTORY_DOMAINS = {
     "checkatrade.com", "trustatrader.com", "mybuilder.com", "ratedpeople.com",
     "mapquest.com", "hotfitness.net", "foursquare.com", "tripadvisor.com",
     "zomato.com", "grubhub.com", "seamless.com", "doordash.com", "just-eat.co.uk",
+    "dentistnearme.uk", "dentistnearme.co.uk", "findadentist.com", "dentalguide.co.uk",
 }
 
 # Subpage directory listing path patterns on corporate / manufacturer domains

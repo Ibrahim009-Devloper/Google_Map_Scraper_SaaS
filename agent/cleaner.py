@@ -47,11 +47,75 @@ JUNK_EMAIL_EXTENSIONS = (
 )
 
 
+_LEGAL_DOT_SUFFIX_RE = re.compile(
+    r'(?:\b(?:inc|ltd|co|llc|corp|plc|llp|pllc|lp|pc|pa|jr|sr|bros|assoc|assn|intl|mfg)\.|'
+    r'\b[a-z]\.(?:[a-z]\.)+)$',
+    re.IGNORECASE,
+)
+
+
+def _strip_matching_outer_wrappers(text: str) -> str:
+    """Strips surrounding quotes or brackets only when they wrap the entire string."""
+    quote_pairs = [('"', '"'), ("'", "'"), ("“", "”"), ("‘", "’")]
+    bracket_pairs = [("(", ")"), ("[", "]"), ("{", "}")]
+
+    changed = True
+    while changed and len(text) >= 2:
+        changed = False
+        for left, right in quote_pairs:
+            if text.startswith(left) and text.endswith(right):
+                text = text[1:-1].strip()
+                changed = True
+                break
+        if changed:
+            continue
+        for left, right in bracket_pairs:
+            if text.startswith(left) and text.endswith(right):
+                depth = 0
+                wraps_whole = True
+                for idx, ch in enumerate(text):
+                    if ch == left:
+                        depth += 1
+                    elif ch == right:
+                        depth -= 1
+                        if depth == 0 and idx < len(text) - 1:
+                            wraps_whole = False
+                            break
+                if wraps_whole and depth == 0:
+                    text = text[1:-1].strip()
+                    changed = True
+                    break
+    return text
+
+
+def _balance_trailing_brackets(text: str) -> str:
+    """Fixes unclosed trailing parentheses/brackets and strips stray unmatched closers."""
+    for left, right in (("(", ")"), ("[", "]")):
+        if text.endswith(left):
+            text = text[:-1].rstrip()
+        open_count = text.count(left)
+        close_count = text.count(right)
+        if open_count > close_count:
+            last_open = text.rfind(left)
+            last_close = text.rfind(right)
+            if last_open > last_close:
+                inner = text[last_open + 1 :].strip()
+                if inner:
+                    text = text + right
+                else:
+                    text = text[:last_open].rstrip()
+        elif close_count > open_count and text.endswith(right):
+            while text.count(right) > text.count(left) and text.endswith(right):
+                text = text[:-1].rstrip()
+    return text
+
+
 def clean_business_name(raw_name: Optional[str]) -> str:
     """
     Cleans business name:
     - Removes leading index numbering (e.g. '1. Sultan's Dine' -> 'Sultan's Dine')
-    - Removes trailing noise, bullet points, emoji clutter
+    - Unwraps matching outer quotes/brackets without breaking trailing parentheticals
+    - Fixes unclosed trailing parentheses/brackets and strips stray trailing periods
     - Converts ALL-CAPS names to elegant Title Case while preserving acronyms (e.g. 'ABC Bank')
     """
     if not raw_name:
@@ -62,11 +126,22 @@ def clean_business_name(raw_name: Optional[str]) -> str:
     # Remove leading numbering like "1. ", "01. ", "#1 "
     name = re.sub(r'^(?:#?\d+[\.\-\)]\s*)+', '', name).strip()
 
-    # Remove strange surrounding quotes or brackets
-    name = re.sub(r'^[\'"“‘\(\[\{]+|[\'"”’\)\]\}]+$', '', name).strip()
-
     # Collapse multiple spaces and tabs
     name = re.sub(r'\s+', ' ', name).strip()
+
+    # Remove matching surrounding quotes or brackets wrapping the entire string
+    name = _strip_matching_outer_wrappers(name)
+
+    # Strip stray trailing periods that are not legal suffixes (Inc., Ltd., Co., LLC., Corp., PLC.)
+    if name.endswith(".") and not _LEGAL_DOT_SUFFIX_RE.search(name):
+        name = re.sub(r'\.+$', '', name).strip()
+
+    # Fix unclosed trailing parentheses/brackets (e.g. "Cha Cha Matcha (DUMBO" -> "Cha Cha Matcha (DUMBO)")
+    name = _balance_trailing_brackets(name)
+
+    # Re-check stray trailing period if unwrapping/closing exposed one
+    if name.endswith(".") and not _LEGAL_DOT_SUFFIX_RE.search(name):
+        name = re.sub(r'\.+$', '', name).strip()
 
     # If the name is in ALL CAPS (and longer than 4 chars), convert to Title Case
     # but keep common acronyms capitalized (e.g. LTD, LLC, BD, AI, B2B)

@@ -1,8 +1,11 @@
 import { LeadItem, SeoReportData } from '../types';
 
+const CLEAN_INTL_PHONE_RE = /^\+\d[\d\s().-]+$/;
+
 function csvSafeCell(value: string): string {
   const s = String(value ?? '');
-  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  const isCleanPhone = CLEAN_INTL_PHONE_RE.test(s);
+  const safe = !isCleanPhone && /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
   const clean = safe.replace(/"/g, '""');
   return /[",\n]/.test(clean) ? `"${clean}"` : clean;
 }

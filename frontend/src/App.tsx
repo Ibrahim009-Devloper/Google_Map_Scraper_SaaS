@@ -61,6 +61,8 @@ function parseRouteFromHash(): {
   return { route: 'landing', authMode: 'login' };
 }
 
+const SELECTED_JOB_STORAGE_KEY = 'leadpulse_selected_job_id';
+
 const EMPTY_READY_JOB: ScrapeJobSummary = {
   id: 'ready_empty',
   prompt: '',
@@ -72,6 +74,27 @@ const EMPTY_READY_JOB: ScrapeJobSummary = {
   createdAt: 'Ready',
   leads: [],
 };
+
+function readSavedJobId(): string | null {
+  try {
+    const saved = sessionStorage.getItem(SELECTED_JOB_STORAGE_KEY);
+    return saved && saved !== INITIAL_JOB.id && saved !== EMPTY_READY_JOB.id ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistSelectedJobId(jobId: string | null): void {
+  try {
+    if (jobId && jobId !== INITIAL_JOB.id && jobId !== EMPTY_READY_JOB.id) {
+      sessionStorage.setItem(SELECTED_JOB_STORAGE_KEY, jobId);
+    } else {
+      sessionStorage.removeItem(SELECTED_JOB_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export default function App() {
   const initialParsed = parseRouteFromHash();
@@ -182,7 +205,7 @@ export default function App() {
     []
   );
 
-  const realJobs = jobHistory.filter((j) => j.id !== INITIAL_JOB.id);
+  const realJobs = jobHistory.filter((j) => j.id !== INITIAL_JOB.id && j.id !== EMPTY_READY_JOB.id);
   const currentJob =
     jobHistory.find((j) => j.id === currentJobId) ||
     (activeJobId
@@ -201,6 +224,12 @@ export default function App() {
     realJobs[0] ||
     INITIAL_JOB;
   const isPreviewData = currentJob.id === INITIAL_JOB.id && realJobs.length === 0;
+
+  useEffect(() => {
+    if (currentJobId && currentJobId !== INITIAL_JOB.id && currentJobId !== EMPTY_READY_JOB.id) {
+      persistSelectedJobId(currentJobId);
+    }
+  }, [currentJobId]);
 
   const hydrateJobLeads = useCallback(async (jobId: string) => {
     if (!jobId || jobId === INITIAL_JOB.id) return;
@@ -235,6 +264,16 @@ export default function App() {
         const qData = await qRes.json();
         if (typeof qData.remaining === 'number') {
           setCredits(qData.remaining);
+          setSession((prev) => {
+            if (!prev) return prev;
+            const updated = { ...prev, credits: qData.remaining };
+            try {
+              localStorage.setItem('leadpulse_session', JSON.stringify(updated));
+            } catch {
+              // ignore
+            }
+            return updated;
+          });
         }
       }
     } catch {
@@ -281,13 +320,24 @@ export default function App() {
             });
             return merged;
           });
-          // Once real runs exist, select the newest saved job and hydrate its leads.
-          const newest = mapped[0];
-          if (newest && newest.id !== INITIAL_JOB.id) {
-            setCurrentJobId((prev) =>
-              prev === INITIAL_JOB.id || prev === EMPTY_READY_JOB.id ? newest.id : prev
-            );
-            void hydrateJobLeads(newest.id);
+          // Restore the last selected real job from sessionStorage if it exists in history,
+          // otherwise select the newest saved job and hydrate its leads.
+          const savedJobId = readSavedJobId();
+          const restored = savedJobId ? mapped.find((m) => m.id === savedJobId) : undefined;
+          const targetJob = restored || mapped[0];
+          if (targetJob && targetJob.id !== INITIAL_JOB.id) {
+            setCurrentJobId((prev) => {
+              if (
+                prev &&
+                prev !== INITIAL_JOB.id &&
+                prev !== EMPTY_READY_JOB.id &&
+                mapped.some((m) => m.id === prev)
+              ) {
+                return prev;
+              }
+              return targetJob.id;
+            });
+            void hydrateJobLeads(targetJob.id);
           }
         }
       }
@@ -317,6 +367,7 @@ export default function App() {
     setAuthToken(null);
     setSession(null);
     setCredits(25);
+    persistSelectedJobId(null);
     try {
       localStorage.removeItem('leadpulse_session');
     } catch {
@@ -328,8 +379,12 @@ export default function App() {
   };
 
   const handleJobCreated = (job: ScrapeJobSummary, creditsCost: number) => {
-    setJobHistory((prev) => [job, ...prev]);
+    setJobHistory((prev) => [
+      job,
+      ...prev.filter((j) => j.id !== job.id && j.id !== EMPTY_READY_JOB.id),
+    ]);
     setCurrentJobId(job.id);
+    persistSelectedJobId(job.id);
     setCredits((prev) => {
       const next = Math.max(0, prev - creditsCost);
       if (session) {
@@ -354,12 +409,23 @@ export default function App() {
     ]);
   };
 
-  const handleAppendLeads = (moreLeads: LeadItem[], jobId?: string) => {
+  const handleAppendLeads = useCallback((moreLeads: LeadItem[], jobId?: string) => {
     const targetId = jobId || activeJobId || currentJob.id;
     setJobHistory((prev) =>
       prev.map((job) => {
         if (job.id !== targetId) return job;
-        const leads = [...job.leads, ...moreLeads];
+        const indexById = new Map<string, number>();
+        const leads = [...job.leads];
+        leads.forEach((l, i) => indexById.set(l.id, i));
+        for (const incoming of moreLeads) {
+          const existingIdx = indexById.get(incoming.id);
+          if (existingIdx !== undefined) {
+            leads[existingIdx] = incoming;
+          } else {
+            indexById.set(incoming.id, leads.length);
+            leads.push(incoming);
+          }
+        }
         return {
           ...job,
           leads,
@@ -369,7 +435,28 @@ export default function App() {
         };
       })
     );
-  };
+  }, [activeJobId, currentJob.id]);
+
+  const handleReplaceLeads = useCallback((jobId: string, finalLeads: LeadItem[]) => {
+    const dedupedMap = new Map<string, LeadItem>();
+    for (const lead of finalLeads) {
+      dedupedMap.set(lead.id, lead);
+    }
+    const leads = Array.from(dedupedMap.values());
+    setJobHistory((prev) =>
+      prev.map((job) =>
+        job.id === jobId
+          ? {
+              ...job,
+              leads,
+              totalLeads: leads.length,
+              noWebsiteCount: leads.filter((l) => l.noWebsite).length,
+              emailsFoundCount: leads.filter((l) => Boolean(l.email)).length,
+            }
+          : job
+      )
+    );
+  }, []);
 
   const handleActiveJobChange = useCallback((jobId: string | null, prompt: string) => {
     setActiveJobId(jobId);
@@ -550,6 +637,7 @@ export default function App() {
           isPreviewData={isPreviewData}
           onSelectJob={async (jobId) => {
             setCurrentJobId(jobId);
+            persistSelectedJobId(jobId);
             const target = jobHistory.find((j) => j.id === jobId);
             if (target && target.leads.length === 0) {
               await hydrateJobLeads(jobId);
@@ -558,6 +646,9 @@ export default function App() {
           }}
           onJobCreated={handleJobCreated}
           onAppendLeads={handleAppendLeads}
+          onReplaceLeads={handleReplaceLeads}
+          onRefreshQuota={refreshQuotaAndHistory}
+          onHydrateJob={hydrateJobLeads}
           activeJobId={activeJobId}
           onActiveJobChange={handleActiveJobChange}
           onOpenLeadSeo={handleOpenLeadSeo}

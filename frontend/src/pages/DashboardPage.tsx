@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { WordmarkFooter } from '../components/WordmarkFooter';
 import { PaymentRequestModal, type UpgradePlan } from '../components/PaymentRequestModal';
-import { EXTRA_PREVIEW_LEADS } from '../data/defaultData';
+import { EXTRA_PREVIEW_LEADS, INITIAL_JOB } from '../data/defaultData';
 import { AppRoute, LeadItem, ScrapeJobSummary, UserSession } from '../types';
 import {
   apiFetch,
@@ -28,6 +28,9 @@ interface DashboardPageProps {
   onSelectJob: (jobId: string) => void;
   onJobCreated: (job: ScrapeJobSummary, creditsCost: number) => void;
   onAppendLeads: (leads: LeadItem[], jobId?: string) => void;
+  onReplaceLeads: (jobId: string, leads: LeadItem[]) => void;
+  onRefreshQuota: () => void | Promise<void>;
+  onHydrateJob: (jobId: string) => void | Promise<void>;
   /** Job currently streaming live leads, owned by App so the sidebar and stop button stay in sync. */
   activeJobId: string | null;
   onActiveJobChange: (jobId: string | null, prompt: string) => void;
@@ -56,6 +59,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   onSelectJob,
   onJobCreated,
   onAppendLeads,
+  onReplaceLeads,
+  onRefreshQuota,
+  onHydrateJob,
   activeJobId: activeLiveJobId,
   onActiveJobChange,
   onOpenLeadSeo,
@@ -68,6 +74,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
   const [isScraping, setIsScraping] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
+  const [pendingStartPrompt, setPendingStartPrompt] = useState<string | null>(null);
   // The streaming job lives in App so every component sees the same live job.
   const activeJobId = activeLiveJobId;
   const [liveStatusText, setLiveStatusText] = useState<string | null>(null);
@@ -164,16 +171,31 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     });
   }, [currentJob.leads, filterMode, searchQuery]);
 
-  const displayedTotalLeads =
-    currentJob.leads.length > 0 ? currentJob.leads.length : currentJob.totalLeads;
-  const displayedNoWebCount =
-    currentJob.leads.length > 0
-      ? currentJob.leads.filter((l) => l.noWebsite).length
-      : currentJob.noWebsiteCount;
-  const displayedEmailCount =
-    currentJob.leads.length > 0
-      ? currentJob.leads.filter((l) => Boolean(l.email)).length
-      : currentJob.emailsFoundCount;
+  const realJobHistory = useMemo(
+    () => jobHistory.filter((j) => j.id !== INITIAL_JOB.id && j.id !== 'ready_empty'),
+    [jobHistory]
+  );
+
+  const isResettingOverview = pendingStartPrompt !== null;
+  const overviewLocationLabel = isResettingOverview
+    ? pendingStartPrompt
+    : currentJob.locationLabel;
+
+  const displayedTotalLeads = isResettingOverview
+    ? 0
+    : currentJob.leads.length > 0
+    ? currentJob.leads.length
+    : currentJob.totalLeads;
+  const displayedNoWebCount = isResettingOverview
+    ? 0
+    : currentJob.leads.length > 0
+    ? currentJob.leads.filter((l) => l.noWebsite).length
+    : currentJob.noWebsiteCount;
+  const displayedEmailCount = isResettingOverview
+    ? 0
+    : currentJob.leads.length > 0
+    ? currentJob.leads.filter((l) => Boolean(l.email)).length
+    : currentJob.emailsFoundCount;
   const noWebPercent =
     displayedTotalLeads > 0
       ? Math.min(100, Math.round((displayedNoWebCount / displayedTotalLeads) * 100))
@@ -182,12 +204,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     displayedTotalLeads > 0
       ? Math.min(100, Math.round((displayedEmailCount / displayedTotalLeads) * 100))
       : 0;
-  const displayedReachableCount =
-    currentJob.leads.length > 0
-      ? currentJob.leads.filter(
-          (l) => !l.noWebsite && l.websiteStatusLabel !== 'Unreachable Website'
-        ).length
-      : Math.max(0, displayedTotalLeads - displayedNoWebCount);
+  const displayedReachableCount = isResettingOverview
+    ? 0
+    : currentJob.leads.length > 0
+    ? currentJob.leads.filter(
+        (l) => !l.noWebsite && l.websiteStatusLabel !== 'Unreachable Website'
+      ).length
+    : Math.max(0, displayedTotalLeads - displayedNoWebCount);
   const hasWebsitePercent =
     displayedTotalLeads > 0
       ? Math.min(100, Math.round((displayedReachableCount / displayedTotalLeads) * 100))
@@ -224,6 +247,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       onToast('Stopping scrape job...');
     } finally {
       setIsStopping(false);
+      void onRefreshQuota();
     }
   };
 
@@ -260,6 +284,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     }
 
     setScrapeError(null);
+    setPendingStartPrompt(query);
+    setFilterMode('all');
+    setSearchQuery('');
     setIsScraping(true);
     setLiveStatusText('Initializing scraper pipeline...');
 
@@ -292,8 +319,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         leads: [],
       };
       onJobCreated(initialLiveJob, 0);
-      setFilterMode('all');
-      setSearchQuery('');
+      setPendingStartPrompt(null);
 
       const fp = encodeURIComponent(getDeviceFingerprint());
       const tok = getAuthToken();
@@ -312,22 +338,35 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           if (msg.current_area) {
             setLiveStatusText(msg.current_area);
           }
-          if (Array.isArray(msg.new_leads) && msg.new_leads.length > 0) {
+          const hasFinalLeads = msg.done && Array.isArray(msg.final_leads);
+          if (!hasFinalLeads && Array.isArray(msg.new_leads) && msg.new_leads.length > 0) {
             const uiBatch = msg.new_leads.map((rawLead: Record<string, any>) =>
               mapBackendLeadToUi(rawLead, leadIndexCounter++)
             );
             onAppendLeads(uiBatch, jobId);
           }
           if (msg.done) {
+            if (hasFinalLeads) {
+              const finalUiLeads = msg.final_leads.map((rawLead: Record<string, any>, idx: number) =>
+                mapBackendLeadToUi(rawLead, idx)
+              );
+              onReplaceLeads(jobId, finalUiLeads);
+            } else if (Number(msg.leads_count || 0) > 0) {
+              void onHydrateJob(jobId);
+            }
             es.close();
             eventSourceRef.current = null;
             setIsScraping(false);
             onActiveJobChange(null, query);
             setLiveStatusText(null);
+            void onRefreshQuota();
             if (msg.message) {
               onToast(msg.message);
             } else {
-              onToast(`Harvested ${Number(msg.leads_count || 0).toLocaleString()} leads`);
+              const finalCount = hasFinalLeads
+                ? msg.final_leads.length
+                : Number(msg.leads_count || 0);
+              onToast(`Harvested ${finalCount.toLocaleString()} leads`);
             }
           }
         } catch {
@@ -345,6 +384,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to start scrape.';
+      setPendingStartPrompt(null);
       setScrapeError(msg);
       onToast(msg);
       setIsScraping(false);
@@ -663,7 +703,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 Overview
               </h2>
               <p className="font-body text-body-md text-muted">
-                Results from your latest search — {currentJob.locationLabel}
+                Results from your latest search — {overviewLocationLabel}
               </p>
             </div>
 
@@ -678,7 +718,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 </span>
                 Upgrade Plan
               </button>
-              {jobHistory.length > 1 && (
+              {realJobHistory.length >= 1 && (
                 <div className="flex items-center gap-2">
                   <label htmlFor="job-switcher" className="font-mono text-label-xs text-muted uppercase">
                     My Jobs:
@@ -689,7 +729,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   onChange={(e) => onSelectJob(e.target.value)}
                   className="px-3 py-1.5 rounded-sm bg-card border border-hairline font-body text-body-sm text-ink focus:border-brand-blue focus:outline-none cursor-pointer"
                 >
-                  {jobHistory.map((job) => (
+                  {realJobHistory.map((job) => (
                     <option key={job.id} value={job.id}>
                       {job.locationLabel} ({job.totalLeads.toLocaleString()}) · {job.createdAt}
                     </option>
@@ -1020,19 +1060,32 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         )}
                       </>
                     )}
-                    {item.noWebsite ? (
-                      <span className="px-2.5 py-0.5 rounded-full bg-accent-red-bg text-accent-red font-mono text-label-xs whitespace-nowrap">
-                        NO WEBSITE
-                      </span>
-                    ) : item.websiteStatusLabel === 'Unreachable Website' ? (
-                      <span className="px-2.5 py-0.5 rounded-full bg-page border border-hairline text-muted font-mono text-label-xs whitespace-nowrap">
-                        Unreachable Website
-                      </span>
-                    ) : (
-                      <span className="px-2.5 py-0.5 rounded-full bg-accent-green-bg text-accent-green font-mono text-label-xs whitespace-nowrap">
-                        Has website
-                      </span>
-                    )}
+                    {(() => {
+                      const isUnreachable = item.websiteStatusLabel === 'Unreachable Website';
+                      const isNoWebsite =
+                        item.noWebsite ||
+                        item.websiteStatusLabel === 'NO WEBSITE' ||
+                        (!isUnreachable && !item.websiteUrl?.trim());
+                      if (isNoWebsite) {
+                        return (
+                          <span className="px-2.5 py-0.5 rounded-full bg-accent-red-bg text-accent-red font-mono text-label-xs whitespace-nowrap">
+                            NO WEBSITE
+                          </span>
+                        );
+                      }
+                      if (isUnreachable) {
+                        return (
+                          <span className="px-2.5 py-0.5 rounded-full bg-page border border-hairline text-muted font-mono text-label-xs whitespace-nowrap">
+                            Unreachable Website
+                          </span>
+                        );
+                      }
+                      return (
+                        <span className="px-2.5 py-0.5 rounded-full bg-accent-green-bg text-accent-green font-mono text-label-xs whitespace-nowrap">
+                          Has website
+                        </span>
+                      );
+                    })()}
 
                     {item.report && (
                       <span className="px-2.5 py-0.5 rounded-full bg-accent-amber-bg text-accent-amber font-mono text-label-xs whitespace-nowrap">
