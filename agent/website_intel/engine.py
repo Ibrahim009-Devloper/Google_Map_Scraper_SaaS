@@ -134,7 +134,7 @@ class WebsiteIntelEngine:
         url = lead.website_url or ""
         domain = normalize_cache_domain(url)
 
-        # Unreachable / blocked website -> honest 'unknown' Bonus lead (never silently dropped)
+        # Unreachable / blocked website -> discard so only valid, verifiable leads are returned
         if html is None:
             unknown_res = WebsiteIntelResult(
                 status="unknown",
@@ -144,10 +144,10 @@ class WebsiteIntelEngine:
                 signals={},
                 evidence=["website unreachable or blocked"],
                 website_intel_checked_at=now_iso,
-                is_bonus=True,
+                is_bonus=False,
             )
             lead.website_intel = unknown_res.to_lead_dict()
-            return "bonus"
+            return "discarded"
 
         query_hash = compute_query_hash(intel_plan)
 
@@ -159,7 +159,7 @@ class WebsiteIntelEngine:
                 lead.cms_tech = cached_verdict.platform
             if cached_verdict.status == "matched":
                 return "matched"
-            if cached_verdict.status == "no_match":
+            if cached_verdict.status in ("no_match", "unknown"):
                 return "discarded"
             return "bonus"
 

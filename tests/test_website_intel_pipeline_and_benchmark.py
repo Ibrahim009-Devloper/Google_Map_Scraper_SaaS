@@ -59,7 +59,7 @@ def test_20_website_benchmark_accuracy_and_30_day_cache(tmp_path, monkeypatch):
         lead = LeadItem(place_id=url, name=url, website_status="Has Own Website", website_url=url)
         outcome = engine.evaluate_lead(lead, html, headers, plan)
         if html is None:
-            assert outcome == "bonus"
+            assert outcome == "discarded"
             assert lead.website_intel["status"] == "unknown"
             assert lead.website_intel["website_type"] == "unknown"
             down_unknown_count += 1
@@ -135,7 +135,8 @@ def test_pipeline_counts_only_matched_toward_target_and_keeps_bonus_leads_and_ex
     res = run_pipeline(plan, job_id="job_intel_test", session_owner="anon_test", is_authenticated=False, export_files=False)
     leads = res["leads"]
     ids = {l.place_id for l in leads}
-    assert ids == {"down1", "match1", "match2"}
+    # Unknown/unreachable sites (down1) are discarded so only valid matched leads are returned
+    assert ids == {"match1", "match2"}
     assert temp_store.get_anonymous_quota_sync("anon_test") == 2
 
     xlsx_bytes = generate_leads_excel(leads, include_enrichment=True)

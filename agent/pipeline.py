@@ -603,7 +603,7 @@ def _run_pipeline_impl(
         if not intel_enabled:
             return False
         wi = lead_obj.website_intel if isinstance(lead_obj.website_intel, dict) else {}
-        return wi.get("status") in ("uncertain", "unknown")
+        return wi.get("status") == "uncertain"
 
     def _target_progress_count() -> int:
         return matched_count if intel_enabled else len(filtered_leads)
@@ -638,10 +638,10 @@ def _run_pipeline_impl(
                 flush_pending_db_leads()
             return False
 
-        # Website Intelligence gate: only accept explicitly evaluated matched/uncertain/unknown leads
+        # Website Intelligence gate: only accept verified matched (and optional uncertain) leads; drop unknown/unreachable
         if intel_enabled:
             wi_dict = lead.website_intel if isinstance(lead.website_intel, dict) else {}
-            if wi_dict.get("status") not in ("matched", "uncertain", "unknown"):
+            if wi_dict.get("status") not in ("matched", "uncertain"):
                 return False
 
         # Professional formatting and cleaning pass on lead
