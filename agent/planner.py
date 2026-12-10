@@ -298,14 +298,15 @@ def compile_website_intelligence_plan(user_prompt: str) -> WebsiteIntelligencePl
         signals_required[sig_key] = not is_negated
 
     niche_labels: List[str] = []
-    # Match custom product/service phrases like "selling brass fittings", "offering vegan pizza", "প্লাম্বিংয়ের নাট-বল্টু বিক্রি করে"
+    # Match custom product/service phrases like "selling brass fittings", "offering vegan pizza", "প্লাম্বিংয়ের নাট-বল্টু বিক্রি করে", "avocado bikri kore"
     niche_patterns = [
-        r"\b(?:selling|that\s+sell|who\s+sell|offering|specializing\s+in|specialising\s+in|providing|supplying)\s+([a-zA-Z0-9\s&/\-]{3,60}?)(?=\s+(?:in|at|near|around|within|with|without|but|and\s+no)\b|[,.;]|$)",
-        r"([^\s,.;]+(?:\s+[^\s,.;]+){0,5})\s+(?:বিক্রি\s+করে|সাপ্লাই\s+করে|সার্ভিস\s+দেয়)",
+        r"\b(?:selling|that\s+sell|who\s+sell|sells|offering|that\s+offer|specializing\s+in|specialising\s+in|providing|supplying)\s+([a-zA-Z0-9\s&/\-]{3,60}?)(?=\s+(?:in|at|near|around|within|with|without|but|and\s+no|on\s+(?:their|its|the)?\s*websites?)\b|[,.;]|$)",
+        r"([^\s,.;]+(?:\s+[^\s,.;]+){0,5})\s+(?:বিক্রি\s+করে|সাপ্লাই\s+করে|সার্ভিস\s+দেয়|bikri\s+kore|sell\s+kore)",
     ]
     for npat in niche_patterns:
         for m in re.finditer(npat, raw, flags=re.I):
             cand = re.sub(r"\s+", " ", (m.group(1) or "").strip(" ,.;:-"))
+            cand = re.sub(r"\b(?:on\s+(?:their|its|the)?\s*websites?|website\s*e|ওয়েবসাইটে|ওয়েবসাইটে)\b", "", cand, flags=re.I).strip(" ,.;:-")
             if cand and len(cand) >= 3 and cand.lower() not in {x.lower() for x in niche_labels}:
                 # Skip generic contact/SEO words
                 if not re.fullmatch(r"(?:emails?|phones?|websites?|seo|seo\s+audit|social\s+links?)", cand, flags=re.I):

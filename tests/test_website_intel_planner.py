@@ -91,3 +91,61 @@ def test_scrape_start_preserves_planner_flags_when_ui_sends_no_toggles(monkeypat
     assert captured_plans[0].enrichment.enabled is True
     assert captured_plans[0].enrichment.audit_seo is True
     assert captured_plans[0].filters.must_have_email is True
+
+
+def test_quirky_avocado_and_banglish_prompts_and_shop_subpage_match(tmp_path, monkeypatch):
+    from backend import temp_store
+    from agent.schemas import LeadItem
+    from agent.website_intel.engine import WebsiteIntelEngine
+
+    monkeypatch.setattr(temp_store, "TEMP_DB_PATH", tmp_path / "intel_quirky.db")
+    temp_store.init_db_sync()
+
+    # 1. Banglish + English quirky niche prompts
+    p_en = create_offline_fallback_plan(
+        "Grocery stores in Los Angeles, CA selling avocados on their website",
+        skip_geocode=True,
+    )
+    assert p_en.website_intelligence.enabled is True
+    assert any("avocado" in lbl.lower() for lbl in p_en.website_intelligence.niche_labels)
+
+    p_bn = create_offline_fallback_plan(
+        "Fruit shops in Dhaka যারা website e avocado bikri kore",
+        skip_geocode=True,
+    )
+    assert p_bn.website_intelligence.enabled is True
+    assert any("avocado" in lbl.lower() for lbl in p_bn.website_intelligence.niche_labels)
+
+    # 2. Store with generic homepage but avocados on /shop subpage MUST match (not discard!)
+    class LowHomepageRunner:
+        def score_labels(self, text, labels):
+            if "avocado" in text.lower():
+                return (labels[0], 0.85)
+            return (labels[0], 0.12)
+
+    engine = WebsiteIntelEngine(gliclass_runner=LowHomepageRunner())
+    lead = LeadItem(
+        place_id="avo_1",
+        name="LA Fresh Market",
+        website_status="Has Own Website",
+        website_url="https://lafreshmarket.example.com",
+    )
+    home_html = (
+        "<html><head><title>LA Fresh Market</title></head>"
+        "<body><h1>Organic Produce</h1><a href='/shop'>Shop Now</a>"
+        "<p>Fresh fruits and vegetables delivered daily across Los Angeles.</p></body></html>"
+    )
+    shop_html = (
+        "<html><body><h1>Shop Produce</h1>"
+        "<p>Hass Avocados - $2.50 each, Organic Avocados box available.</p></body></html>"
+    )
+    outcome = engine.evaluate_lead(
+        lead,
+        home_html,
+        {},
+        p_en.website_intelligence,
+        subpage_fetcher=lambda u: shop_html if "/shop" in u else "",
+    )
+    assert outcome == "matched"
+    assert lead.website_intel["status"] == "matched"
+    assert any("avocado" in str(e).lower() for e in lead.website_intel["evidence"])

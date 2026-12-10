@@ -3,6 +3,7 @@ Master Website Intelligence Engine (Orchestrates 30-Day Cache -> Layer 1 -> Laye
 """
 
 import datetime
+import re
 from typing import Any, Callable, Dict, List, Literal, Optional
 
 from agent.schemas import LeadItem, WebsiteIntelligencePlan
@@ -279,18 +280,35 @@ class WebsiteIntelEngine:
                 lead.website_intel = uncertain_res.to_lead_dict()
                 return "bonus"
 
+        def _literal_niche_match(text_blob: str, labels: List[str]) -> Optional[str]:
+            if not text_blob or not labels:
+                return None
+            low_blob = text_blob.lower()
+            for lbl in labels:
+                tokens = [
+                    t.rstrip("s") if len(t) > 4 and t.endswith("s") else t
+                    for t in re.findall(r"[a-z0-9\u0980-\u09ff]{3,}", lbl.lower())
+                    if t not in {"online", "website", "store", "shop", "with", "and", "the", "for"}
+                ]
+                if tokens and all(re.search(rf"\b{re.escape(tok)}", low_blob) for tok in tokens):
+                    return lbl
+            return None
+
         runner = self._get_gliclass()
         best_label, best_score = runner.score_labels(clean_text, intel_plan.niche_labels)
+        kw_hit = _literal_niche_match(clean_text, intel_plan.niche_labels)
+        extra_evidence: List[str] = list(evidence)
 
-        # 0.30 <= score < 0.70 -> retry once with up to 2 high-value internal links (/shop, /products, /menu, /services)
-        if 0.30 <= best_score < 0.70 and subpage_fetcher is not None and html and url:
+        # If score < 0.70 and no literal product hit yet, check up to 2 high-value internal links
+        # (/shop, /products, /menu, /services) so products listed on /shop aren't missed on homepage.
+        if best_score < 0.70 and not kw_hit and subpage_fetcher is not None and html and url:
             extra_links = discover_high_value_internal_links(html, url, max_links=2)
             extra_chunks: List[str] = []
             for link in extra_links:
                 try:
                     sub_html = subpage_fetcher(link)
                     if sub_html:
-                        sub_txt = extract_hybrid_clean_text(sub_html, max_words=60)
+                        sub_txt = extract_hybrid_clean_text(sub_html, max_words=80)
                         if sub_txt:
                             extra_chunks.append(sub_txt)
                 except Exception:
@@ -302,6 +320,13 @@ class WebsiteIntelEngine:
                     enriched_text = " ".join(enriched_words[:280])
                 clean_text = enriched_text
                 best_label, best_score = runner.score_labels(clean_text, intel_plan.niche_labels)
+                kw_hit = _literal_niche_match(clean_text, intel_plan.niche_labels)
+
+        if kw_hit:
+            extra_evidence.append(f"keyword_match: {kw_hit}")
+            if best_score < 0.78:
+                best_label = kw_hit
+                best_score = max(best_score, 0.78)
 
         if best_score >= 0.70:
             matched_res = WebsiteIntelResult(
@@ -310,7 +335,7 @@ class WebsiteIntelEngine:
                 website_type_confidence=best_score,
                 platform=platform,
                 signals=signals,
-                evidence=(evidence + [f"gliclass: {best_label} ({best_score:.2f})"])[:10],
+                evidence=(extra_evidence + [f"gliclass: {best_label} ({best_score:.2f})"])[:10],
                 website_intel_checked_at=checked_at,
                 is_bonus=False,
             )
