@@ -15,7 +15,9 @@ from typing import Optional, List, Dict, Any, Tuple
 
 from config import (
     GEMINI_API_KEY,
+    GEMINI_API_KEYS,
     GROQ_API_KEY,
+    GROQ_API_KEYS,
     DEFAULT_LLM_PROVIDER,
     GEMINI_MODEL,
     GROQ_MODEL,
@@ -1464,27 +1466,41 @@ def generate_plan(
     plan: Optional[ActionPlan] = None
     used_ai = False
 
-    if chosen_provider == "gemini" and GEMINI_API_KEY:
-        try:
-            plan = plan_with_gemini(user_prompt, GEMINI_API_KEY)
-            used_ai = bool(plan)
-        except Exception as e:
-            print(f"[Warning] Gemini planning failed: {e}. Trying fallback...")
+    gemini_pool = list(GEMINI_API_KEYS) if GEMINI_API_KEYS else ([GEMINI_API_KEY] if GEMINI_API_KEY else [])
+    groq_pool = list(GROQ_API_KEYS) if GROQ_API_KEYS else ([GROQ_API_KEY] if GROQ_API_KEY else [])
 
-    if not plan and (chosen_provider == "groq" or GROQ_API_KEY):
-        if GROQ_API_KEY:
+    def _try_gemini_pool() -> Optional[ActionPlan]:
+        for idx, g_key in enumerate(gemini_pool, 1):
             try:
-                plan = plan_with_groq(user_prompt, GROQ_API_KEY)
-                used_ai = bool(plan)
+                res = plan_with_gemini(user_prompt, g_key)
+                if res:
+                    return res
             except Exception as e:
-                print(f"[Warning] Groq planning failed: {e}. Trying fallback...")
+                print(f"[Warning] Gemini key #{idx} planning failed: {e}. Trying next fallback...")
+        return None
 
-    if not plan and GEMINI_API_KEY and chosen_provider != "gemini":
-        try:
-            plan = plan_with_gemini(user_prompt, GEMINI_API_KEY)
+    def _try_groq_pool() -> Optional[ActionPlan]:
+        for idx, q_key in enumerate(groq_pool, 1):
+            try:
+                res = plan_with_groq(user_prompt, q_key)
+                if res:
+                    return res
+            except Exception as e:
+                print(f"[Warning] Groq key #{idx} planning failed: {e}. Trying next fallback...")
+        return None
+
+    if chosen_provider == "gemini" and gemini_pool:
+        plan = _try_gemini_pool()
+        used_ai = bool(plan)
+
+    if not plan and (chosen_provider == "groq" or groq_pool):
+        if groq_pool:
+            plan = _try_groq_pool()
             used_ai = bool(plan)
-        except Exception as e:
-            print(f"[Warning] Gemini planning failed: {e}...")
+
+    if not plan and gemini_pool and chosen_provider != "gemini":
+        plan = _try_gemini_pool()
+        used_ai = bool(plan)
 
     # If no API key or all providers failed, use intelligent fallback
     if not plan:

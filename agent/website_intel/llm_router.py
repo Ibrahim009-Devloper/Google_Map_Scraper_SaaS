@@ -20,8 +20,10 @@ from config import (
     CEREBRAS_API_KEY,
     CEREBRAS_MODEL,
     GEMINI_API_KEY,
+    GEMINI_API_KEYS,
     GEMINI_MODEL,
     GROQ_API_KEY,
+    GROQ_API_KEYS,
     GROQ_MODEL,
     OPENROUTER_API_KEY,
     OPENROUTER_MODEL,
@@ -72,14 +74,16 @@ Rules:
 
 def _default_providers() -> List[Dict[str, str]]:
     provs: List[Dict[str, str]] = []
-    if GEMINI_API_KEY:
-        provs.append({"name": "gemini", "api_key": GEMINI_API_KEY, "model": GEMINI_MODEL})
-    if GROQ_API_KEY:
-        provs.append({"name": "groq", "api_key": GROQ_API_KEY, "model": GROQ_MODEL})
+    gem_keys = list(GEMINI_API_KEYS) if GEMINI_API_KEYS else ([GEMINI_API_KEY] if GEMINI_API_KEY else [])
+    groq_keys = list(GROQ_API_KEYS) if GROQ_API_KEYS else ([GROQ_API_KEY] if GROQ_API_KEY else [])
+    for idx, k in enumerate(gem_keys, 1):
+        provs.append({"name": "gemini", "cooldown_key": f"gemini_{idx}", "api_key": k, "model": GEMINI_MODEL})
+    for idx, k in enumerate(groq_keys, 1):
+        provs.append({"name": "groq", "cooldown_key": f"groq_{idx}", "api_key": k, "model": GROQ_MODEL})
     if CEREBRAS_API_KEY:
-        provs.append({"name": "cerebras", "api_key": CEREBRAS_API_KEY, "model": CEREBRAS_MODEL})
+        provs.append({"name": "cerebras", "cooldown_key": "cerebras", "api_key": CEREBRAS_API_KEY, "model": CEREBRAS_MODEL})
     if OPENROUTER_API_KEY:
-        provs.append({"name": "openrouter", "api_key": OPENROUTER_API_KEY, "model": OPENROUTER_MODEL})
+        provs.append({"name": "openrouter", "cooldown_key": "openrouter", "api_key": OPENROUTER_API_KEY, "model": OPENROUTER_MODEL})
     return provs
 
 
@@ -166,7 +170,10 @@ class FreeLLMRouter:
             start = self._rr_index % n
             self._rr_index = (self._rr_index + 1) % n
             ordered = self._providers[start:] + self._providers[:start]
-            return [p for p in ordered if self._cooldown_until.get(p["name"], 0.0) <= now]
+            return [
+                p for p in ordered
+                if self._cooldown_until.get(p.get("cooldown_key") or p["name"], 0.0) <= now
+            ]
 
     def _mark_cooldown(self, provider_name: str) -> None:
         with self._lock:
@@ -195,6 +202,7 @@ class FreeLLMRouter:
 
     def _call_provider(self, client: httpx.Client, provider: Dict[str, str], user_prompt: str) -> Optional[str]:
         name = provider["name"].lower()
+        cd_key = provider.get("cooldown_key") or name
         api_key = provider.get("api_key", "")
         model = provider.get("model", "")
 
@@ -211,7 +219,7 @@ class FreeLLMRouter:
             }
             resp = client.post(url, headers=headers, json=body)
             if resp.status_code == 429 or resp.status_code >= 500 or resp.status_code != 200:
-                self._mark_cooldown(name)
+                self._mark_cooldown(cd_key)
                 return None
             data = resp.json()
             candidates = data.get("candidates")
@@ -242,7 +250,7 @@ class FreeLLMRouter:
         }
         resp = client.post(url, headers=headers, json=body)
         if resp.status_code == 429 or resp.status_code >= 500 or resp.status_code != 200:
-            self._mark_cooldown(name)
+            self._mark_cooldown(cd_key)
             return None
         data = resp.json()
         choices = data.get("choices")
@@ -284,8 +292,9 @@ class FreeLLMRouter:
                     if raw_reply:
                         break
                 except Exception as exc:
-                    logger.warning("FreeLLMRouter provider %s failed: %s", provider["name"], exc)
-                    self._mark_cooldown(provider["name"])
+                    cd_key = provider.get("cooldown_key") or provider["name"]
+                    logger.warning("FreeLLMRouter provider %s failed: %s", cd_key, exc)
+                    self._mark_cooldown(cd_key)
                     continue
 
         if not raw_reply:

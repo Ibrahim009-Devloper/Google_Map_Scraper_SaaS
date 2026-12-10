@@ -46,12 +46,28 @@ def clean_env_str(val: Optional[str]) -> str:
     return cleaned
 
 
-# LLM Configuration
-GEMINI_API_KEY = clean_env_str(os.getenv("GEMINI_API_KEY", ""))
-GROQ_API_KEY = clean_env_str(os.getenv("GROQ_API_KEY", ""))
+def _parse_api_key_list(*env_names: str) -> list[str]:
+    """Parses one or more env vars containing single or comma-separated API keys."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for name in env_names:
+        raw = os.getenv(name, "")
+        for part in str(raw).split(","):
+            cleaned = clean_env_str(part)
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                out.append(cleaned)
+    return out
+
+
+# LLM Configuration (supports comma-separated multi-key fallback lists)
+GEMINI_API_KEYS = _parse_api_key_list("GEMINI_API_KEYS", "GEMINI_API_KEY")
+GROQ_API_KEYS = _parse_api_key_list("GROQ_API_KEYS", "GROQ_API_KEY")
+GEMINI_API_KEY = GEMINI_API_KEYS[0] if GEMINI_API_KEYS else ""
+GROQ_API_KEY = GROQ_API_KEYS[0] if GROQ_API_KEYS else ""
 DEFAULT_LLM_PROVIDER = os.getenv("DEFAULT_LLM_PROVIDER", "gemini").lower().strip()
 
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 CEREBRAS_API_KEY = clean_env_str(os.getenv("CEREBRAS_API_KEY", ""))
 CEREBRAS_MODEL = os.getenv("CEREBRAS_MODEL", "llama3.1-8b")
