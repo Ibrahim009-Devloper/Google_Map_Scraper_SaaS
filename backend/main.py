@@ -1003,6 +1003,9 @@ async def start_scraping_job(
 
     asyncio.create_task(_run_scraper_task())
 
+    from agent.planner import build_plain_english_plan_steps
+    plan_steps = build_plain_english_plan_steps(action_plan)
+
     return {
         "status": "started",
         "job_id": job_id,
@@ -1013,6 +1016,7 @@ async def start_scraping_job(
         "sub_locations_count": len(action_plan.sub_locations),
         "target_leads": action_plan.target_leads,
         "enrichment_enabled": action_plan.enrichment.enabled,
+        "plan_steps": plan_steps,
     }
 
 

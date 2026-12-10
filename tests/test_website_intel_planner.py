@@ -149,3 +149,27 @@ def test_quirky_avocado_and_banglish_prompts_and_shop_subpage_match(tmp_path, mo
     assert outcome == "matched"
     assert lead.website_intel["status"] == "matched"
     assert any("avocado" in str(e).lower() for e in lead.website_intel["evidence"])
+
+
+def test_hiring_intent_enables_website_enrichment_and_plain_english_steps():
+    from agent.planner import build_plain_english_plan_steps
+
+    plan = create_offline_fallback_plan(
+        "Looking for software company in London, UK. who are looking for software engineers",
+        skip_geocode=True,
+    )
+    assert plan.enrichment.enabled is True
+    assert plan.enrichment.extract_emails is True
+    assert plan.enrichment.extract_socials is True
+    assert plan.website_intelligence.enabled is True
+    assert plan.website_intelligence.signals_required.get("has_careers") is True
+    assert any("software engineer" in lbl.lower() for lbl in plan.website_intelligence.niche_labels)
+
+    steps = build_plain_english_plan_steps(plan)
+    assert 2 <= len(steps) <= 4
+    joined = " ".join(steps).lower()
+    assert "google maps" in joined
+    assert "website" in joined
+    # Must stay plain English — no internal technical jargon
+    for jargon in ("gliclass", "curl_cffi", "selectolax", "json", "sse", "enrichment.enabled"):
+        assert jargon not in joined

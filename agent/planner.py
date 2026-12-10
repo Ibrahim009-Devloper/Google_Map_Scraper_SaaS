@@ -50,15 +50,19 @@ RULES:
    - Set "website_requirement": "any" if the user wants all leads regardless of website status.
 5. PROMPT-DRIVEN WEBSITE ENRICHMENT, LOCAL SEO AUDIT & WEBSITE INTELLIGENCE:
    - Everything is 100% prompt-driven (there are NO manual UI toggles).
-   - If the user ONLY asks for basic Google Maps leads (e.g. "Plumbers in Dallas", "50 dentists in Manchester") OR asks for "no_website" leads, set "enrichment": {"enabled": false, "extract_emails": false, "extract_socials": false, "detect_cms": false, "audit_seo": false} and "website_intelligence.enabled": false.
-   - If the user asks for ANYTHING website-related — even WITHOUT saying the word "website" — such as emails, contact info, social links, CMS/platform (Shopify, WordPress, Wix), SEO audit, OR any custom website feature/product condition (e.g. "online food delivery", "no table booking", "selling brass fittings"), ALWAYS enable FULL website enrichment ("enabled": true, "extract_emails": true, "extract_socials": true, "detect_cms": true) so every page is crawled for email, phone, socials, and CMS!
-   - Set "must_have_email": true if the user asks for leads with email / verified email / only email leads.
-   - Set "audit_seo": true if the user mentions SEO, audit, website review, page score, or technical analysis. Set "seo_run_pagespeed": true if user mentions pagespeed/core web vitals; "seo_run_open_pagerank": true if user mentions pagerank/domain authority.
-   - Set "website_intelligence.enabled": true ONLY when the user specifies website-level features, signals, or custom products/services to verify on business websites.
+   - Google Maps ONLY provides: business name, category, address, phone, rating, reviews count, and whether a website exists.
+   - Set "enrichment.enabled": false and "website_intelligence.enabled": false ONLY when the user purely wants basic Google Maps listings (e.g. "Plumbers in Dallas", "50 dentists in Manchester", or "no_website" leads).
+   - If the user asks for ANYTHING that cannot be verified from Google Maps alone — EVEN WITHOUT saying the word "website" — you MUST enable FULL website enrichment ("enabled": true, "extract_emails": true, "extract_socials": true, "detect_cms": true). This includes:
+     * Any contact/social/tech request (emails, social media links like Facebook/Instagram/LinkedIn/WhatsApp, CMS/Shopify/WordPress).
+     * Any hiring/recruiting intent (e.g. "who are looking for software engineers", "hiring nurses", "job openings") -> set "website_intelligence.enabled": true, "signals_required": {"has_careers": true}, "niche_labels": ["<role> hiring"].
+     * Any custom product, service, or website feature condition (e.g. "selling avocados", "online food delivery", "no table booking", "selling brass fittings", "has live chat") -> set "website_intelligence.enabled": true with matching "signals_required" and/or "niche_labels".
+     * Any SEO, website audit, weaknesses, or speed request -> set "audit_seo": true. (Keep "seo_run_pagespeed": false and "seo_run_open_pagerank": false on bulk scrapes.)
+   - Set "must_have_email": true ONLY if the user specifically asks for leads with email / verified email / only email leads.
+   - When "website_intelligence.enabled" is true:
      - "signals_required": map ONLY from these allowed boolean keys: has_cart, has_checkout, has_online_order, has_delivery_partner, has_pricing_page, has_booking, has_contact_form, has_quote_form, has_live_chat, has_newsletter, has_phone, has_email, has_social_links, has_ssl, has_privacy_policy, has_ga4, has_gtm, has_meta_pixel, has_google_ads, has_tiktok_pixel, has_schema_org, has_blog, has_careers, has_reviews_widget, has_recent_copyright.
-     - "niche_labels": list of custom product/service labels to classify (e.g. ["brass plumbing fittings", "online food delivery"]). Leave [] if purely signal-based.
-     - "is_complex_logic": true ONLY if the user's website condition uses compound OR / exception / multi-clause logic that cannot be evaluated by simple AND signals + labels.
-     - "raw_condition": concise natural-language summary of the website condition.
+     - "niche_labels": concise product/service/hiring labels to verify on websites (e.g. ["avocados"], ["software engineer hiring"]). Leave [] if purely signal-based.
+     - "is_complex_logic": true ONLY if the condition uses compound OR / exception / multi-clause logic that simple AND signals + labels cannot express.
+     - "raw_condition": concise natural-language summary of what to verify on each website.
 6. RATING & REVIEWS FILTERS:
    - "min_rating": float (default 0.0). If user says e.g. "rating 3.5 to 3.99" or "above 4 star", min_rating = 3.5 (or 4.0).
    - "max_rating": float or null. If user specifies an upper rating bound (e.g. "rating 3.5 to 3.99", "under 4.0 rating"), max_rating = 3.99 (or 4.0). Otherwise null.
@@ -241,6 +245,12 @@ def strip_filter_phrases(text: str) -> str:
         out,
         flags=re.I,
     )
+    out = re.sub(
+        r"\b(?:(?:who|that)\s+are\s+looking\s+for|looking\s+to\s+hire|currently\s+hiring|actively\s+hiring|\bhiring|\brecruiting)\s+[^,.]+?(?=\s+\b(?:in|at|near|around|within)\b|[,.;]|$)",
+        " ",
+        out,
+        flags=re.I,
+    )
     return re.sub(r"\s+", " ", out).strip()
 
 
@@ -262,7 +272,7 @@ _INTEL_SIGNAL_PATTERNS: List[Tuple[str, str]] = [
     ("has_tiktok_pixel", r"(?:tiktok\s+pixel)"),
     ("has_schema_org", r"(?:schema\.org|structured\s+data|json-?ld)"),
     ("has_blog", r"(?:\bblog\b|articles?\s+section)"),
-    ("has_careers", r"(?:careers?\s+page|hiring\s+page|jobs?\s+page)"),
+    ("has_careers", r"(?:careers?\s+page|hiring\s+page|jobs?\s+page|\bhiring\b|\brecruiting\b|job\s+openings?|open\s+positions?|vacancies|(?:who|that)\s+are\s+(?:looking\s+for|hiring|recruiting)\b|looking\s+to\s+hire\b)"),
     ("has_reviews_widget", r"(?:reviews?\s+widget|trustpilot|testimonials?\s+widget)"),
     ("has_privacy_policy", r"(?:privacy\s+policy)"),
     ("has_ssl", r"(?:\bssl\b|\bhttps\b)"),
@@ -300,9 +310,10 @@ def compile_website_intelligence_plan(user_prompt: str) -> WebsiteIntelligencePl
         signals_required[sig_key] = not is_negated
 
     niche_labels: List[str] = []
-    # Match custom product/service phrases like "selling brass fittings", "offering vegan pizza", "প্লাম্বিংয়ের নাট-বল্টু বিক্রি করে", "avocado bikri kore"
+    # Match custom product/service/hiring phrases like "selling brass fittings", "who are looking for software engineers", "avocado bikri kore"
     niche_patterns = [
         r"\b(?:selling|that\s+sell|who\s+sell|sells|offering|that\s+offer|specializing\s+in|specialising\s+in|providing|supplying)\s+([a-zA-Z0-9\s&/\-]{3,60}?)(?=\s+(?:in|at|near|around|within|with|without|but|and\s+no|on\s+(?:their|its|the)?\s*websites?)\b|[,.;]|$)",
+        r"\b(?:(?:who|that)\s+are\s+looking\s+for|looking\s+to\s+hire|currently\s+hiring|actively\s+hiring|\bhiring|\brecruiting)\s+([a-zA-Z0-9\s&/\-]{3,60}?)(?=\s+(?:in|at|near|around|within|with|without|but)\b|[,.;]|$)",
         r"([^\s,.;]+(?:\s+[^\s,.;]+){0,5})\s+(?:বিক্রি\s+করে|সাপ্লাই\s+করে|সার্ভিস\s+দেয়|bikri\s+kore|sell\s+kore)",
     ]
     for npat in niche_patterns:
@@ -1449,6 +1460,52 @@ def apply_deterministic_safeguards(plan: ActionPlan, user_prompt: str) -> Action
 
     plan.keywords = [k for k in cleaned_kws if k] or det.keywords
     return plan
+
+
+def build_plain_english_plan_steps(plan: ActionPlan) -> List[str]:
+    """
+    Produces 2-4 short, plain-English steps explaining what LeadPulse will do for this search.
+    Strictly free of technical/engineering jargon so any end user understands the plan immediately.
+    """
+    steps: List[str] = []
+    kw = (plan.keywords[0] if plan.keywords else "businesses").strip()
+    loc_label = ""
+    if plan.sub_locations:
+        loc_label = plan.sub_locations[0].area_name.strip()
+        if len(plan.sub_locations) > 1:
+            loc_label = f"{loc_label} and nearby areas"
+    target_str = f"up to {plan.target_leads}" if plan.target_leads else "matching"
+
+    if loc_label:
+        steps.append(f"Search Google Maps for {kw} in {loc_label}")
+    else:
+        steps.append(f"Search Google Maps for {kw}")
+
+    if plan.filters.website_requirement == "no_website":
+        steps.append(f"Filter for {target_str} businesses without a website and verify missing sites")
+        return steps
+
+    if plan.enrichment.enabled:
+        if plan.filters.must_have_email:
+            steps.append("Visit each business website to find verified emails, social links & contact info")
+        else:
+            steps.append("Visit each business website to collect emails, social links & platform details")
+    else:
+        steps.append(f"Collect {target_str} verified listings with phone numbers, ratings & addresses")
+
+    if plan.website_intelligence and plan.website_intelligence.enabled:
+        cond = (plan.website_intelligence.raw_condition or "").strip()
+        if not cond and plan.website_intelligence.niche_labels:
+            cond = ", ".join(plan.website_intelligence.niche_labels[:2])
+        if cond:
+            steps.append(f"Check each website for: {cond}")
+        else:
+            steps.append("Verify each website against your custom requirements")
+
+    if plan.enrichment.audit_seo:
+        steps.append("Run a website health & SEO audit on each qualified business")
+
+    return steps
 
 
 def generate_plan(

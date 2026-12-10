@@ -78,6 +78,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   // The streaming job lives in App so every component sees the same live job.
   const activeJobId = activeLiveJobId;
   const [liveStatusText, setLiveStatusText] = useState<string | null>(null);
+  const [planSteps, setPlanSteps] = useState<string[]>([]);
   const eventSourceRef = useRef<EventSource | null>(null);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
@@ -305,6 +306,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       }
 
       const jobId = data.job_id as string;
+      if (Array.isArray(data.plan_steps) && data.plan_steps.length > 0) {
+        setPlanSteps(data.plan_steps.map((s: unknown) => String(s)));
+      }
       onActiveJobChange(jobId, query);
 
       const initialLiveJob: ScrapeJobSummary = {
@@ -673,6 +677,23 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     {isStopping ? 'Stopping...' : 'Stop Job'}
                   </button>
                 )}
+              </div>
+            )}
+            {planSteps.length > 0 && (
+              <div className="mx-1 mb-1 px-4 py-3 rounded-card-sm bg-page border border-hairline flex flex-col gap-1.5">
+                <span className="font-body text-label-xs font-semibold text-muted uppercase tracking-wider">
+                  Search Plan
+                </span>
+                <ol className="flex flex-col gap-1">
+                  {planSteps.map((step, idx) => (
+                    <li key={idx} className="font-body text-body-sm text-ink flex items-start gap-2">
+                      <span className="font-mono text-label-xs font-semibold text-brand-blue mt-0.5">
+                        {idx + 1}.
+                      </span>
+                      <span>{step}</span>
+                    </li>
+                  ))}
+                </ol>
               </div>
             )}
             </div>
