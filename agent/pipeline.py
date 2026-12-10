@@ -653,6 +653,14 @@ def _run_pipeline_impl(
                 print(f"    -> [Filter Skip: No Email] '{cleaned_lead.name}' has no verified public email. Continuing search...", flush=True)
                 return False
 
+        # Weak Website / Max SEO Score Filter: Keep only websites whose measured SEO score is <= max_seo_score
+        if plan.filters.max_seo_score is not None:
+            seo_obj = cleaned_lead.seo_report if isinstance(cleaned_lead.seo_report, dict) else None
+            seo_score = seo_obj.get("seo_health_score") if seo_obj else None
+            if seo_score is None or seo_score > plan.filters.max_seo_score:
+                print(f"    -> [Filter Skip: SEO Score {seo_score}] '{cleaned_lead.name}' exceeds weak-website threshold ({plan.filters.max_seo_score}).", flush=True)
+                return False
+
         p_key = normalize_phone_key(cleaned_lead.phone)
         e_keys = [normalize_email_key(em) for em in cleaned_lead.emails if normalize_email_key(em)]
         is_bonus = _is_bonus_lead(cleaned_lead)
@@ -1100,12 +1108,15 @@ def _run_pipeline_impl(
         # Dynamic Geo-Expansion Loop: If target leads not yet reached and more leads needed,
         # expand search grid dynamically to neighboring sectors to satisfy user's goal
         expansion_round = 1
+        max_expansion_rounds = 2 if (intel_enabled and effective_limit and effective_limit <= 20) else 5
+        max_expansion_seconds = 120.0 if (intel_enabled and effective_limit and effective_limit <= 20) else 420.0
         while (
             effective_limit
             and _target_progress_count() < effective_limit
             and not (stop_event and stop_event.is_set())
             and job_status == "running"
-            and expansion_round <= 5
+            and expansion_round <= max_expansion_rounds
+            and (time.time() - start_time) < max_expansion_seconds
         ):
             from agent.planner import expand_sub_locations_for_target
             current_count = len(plan.sub_locations)

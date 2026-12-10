@@ -54,13 +54,29 @@ _TLDS_BY_COUNTRY: Dict[str, List[str]] = {
 # Directory & social media domains that are never a business's own website
 BLACKLIST_DOMAINS = {
     "facebook.com", "fb.com", "instagram.com", "linkedin.com", "twitter.com", "x.com",
-    "yelp.com", "yell.com", "yellowpages.com", "tripadvisor.com", "trustpilot.com",
-    "checkatrade.com", "bark.com", "thomsonlocal.com", "192.com", "cylex-uk.co.uk",
-    "freeindex.co.uk", "youtube.com", "tiktok.com", "pinterest.com", "google.com",
-    "apple.com", "wikipedia.org", "gov.uk", "nhs.uk", "companieshouse.gov.uk",
-    "cqc.org.uk", "chamberofcommerce.uk", "bluedentists.co.uk", "uksmallbusinessdirectory.co.uk",
-    "scoot.co.uk", "hotfrog.co.uk", "bing.com", "yahoo.com", "duckduckgo.com",
+    "yelp.com", "yell.com", "yellowpages.com", "yellowpages.ca", "yellowpages.com.au",
+    "tripadvisor.com", "trustpilot.com", "checkatrade.com", "bark.com", "thomsonlocal.com",
+    "192.com", "cylex-uk.co.uk", "cylex.co.uk", "cylex.de", "freeindex.co.uk",
+    "youtube.com", "tiktok.com", "pinterest.com", "google.com", "apple.com",
+    "wikipedia.org", "gov.uk", "nhs.uk", "companieshouse.gov.uk", "cqc.org.uk",
+    "chamberofcommerce.uk", "bluedentists.co.uk", "uksmallbusinessdirectory.co.uk",
+    "scoot.co.uk", "hotfrog.co.uk", "hotfrog.com", "hotfrog.com.au",
+    "bing.com", "yahoo.com", "duckduckgo.com",
+    # UK & global directory / aggregator sites observed in DDG verifier
+    "bizseek.co.uk", "bizzr.uk", "sbruk.com", "tradehand.com", "provenexpert.com",
+    "ukplumberspot.com", "locaji.co.uk", "eatwithnia.com", "cybo.com", "brownbook.net",
+    "infobel.com", "opendi.co.uk", "near.co.uk", "misterwhat.co.uk", "touchlocal.com",
+    "truelocal.com.au", "canpages.ca", "mapquest.com", "foursquare.com", "nextdoor.com",
+    "trustatrader.com", "ratedpeople.com", "mybuilder.com", "yably.co.uk",
+    "gelbeseiten.de", "dasoertliche.de", "11880.com", "sluurpy.co.uk",
+    "restaurantguru.com", "menupix.com", "zomato.com", "ubereats.com",
+    "deliveroo.co.uk", "just-eat.co.uk", "doordash.com", "grubhub.com",
 }
+
+_DIRECTORY_PATH_RE = re.compile(
+    r"/(?:services/provider|greater-[a-z]+|plumbers?/uk|plumber/[a-z]+|dentists?/[a-z]+|directory|listing|business-directory)/",
+    re.I,
+)
 
 
 def tlds_for_country(country_code: Optional[str]) -> List[str]:
@@ -73,7 +89,8 @@ def is_valid_business_domain(url: str) -> bool:
     if not url or not is_safe_public_url(url):
         return False
     try:
-        domain = urlparse(url).netloc.lower().split(":")[0]
+        parsed = urlparse(url)
+        domain = parsed.netloc.lower().split(":")[0]
         if domain.startswith("www."):
             domain = domain[4:]
         if not domain:
@@ -81,6 +98,8 @@ def is_valid_business_domain(url: str) -> bool:
         for blocked in BLACKLIST_DOMAINS:
             if domain == blocked or domain.endswith("." + blocked):
                 return False
+        if _DIRECTORY_PATH_RE.search(parsed.path or ""):
+            return False
         return True
     except Exception:
         return False

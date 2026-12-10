@@ -7,11 +7,33 @@ import os
 import json
 import re
 import math
+import time
+import threading
 import asyncio
 import datetime
 import urllib.request
 import urllib.parse
 from typing import Optional, List, Dict, Any, Tuple
+
+_PLANNER_KEY_COOLDOWN: Dict[str, float] = {}
+_PLANNER_COOLDOWN_LOCK = threading.Lock()
+
+
+def _is_key_cooling_down(key: str) -> bool:
+    with _PLANNER_COOLDOWN_LOCK:
+        return time.time() < _PLANNER_KEY_COOLDOWN.get(key, 0.0)
+
+
+def _mark_key_cooldown(key: str, error_msg: str) -> None:
+    low = (error_msg or "").lower()
+    if "tokens per day" in low or "tpd" in low:
+        secs = 600.0
+    elif "429" in low or "rate_limit" in low or "resource_exhausted" in low or "quota" in low:
+        secs = 45.0
+    else:
+        return
+    with _PLANNER_COOLDOWN_LOCK:
+        _PLANNER_KEY_COOLDOWN[key] = time.time() + secs
 
 from config import (
     GEMINI_API_KEY,
@@ -34,6 +56,7 @@ RULES:
    - Extract ONLY the exact business category or keyword explicitly requested by the user.
    - If the user specifies ONE category (e.g. "Wealth Management Firms in Little Rock", "Dentists in Miami", "Plumbers in Chicago"), return an array with ONLY THAT 1 EXACT KEYWORD: e.g. ["Wealth Management"] or ["Wealth Management Firms"].
    - CRITICAL: DO NOT invent, generate, or add other related/variant categories (do NOT add "Financial Planner", "Investment Advisor", etc.) because searching for different categories dilutes lead qualification!
+   - NEVER return overly generic single words like ["Shop"], ["Shops"], ["Store"], ["Online Store"], or ["Agency"] when the user specifies a product or service! Always map them to the specific Google Maps business category (e.g. "shops that sell avocado fruit" -> ["Greengrocer"], "shops selling jamdani sarees" -> ["Saree Shop"], "online stores selling vintage furniture" -> ["Vintage Furniture Store"], "shops selling coffee beans" -> ["Coffee Roasters"], "shops selling skincare" -> ["Cosmetics Store"], "UK visa processing agencies" -> ["Visa Consultant"]).
    - ONLY return multiple keywords if the user EXPLICITLY requested multiple different categories in their prompt (e.g., "cafes and restaurants in Dhaka" -> ["Restaurant", "Cafe"]). Otherwise, always return EXACTLY 1 keyword matching the user's intent.
 2. GEO-SPLITTING & SUB-LOCATIONS (CRITICAL - MUST NEVER BE EMPTY):
    - "sub_locations" MUST NEVER BE EMPTY! Return at least 5 to 20 sub-locations with valid center Latitude (`lat`), Longitude (`lon`), and `radius` in meters (usually 2500 to 4000).
@@ -56,10 +79,11 @@ RULES:
      * Any contact/social/tech request (emails, social media links like Facebook/Instagram/LinkedIn/WhatsApp, CMS/Shopify/WordPress).
      * Any hiring/recruiting intent (e.g. "who are looking for software engineers", "hiring nurses", "job openings") -> set "website_intelligence.enabled": true, "signals_required": {"has_careers": true}, "niche_labels": ["<role> hiring"].
      * Any custom product, service, or website feature condition (e.g. "selling avocados", "online food delivery", "no table booking", "selling brass fittings", "has live chat") -> set "website_intelligence.enabled": true with matching "signals_required" and/or "niche_labels".
-     * Any SEO, website audit, weaknesses, or speed request -> set "audit_seo": true. (Keep "seo_run_pagespeed": false and "seo_run_open_pagerank": false on bulk scrapes.)
-   - Set "must_have_email": true ONLY if the user specifically asks for leads with email / verified email / only email leads.
+     * Any SEO, website audit, weaknesses, weak/outdated/bad website, or speed request -> set "audit_seo": true. For "weak website" / "bad website" / "poor website", set "filters.max_seo_score": 65 and "filters.website_requirement": "has_real_website" — do NOT put "weak website" in niche_labels and do NOT chain multiple False signals in signals_required. (Keep "seo_run_pagespeed": false and "seo_run_open_pagerank": false on bulk scrapes.)
+   - Set "filters.must_have_email": true ONLY if the user specifically asks for leads with email / verified email / only email leads. NEVER put "has_email": true in "website_intelligence.signals_required" (emails are extracted across contact pages by the enricher, not homepage-only signals).
    - When "website_intelligence.enabled" is true:
-     - "signals_required": map ONLY from these allowed boolean keys: has_cart, has_checkout, has_online_order, has_delivery_partner, has_pricing_page, has_booking, has_contact_form, has_quote_form, has_live_chat, has_newsletter, has_phone, has_email, has_social_links, has_ssl, has_privacy_policy, has_ga4, has_gtm, has_meta_pixel, has_google_ads, has_tiktok_pixel, has_schema_org, has_blog, has_careers, has_reviews_widget, has_recent_copyright.
+     - "signals_required": map ONLY from these allowed boolean keys: has_cart, has_checkout, has_online_order, has_delivery_partner, has_pricing_page, has_booking, has_contact_form, has_quote_form, has_live_chat, has_newsletter, has_phone, has_social_links, has_ssl, has_privacy_policy, has_ga4, has_gtm, has_meta_pixel, has_google_ads, has_tiktok_pixel, has_schema_org, has_blog, has_careers, has_reviews_widget, has_recent_copyright.
+     - NEVER invent unrequested signals (like has_contact_form/has_phone/has_email) and NEVER AND together redundant e-commerce/delivery signals (do NOT require has_online_order + has_delivery_partner together, and do NOT require has_cart + has_checkout + has_online_order together — for "sells <product> online", leave signals_required: {} and verify via niche_labels + target_paths).
      - "niche_labels": concise product/service/hiring labels to verify on websites (e.g. ["avocados"], ["software engineer hiring"]). Leave [] if purely signal-based.
      - "target_paths": list of 3-8 URL path or ATS/store domain keywords where the proof lives on a website (e.g. for hiring: ["careers", "jobs", "hiring", "join-us", "greenhouse.io", "lever.co", "workable.com", "ashbyhq.com"]; for products/food/medicine: ["shop", "products", "store", "menu", "catalog"]; for pricing: ["pricing", "plans"]).
      - "proof_criteria": 1 concise sentence stating what concrete evidence MUST appear on the website/target page to qualify.
@@ -69,7 +93,7 @@ RULES:
      - "raw_condition": concise natural-language summary of what to verify on each website.
 6. RATING & REVIEWS FILTERS:
    - "min_rating": float (default 0.0). If user says e.g. "rating 3.5 to 3.99" or "above 4 star", min_rating = 3.5 (or 4.0).
-   - "max_rating": float or null. If user specifies an upper rating bound (e.g. "rating 3.5 to 3.99", "under 4.0 rating"), max_rating = 3.99 (or 4.0). Otherwise null.
+   - "max_rating": float or null. For STRICT bounds ("rating below 4", "under 4", "less than 4"), set max_rating = 3.99 (subtract 0.01 so 4.0 is excluded). For inclusive bounds ("up to 4.0", "max 4.0"), set 4.0. Otherwise null.
    - "min_reviews": integer (default 0). If user says e.g. "review 5-30" or "at least 10 reviews", min_reviews = 5 (or 10).
    - "max_reviews": integer or null. If user specifies an upper review bound (e.g. "review 5-30", "under 50 reviews"), max_reviews = 30 (or 50). Otherwise null.
 7. COUNTRY & LANGUAGE:
@@ -97,10 +121,12 @@ Output JSON Schema:
   "filters": {
     "website_requirement": "no_website" | "has_real_website" | "any",
     "must_have_phone": boolean,
+    "must_have_email": boolean,
     "min_rating": float,
     "max_rating": float | null,
     "min_reviews": integer,
     "max_reviews": integer | null,
+    "max_seo_score": integer | null,
     "max_pages_per_search": integer
   },
   "enrichment": {
@@ -470,12 +496,25 @@ def extract_rating_range(prompt: str) -> tuple[Optional[float], Optional[float]]
             except ValueError:
                 pass
 
-    # 2. Upper bound only: "rating under 4", "rating below 3.5", "rating less than 4", "max rating 4"
-    patterns_upper = [
-        r'(?:rat+ings?|stars?)\s*(?:under|below|less than|up to|maximum|max|সর্বোচ্চ|নিচে)\s*([0-5](?:\.\d{1,2})?)',
-        r'(?:under|below|less than|up to|maximum|max|সর্বোচ্চ)\s*([0-5](?:\.\d{1,2})?)\s*(?:rat+ings?|stars?|স্টার|রেটিং)',
+    # 2. Upper bound only: strict ("under 4", "below 4", "less than 4") -> v - 0.01; inclusive ("up to 4", "max 4") -> v
+    patterns_upper_strict = [
+        r'(?:rat+ings?|stars?)\s*(?:under|below|less than|<|নিচে)\s*([0-5](?:\.\d{1,2})?)',
+        r'(?:under|below|less than|<)\s*([0-5](?:\.\d{1,2})?)\s*(?:rat+ings?|stars?|স্টার|রেটিং)',
     ]
-    for pattern in patterns_upper:
+    for pattern in patterns_upper_strict:
+        m = re.search(pattern, text_lower)
+        if m:
+            try:
+                v = float(m.group(1))
+                return 0.0, round(max(0.0, v - 0.01), 2)
+            except ValueError:
+                pass
+
+    patterns_upper_inclusive = [
+        r'(?:rat+ings?|stars?)\s*(?:up to|maximum|max|সর্বোচ্চ)\s*([0-5](?:\.\d{1,2})?)',
+        r'(?:up to|maximum|max|সর্বোচ্চ)\s*([0-5](?:\.\d{1,2})?)\s*(?:rat+ings?|stars?|স্টার|রেটিং)',
+    ]
+    for pattern in patterns_upper_inclusive:
         m = re.search(pattern, text_lower)
         if m:
             try:
@@ -1232,8 +1271,19 @@ def create_offline_fallback_plan(
     is_no_website = bool(re.search(r"no website|without website|without a website|website chara|ওয়েবসাইট নেই|ওয়েবসাইট ছাড়া", prompt_lower))
     is_has_website = bool(re.search(r"\bwith\s+(?:a\s+|their\s+own\s+)?(?:real\s+)?websites?\b", prompt_lower)) and not is_no_website
     must_have_phone = bool(re.search(r"\b(?:with|must\s+have|has|have|only\s+with)\s+(?:a\s+)?phones?(?:\s+numbers?)?\b", prompt_lower))
-    must_have_email = bool(re.search(r"\b(?:with|must\s+have|has|have|only\s+with|only)\s+(?:an?\s+|verified\s+)?emails?(?:\s+(?:address(?:es)?|leads?))?\b", prompt_lower))
-    is_seo_audit = any(
+    must_have_email = bool(
+        re.search(
+            r"\b(?:with|must\s+have|has|have|only\s+with|only|and|&)\s+(?:an?\s+|verified\s+|valid\s+|public\s+)?emails?(?:\s+(?:address(?:es)?|leads?))?\b|\bverified\s+emails?\b",
+            prompt_lower,
+        )
+    )
+    is_weak_website = bool(
+        re.search(
+            r"\b(?:weak|bad|poor|outdated|slow|broken|low[\s-]*seo)\s+(?:web)?sites?\b|\bwebsite\s+(?:weakness|weaknesses|issues?)\b",
+            prompt_lower,
+        )
+    )
+    is_seo_audit = is_weak_website or any(
         w in prompt_lower
         for w in [
             "seo",
@@ -1320,13 +1370,14 @@ def create_offline_fallback_plan(
     fb_min_rev, fb_max_rev = extract_review_range(user_prompt)
 
     filters = FilterConfig(
-        website_requirement="no_website" if is_no_website else ("has_real_website" if (is_has_website or intel_plan.enabled) else "any"),
+        website_requirement="no_website" if is_no_website else ("has_real_website" if (is_has_website or is_weak_website or intel_plan.enabled) else "any"),
         must_have_phone=must_have_phone,
         must_have_email=must_have_email,
         min_rating=fb_min_r if fb_min_r is not None else 0.0,
         max_rating=fb_max_r,
         min_reviews=fb_min_rev if fb_min_rev is not None else 0,
         max_reviews=fb_max_rev,
+        max_seo_score=65 if is_weak_website else None,
         max_pages_per_search=6 if (final_target and final_target >= 100) else 3,
     )
 
@@ -1392,14 +1443,20 @@ def apply_deterministic_safeguards(plan: ActionPlan, user_prompt: str) -> Action
     """
     det = create_offline_fallback_plan(user_prompt, target_leads=plan.target_leads, skip_geocode=True)
 
-    if det.filters.max_rating is not None and plan.filters.max_rating is None:
-        plan.filters.max_rating = det.filters.max_rating
+    if det.filters.max_rating is not None:
+        if plan.filters.max_rating is None or (
+            det.filters.max_rating < plan.filters.max_rating
+            and (plan.filters.max_rating - det.filters.max_rating) <= 0.05
+        ):
+            plan.filters.max_rating = det.filters.max_rating
     if det.filters.min_rating > 0 and (not plan.filters.min_rating or plan.filters.min_rating == 0):
         plan.filters.min_rating = det.filters.min_rating
     if det.filters.max_reviews is not None and plan.filters.max_reviews is None:
         plan.filters.max_reviews = det.filters.max_reviews
     if det.filters.min_reviews > 0 and (not plan.filters.min_reviews or plan.filters.min_reviews == 0):
         plan.filters.min_reviews = det.filters.min_reviews
+    if det.filters.max_seo_score is not None and plan.filters.max_seo_score is None:
+        plan.filters.max_seo_score = det.filters.max_seo_score
     if det.filters.must_have_phone:
         plan.filters.must_have_phone = True
     if det.filters.must_have_email:
@@ -1413,6 +1470,7 @@ def apply_deterministic_safeguards(plan: ActionPlan, user_prompt: str) -> Action
     plan.enrichment.seo_run_open_pagerank = False
 
     # Sanitize & merge Website Intelligence plan (only allow known SUPPORTED_SIGNALS keys)
+    prompt_low = (user_prompt or "").lower()
     if plan.website_intelligence is None:
         plan.website_intelligence = WebsiteIntelligencePlan()
     sanitized_sigs = {
@@ -1443,6 +1501,41 @@ def apply_deterministic_safeguards(plan: ActionPlan, user_prompt: str) -> Action
             plan.website_intelligence.proof_criteria = det.website_intelligence.proof_criteria
         if not plan.website_intelligence.reject_if and det.website_intelligence.reject_if:
             plan.website_intelligence.reject_if = det.website_intelligence.reject_if
+
+    # Safeguard 1: NEVER require homepage-only `has_email` in WI signals; email is handled by web_enricher + must_have_email
+    sanitized_sigs.pop("has_email", None)
+    # Strip unrequested contact_form / phone signals unless explicitly mentioned in prompt
+    if sanitized_sigs.get("has_contact_form") is True and not re.search(r"\bcontact\s*form\b|\bform\b", prompt_low):
+        sanitized_sigs.pop("has_contact_form", None)
+    if sanitized_sigs.get("has_phone") is True and not re.search(r"\bphone\b|\bcall\b|\btelephone\b", prompt_low):
+        sanitized_sigs.pop("has_phone", None)
+
+    # Safeguard 2: "weak website" uses real SEO Audit score (max_seo_score=65), not impossible 4-False-signal ANDs or GLiClass
+    if plan.filters.max_seo_score is not None:
+        plan.enrichment.audit_seo = True
+        plan.website_intelligence.niche_labels = [
+            lbl for lbl in (plan.website_intelligence.niche_labels or [])
+            if not re.search(r"\b(?:weak|bad|poor|outdated|slow|broken)\s+(?:web)?sites?\b", lbl.lower())
+        ]
+        false_sigs = [k for k, v in sanitized_sigs.items() if v is False]
+        if len(false_sigs) >= 2 and not re.search(r"\bno\s+(?:ssl|https|contact\s+form|live\s+chat|booking|table\s+booking|social)\b", prompt_low):
+            for k in false_sigs:
+                sanitized_sigs.pop(k, None)
+
+    # Safeguard 3: Avoid over-constrained ANDs on delivery / e-commerce product queries
+    if sanitized_sigs.get("has_online_order") is True and sanitized_sigs.get("has_delivery_partner") is True:
+        sanitized_sigs.pop("has_online_order", None)
+        sanitized_sigs.pop("has_delivery_partner", None)
+        if not plan.website_intelligence.niche_labels:
+            plan.website_intelligence.niche_labels = ["online food delivery"]
+    if plan.website_intelligence.niche_labels and (
+        (sanitized_sigs.get("has_cart") is True and (sanitized_sigs.get("has_checkout") is True or sanitized_sigs.get("has_online_order") is True))
+        or (sanitized_sigs.get("has_cart") is True and re.search(r"\b(?:sell|selling|sells|online\s+sales)\b", prompt_low))
+    ):
+        sanitized_sigs.pop("has_cart", None)
+        sanitized_sigs.pop("has_checkout", None)
+        sanitized_sigs.pop("has_online_order", None)
+
     plan.website_intelligence.signals_required = sanitized_sigs
     if plan.filters.website_requirement == "no_website":
         plan.website_intelligence = WebsiteIntelligencePlan()
@@ -1491,6 +1584,38 @@ def apply_deterministic_safeguards(plan: ActionPlan, user_prompt: str) -> Action
             cleaned_kws.append(trimmed)
 
     plan.keywords = [k for k in cleaned_kws if k] or det.keywords
+
+    # Safeguard 4: Upgrade overly generic Maps keywords ("Shop", "Shops", "Online Store", "Agency")
+    # using specific product/service context from the prompt or niche_labels so Maps returns relevant candidates.
+    _GENERIC_KWS = {"shop", "shops", "store", "stores", "online store", "online stores", "agency", "agencies"}
+    if plan.keywords and all(k.strip().lower() in _GENERIC_KWS for k in plan.keywords):
+        _SPECIFIC_MAP = [
+            (r"\bvisa\b|\bimmigration\b", "Visa Consultant"),
+            (r"\bavocado\b|\bfruit\b|\bvegetable\b|\bproduce\b", "Greengrocer"),
+            (r"\bsaree\b|\bjamdani\b", "Saree Shop"),
+            (r"\bvintage\s+furniture\b|\bfurniture\b", "Furniture Store"),
+            (r"\bsoap\b", "Soap Shop"),
+            (r"\bcoffee\s+beans?\b", "Coffee Roasters"),
+            (r"\bskincare\b|\bcosmetic", "Cosmetics Store"),
+            (r"\bhoney\b|\borganic\b", "Organic Food Store"),
+            (r"\bpet\s+food\b", "Pet Store"),
+            (r"\bbicycle\b|\bbike\b", "Bicycle Shop"),
+            (r"\bbrass\s+fittings?\b|\bplumbing\b|\bhardware\b", "Hardware Store"),
+            (r"\bsurfboard", "Surf Shop"),
+        ]
+        upgraded = None
+        for pat, mapped_kw in _SPECIFIC_MAP:
+            if re.search(pat, prompt_low):
+                upgraded = mapped_kw
+                break
+        if not upgraded and plan.website_intelligence and plan.website_intelligence.niche_labels:
+            first_lbl = re.sub(r"\s+online$", "", plan.website_intelligence.niche_labels[0].strip(), flags=re.I).strip()
+            if first_lbl and len(first_lbl) <= 35:
+                suffix = "Agency" if any(k.strip().lower() in ("agency", "agencies") for k in plan.keywords) else "Store"
+                upgraded = f"{first_lbl.title()} {suffix}"
+        if upgraded:
+            plan.keywords = [upgraded]
+
     return plan
 
 
@@ -1560,21 +1685,27 @@ def generate_plan(
 
     def _try_gemini_pool() -> Optional[ActionPlan]:
         for idx, g_key in enumerate(gemini_pool, 1):
+            if _is_key_cooling_down(g_key):
+                continue
             try:
                 res = plan_with_gemini(user_prompt, g_key)
                 if res:
                     return res
             except Exception as e:
+                _mark_key_cooldown(g_key, str(e))
                 print(f"[Warning] Gemini key #{idx} planning failed: {e}. Trying next fallback...")
         return None
 
     def _try_groq_pool() -> Optional[ActionPlan]:
         for idx, q_key in enumerate(groq_pool, 1):
+            if _is_key_cooling_down(q_key):
+                continue
             try:
                 res = plan_with_groq(user_prompt, q_key)
                 if res:
                     return res
             except Exception as e:
+                _mark_key_cooldown(q_key, str(e))
                 print(f"[Warning] Groq key #{idx} planning failed: {e}. Trying next fallback...")
         return None
 

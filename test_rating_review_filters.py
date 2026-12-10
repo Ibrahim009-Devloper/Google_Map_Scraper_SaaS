@@ -31,10 +31,10 @@ def test_rating_extraction_regex():
     assert min_r == 3.0
     assert max_r == 4.0
 
-    # Upper bound only: "rating under 4" or "rating below 3.5"
+    # Upper bound only: "rating under 4" or "rating below 3.5" (strict < 4.0 -> 3.99)
     min_r, max_r = extract_rating_range("dentists with rating under 4.0")
     assert min_r == 0.0
-    assert max_r == 4.0
+    assert max_r == 3.99
 
     # Lower bound only: "rating above 4.2" or "4.5+ star"
     min_r, max_r = extract_rating_range("hotels with rating above 4.2")

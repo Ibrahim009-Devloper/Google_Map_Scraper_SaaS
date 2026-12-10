@@ -185,6 +185,24 @@ class WebsiteIntelEngine:
         if platform and platform not in ("Custom", "unknown") and not lead.cms_tech:
             lead.cms_tech = platform
 
+        # 1b. Hard-reject deterministic NEGATIVE signal violations (e.g. has_booking=False when booking_cta is present)
+        # even if is_complex_logic=True, so LLM can never override concrete disqualifying evidence.
+        neg_sigs = {k: False for k, v in (intel_plan.signals_required or {}).items() if v is False}
+        if neg_sigs and not evaluate_required_signals(signals, neg_sigs):
+            no_match_res = WebsiteIntelResult(
+                status="no_match",
+                website_type=_derive_website_type(platform, signals, intel_plan),
+                website_type_confidence=0.95,
+                platform=platform,
+                signals=signals,
+                evidence=evidence,
+                website_intel_checked_at=checked_at,
+                is_bonus=False,
+            )
+            lead.website_intel = no_match_res.to_lead_dict()
+            set_cached_verdict(domain, query_hash, no_match_res)
+            return "discarded"
+
         # 2. Complex logic routes directly to Layer-3 LLM batching with signals + clean_text
         if intel_plan.is_complex_logic:
             if self._batch_queue is not None:

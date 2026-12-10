@@ -26,6 +26,10 @@ class FilterConfig(BaseModel):
     max_rating: Optional[float] = Field(default=None, description="Maximum Google Maps rating (e.g. 3.99 or 4.5)")
     min_reviews: int = Field(default=0, description="Minimum number of user reviews")
     max_reviews: Optional[int] = Field(default=None, description="Maximum number of user reviews (e.g. 30 or 100)")
+    max_seo_score: Optional[int] = Field(
+        default=None,
+        description="Maximum SEO health score (e.g. 65 for 'weak website' queries)"
+    )
     max_pages_per_search: int = Field(
         default=3,
         description="Number of pages (offset 0, 20, 40...) to fetch per sub-location (1 to 6)"
