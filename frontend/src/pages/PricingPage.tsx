@@ -36,7 +36,7 @@ const PLANS: PlanDefinition[] = [
       'Emails & phone numbers',
       'Basic website scan',
       'CSV export',
-      'White-label PDF reports (your logo)',
+      'White-label PDF reports (your logo, your brand)',
       'Duplicate & junk filtering',
       'Email support',
     ],

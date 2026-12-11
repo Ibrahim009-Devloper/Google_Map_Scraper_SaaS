@@ -292,6 +292,14 @@ export function mapBackendSeoReportToUi(
       ? Math.max(0, 100 - score)
       : null;
 
+  const humanizeCheckKey = (rawKey: string): string =>
+    rawKey
+      .replace(/_/g, ' ')
+      .replace(/\bseo\b/gi, 'SEO')
+      .replace(/\bcta\b/gi, 'button')
+      .replace(/\bh1\b/gi, 'H1')
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+
   const rawQueue = Array.isArray(raw?.work_queue) ? raw.work_queue : [];
   const workQueue = rawQueue
     .filter((item: any) => item && typeof item === 'object')
@@ -299,9 +307,14 @@ export function mapBackendSeoReportToUi(
       const sevRaw = String(item.severity || 'Info').toLowerCase();
       const severity: 'Critical' | 'Warning' | 'Info' =
         sevRaw === 'critical' ? 'Critical' : sevRaw === 'warning' ? 'Warning' : 'Info';
+      const rawTitle = String(item.title || '').trim();
+      const cleanTitle =
+        rawTitle && !/^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(rawTitle)
+          ? rawTitle
+          : humanizeCheckKey(String(rawTitle || item.check_key || 'Website Check'));
       return {
         checkKey: String(item.check_key || ''),
-        title: String(item.title || item.check_key || 'Check'),
+        title: cleanTitle,
         severity,
         status: String(item.status || severity),
         affectedCount: Number(item.affected_count || 1),

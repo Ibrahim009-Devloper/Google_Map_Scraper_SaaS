@@ -417,8 +417,9 @@ def create_user(name: str, email: str, password: str) -> Optional[str]:
     if not email:
         return None
 
-    # Check the local mirror first so duplicate registrations are rejected even offline.
-    if _sqlite_get(email):
+    # Guard: check BOTH local SQLite and Supabase so the same email cannot register
+    # or claim the 100-credit sign-up grant twice.
+    if _sqlite_get(email) or get_user(email):
         return None
 
     user = {
@@ -427,7 +428,7 @@ def create_user(name: str, email: str, password: str) -> Optional[str]:
         "email": email,
         "password_hash": _hash_password(password),
         "approved": True,
-        "daily_limit": 1000,
+        "daily_limit": 100,
         "approval_requested": False,
         "created_at": _utc_now(),
         "updated_at": _utc_now(),
@@ -629,7 +630,7 @@ def ensure_external_user(email: str, name: str = "", external_id: str = "") -> O
         "email": email,
         "password_hash": "external_auth$" + secrets.token_hex(16),
         "approved": True,
-        "daily_limit": 1000,
+        "daily_limit": 100,
         "approval_requested": False,
         "created_at": _utc_now(),
         "updated_at": _utc_now(),

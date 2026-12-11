@@ -569,7 +569,7 @@ def test_website_verifier_helpers_and_10_worker_discovery(monkeypatch):
 
 
 def test_new_user_auto_approved_with_1000_limit_and_admin_can_edit():
-    """New accounts must be auto-approved with 1000 daily_limit, editable from Admin CRM."""
+    """New accounts must be auto-approved with 100 credits (100 daily_limit), guard against duplicate claim, editable from Admin CRM."""
     import uuid
     from backend import user_store, security
 
@@ -580,7 +580,11 @@ def test_new_user_auto_approved_with_1000_limit_and_admin_can_edit():
     u = user_store.get_user(email)
     assert u is not None
     assert bool(u["approved"]) is True
-    assert int(u["daily_limit"]) == 1000
+    assert int(u["daily_limit"]) == 100
+
+    # Same email cannot register again or re-claim the 100-credit grant
+    assert user_store.create_user("Auto User 2", email, "Secret123!") is None
+    assert user_store.ensure_external_user(email, "Auto User", "ext_id_2")["daily_limit"] == 100
 
     tok = security.issue_admin_token()
     client = TestClient(app)

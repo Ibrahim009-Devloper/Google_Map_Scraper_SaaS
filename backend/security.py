@@ -205,7 +205,7 @@ def get_local_user(token: str) -> Optional[Dict[str, Any]]:
         "is_verified": True,
         "email_verified": True,
         "approved": bool(user.get("approved")),
-        "daily_limit": int(user.get("daily_limit") or 1000),
+        "daily_limit": int(user.get("daily_limit") or 100),
     }
 
 
@@ -380,7 +380,7 @@ def verify_auth_token(token: str, supabase_client: Optional[Any] = None) -> Dict
         "plan": plan_details,
         "provider": provider,
         "approved": bool((local_user or {}).get("approved")),
-        "daily_limit": int((local_user or {}).get("daily_limit") or 1000),
+        "daily_limit": int((local_user or {}).get("daily_limit") or 100),
     }
 
 
@@ -442,6 +442,58 @@ def record_admin_login_failure(ip: str) -> None:
 def clear_admin_login_failures(ip: str) -> None:
     with _admin_attempts_lock:
         _admin_attempts.pop(ip, None)
+
+
+# Fix #10: protect the one-time admin bootstrap. While ADMIN_PASSWORD is unset
+# the bootstrap endpoint would otherwise stay open forever and the first
+# caller (possibly an attacker) could claim admin permanently.
+_bootstrap_attempts: Dict[str, List[float]] = {}
+_bootstrap_attempts_lock = threading.Lock()
+_BOOTSTRAP_MAX_ATTEMPTS = 5
+_BOOTSTRAP_ATTEMPT_WINDOW_SECONDS = 60 * 60
+_process_start_ts = time.time()
+
+
+def bootstrap_window_open() -> bool:
+    """
+    Bootstrap is only allowed during a short window after server start
+    (default 30 minutes, set ADMIN_BOOTSTRAP_WINDOW_MINUTES to change;
+    a negative value opts out of the window entirely). Restarting the server
+    reopens the window if the password still needs to be set.
+    """
+    if is_admin_password_configured():
+        return False
+    try:
+        minutes = float(os.getenv("ADMIN_BOOTSTRAP_WINDOW_MINUTES", "30"))
+    except (TypeError, ValueError):
+        minutes = 30.0
+    if minutes < 0:
+        return True
+    return (time.time() - _process_start_ts) <= minutes * 60
+
+
+def bootstrap_rate_allowed(ip: str) -> Tuple[bool, int]:
+    now = time.time()
+    with _bootstrap_attempts_lock:
+        attempts = [
+            t for t in _bootstrap_attempts.get(ip, [])
+            if (now - t) < _BOOTSTRAP_ATTEMPT_WINDOW_SECONDS
+        ]
+        _bootstrap_attempts[ip] = attempts
+        if len(attempts) >= _BOOTSTRAP_MAX_ATTEMPTS:
+            retry_after = int(_BOOTSTRAP_ATTEMPT_WINDOW_SECONDS - (now - attempts[0]))
+            return False, max(1, retry_after)
+    return True, 0
+
+
+def record_bootstrap_failure(ip: str) -> None:
+    with _bootstrap_attempts_lock:
+        _bootstrap_attempts.setdefault(ip, []).append(time.time())
+
+
+def clear_bootstrap_failures(ip: str) -> None:
+    with _bootstrap_attempts_lock:
+        _bootstrap_attempts.pop(ip, None)
 
 
 def constant_time_equals(left: str, right: str) -> bool:

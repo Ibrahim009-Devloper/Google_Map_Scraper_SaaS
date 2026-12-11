@@ -17,8 +17,8 @@ const CROSSFADE_MS = 650;
 
 const PREVIEW_LEAD_ROWS = [
   {
-    initials: 'AP',
-    name: 'Apex Plumbing & Heating',
+    initials: 'NP',
+    name: 'Northstar Plumbing & Heating',
     meta: 'East London · 4.9 ★',
     tag: 'No Website',
   },
@@ -231,7 +231,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       }
       const userObj = data.user || {};
       const fullName = userObj.name || loginEmail.split('@')[0];
-      let remainingCredits = Number(userObj.daily_limit || 1000);
+      let remainingCredits = Number(userObj.daily_limit || 100);
       try {
         const qRes = await apiFetch('/api/quota');
         if (qRes.ok) {
@@ -295,7 +295,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         return;
       }
 
-      // Attempt immediate login (accounts are auto-approved with 1000 daily limit)
+      // Attempt immediate login (accounts are auto-approved with 100 free credits)
       const loginRes = await apiFetch('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({
@@ -314,9 +314,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             email: signupEmail.trim(),
             initials: computeInitials(fullName),
             plan: 'Starter',
-            credits: Number(userObj.daily_limit || 1000),
+            credits: Number(userObj.daily_limit || 100),
           },
-          'Account created — opening your LeadPulse workspace...'
+          'Account created — 100 free credits ready in your workspace!'
         );
         return;
       }
@@ -372,8 +372,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               className={`font-sans text-body-md text-muted ${itemClass}`}
               style={staggerStyle(2)}
             >
-              Create your free account — no card required. New accounts are reviewed before their
-              first search. Not ready? Try 25 leads as a guest, with no account at all.
+              Create a free account and get 100 credits (100 leads). 1 credit = 1 lead. No card
+              required. Not ready? Try 25 leads as a guest, with no account at all.
             </p>
           </div>
 
@@ -1089,7 +1089,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         </svg>
                       </div>
 
-                      {/* STEP 4: STAGGERED LEAD ROWS */}
+                      {/* STEP 4: STAGGERED LEAD ROWS (SAMPLE EXAMPLE) */}
+                      <div className="pt-2 border-t border-hairline flex items-center justify-between">
+                        <span className="font-sans text-label-xs uppercase tracking-wider text-muted">
+                          Example search output
+                        </span>
+                      </div>
                       <div className="flex flex-col divide-y divide-hairline border-t border-hairline">
                         {PREVIEW_LEAD_ROWS.map((row, rIdx) => (
                           <div

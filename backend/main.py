@@ -589,11 +589,12 @@ async def register_new_user(payload: RegisterRequest):
     if not ok:
         temp_store.log_event_sync("WARN", "auth", f"Registration rejected: '{clean_email}' already exists.")
         raise HTTPException(status_code=409, detail="Email already registered. Please sign in.")
-    temp_store.log_event_sync("INFO", "auth", f"New account registered: '{clean_email}'. Awaiting approval.")
+    temp_store.log_event_sync("INFO", "auth", f"New account registered with 100 free credits: '{clean_email}'.")
     return {
         "status": "success",
-        "message": "Account created. Waiting for admin approval.",
+        "message": "Account created with 100 free credits (100 leads).",
         "email": clean_email,
+        "credits": 100,
         "storage": user_store.storage_status().get("mode"),
     }
 
@@ -616,7 +617,7 @@ async def login_user(payload: LoginRequest):
             "email": clean_email,
             "name": user.get("full_name") or clean_email.split("@")[0],
             "approved": bool(user.get("approved")),
-            "daily_limit": int(user.get("daily_limit") or 1000),
+            "daily_limit": int(user.get("daily_limit") or 100),
         },
     }
 

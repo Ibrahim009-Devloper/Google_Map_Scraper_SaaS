@@ -64,7 +64,7 @@ const FEATURE_STEPS: FeatureStepConfig[] = [
   {
     title: 'White-label reports and exports',
     paragraph:
-      'Turn any audit into a polished client PDF under your agency’s name, or download clean spreadsheets ready for your team.',
+      'Turn any audit into a polished client PDF (your logo, your brand), or download clean spreadsheets ready for your team.',
     bullets: [
       'Add your own agency logo, brand name, and colors to every PDF report',
       'Export CSV, JSON, or a 3-sheet Excel workbook in a single click',
@@ -78,12 +78,12 @@ const FEATURE_STEPS: FeatureStepConfig[] = [
     backdropClassName: 'how-city-img--nocturne',
   },
   {
-    title: 'Ask for any rule in plain English',
+    title: 'AI custom prompts',
     paragraph:
-      'Search for specific business conditions — like restaurants offering online delivery without table booking, companies hiring a role, or shops selling a specific item.',
+      "Type any condition in plain English: 'restaurants that sell avocado online', 'agencies that do UK visa processing'. LeadPulse reads each website, confirms the match, and shows the evidence. Uncertain hits are kept as bonus leads, not counted toward your limit.",
     bullets: [
-      'Reads careers pages, job boards, menus, and online catalogs automatically',
-      'Checks yes-and-no rules together (for example: online order, no table booking)',
+      'Checks store catalogs, menus, and service pages automatically',
+      'Matches yes-and-no rules together, like online delivery with no table booking',
       'Shows the exact website link and quote that proved every match',
     ],
     imageSrc: '/src/assets/images/feat_ai_prompts_1796986369261.jpg',
@@ -92,21 +92,6 @@ const FEATURE_STEPS: FeatureStepConfig[] = [
     backdropSrc: '/src/assets/images/feat_bg_fjord_1796656360154.jpg',
     backdropAlt:
       'Dramatic dark Nordic mountain cliffs and pine ridges reflected in still fjord waters',
-  },
-  {
-    title: 'Smart filters at agency speed',
-    paragraph:
-      'Combine exact star ratings, review counts, and multi-neighborhood city searches to build clean lists fast without duplicates.',
-    bullets: [
-      'Filter by exact ratings (like under 4 stars) and review ranges',
-      'Splits big cities into local neighborhoods — 500 leads in ~90 seconds',
-      'Removes duplicate businesses across neighborhoods automatically',
-    ],
-    imageSrc: '/src/assets/images/earth_satellite_map_1796642090941.jpg',
-    imageAlt:
-      'Detailed satellite view of illuminated city neighborhoods and road networks from above',
-    backdropSrc: '/src/assets/images/snowy_alpine_mountain_1796616427163.jpg',
-    backdropAlt: 'Snow-covered alpine mountain peaks at dusk',
   },
 ];
 
@@ -263,7 +248,7 @@ export const FeaturesPinnedSection: React.FC = () => {
         <div className="how-inner">
           <div className="how-head">
             <p className="eyebrow">Features</p>
-            <h2 className="headline">Everything you need to win local clients.</h2>
+            <h2 className="headline">Built to pitch with proof.</h2>
           </div>
 
           <div ref={stageRef} className="how-stage">

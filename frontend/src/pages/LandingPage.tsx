@@ -209,6 +209,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
               <span aria-hidden="true" className="text-taupe/70">·</span>
               <span>No card required</span>
             </div>
+            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 font-sans text-label-sm text-muted">
+              <span>25 free leads</span>
+              <span aria-hidden="true" className="text-taupe/70">·</span>
+              <span>No card</span>
+              <span aria-hidden="true" className="text-taupe/70">·</span>
+              <a
+                href="/#pricing"
+                onClick={(event) => {
+                  event.preventDefault();
+                  onNavigate('pricing');
+                }}
+                className="font-semibold text-ink underline underline-offset-4 hover:text-olive-btn transition-colors cursor-pointer"
+              >
+                See pricing
+              </a>
+            </div>
           </div>
         </section>
 
@@ -379,6 +395,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
             <h2 className="relative z-10 font-serif text-h2-serif text-cream-light max-w-lg text-balance [text-shadow:0_2px_18px_rgba(0,0,0,0.45)]">
               Start harvesting leads today
             </h2>
+            <p className="relative z-10 font-sans text-body-md text-cream-light/90 max-w-md text-pretty [text-shadow:0_1px_12px_rgba(0,0,0,0.45)]">
+              Create a free account and get 100 credits (100 leads). 1 credit = 1 lead. No card required.
+            </p>
             <button
               type="button"
               onClick={() => onNavigate('login', { authMode: 'signup' })}

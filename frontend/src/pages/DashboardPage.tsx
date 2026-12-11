@@ -46,6 +46,62 @@ const SUGGESTIONS = [
   'Roofers in Birmingham with SEO audit',
 ];
 
+function formatEvidenceForUser(raw: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+
+  // Strip "llm: " prefix cleanly
+  if (/^llm:\s*/i.test(s)) {
+    return s.replace(/^llm:\s*/i, '').trim();
+  }
+  // Translate "quote_cta: X" or 'quote(url): "X"' -> 'Website says: X'
+  if (/^quote_cta:\s*/i.test(s)) {
+    return `Website says: ${s.replace(/^quote_cta:\s*/i, '').trim()}`;
+  }
+  if (/^quote\([^)]*\):\s*/i.test(s)) {
+    return `Website says: ${s.replace(/^quote\([^)]*\):\s*/i, '').trim()}`;
+  }
+  if (/^checked_url:\s*/i.test(s)) {
+    return `Checked: ${s.replace(/^checked_url:\s*/i, '').trim()}`;
+  }
+  if (/^(?:chat_widget|chat):\s*/i.test(s)) {
+    const val = s.replace(/^(?:chat_widget|chat):\s*/i, '').trim();
+    return /whatsapp/i.test(val) ? 'Has WhatsApp chat' : 'Has live chat';
+  }
+  if (/^booking_cta:\s*/i.test(s)) {
+    return `Booking button: ${s.replace(/^booking_cta:\s*/i, '').trim()}`;
+  }
+  if (/^order_cta:\s*/i.test(s)) {
+    return `Order button: ${s.replace(/^order_cta:\s*/i, '').trim()}`;
+  }
+  if (/^delivery_partner:\s*/i.test(s)) {
+    return `Delivery service: ${s.replace(/^delivery_partner:\s*/i, '').trim()}`;
+  }
+  if (/^pricing:\s*/i.test(s)) {
+    return `Pricing page: ${s.replace(/^pricing:\s*/i, '').trim()}`;
+  }
+  if (/^cart:\s*/i.test(s)) {
+    return `Online cart: ${s.replace(/^cart:\s*/i, '').trim()}`;
+  }
+  if (/^checkout:\s*/i.test(s)) {
+    return `Online checkout: ${s.replace(/^checkout:\s*/i, '').trim()}`;
+  }
+  if (/^(?:careers|careers_url):\s*/i.test(s)) {
+    return `Careers page: ${s.replace(/^(?:careers|careers_url):\s*/i, '').trim()}`;
+  }
+  if (/^gliclass:\s*/i.test(s)) {
+    const cleaned = s.replace(/^gliclass:\s*/i, '').replace(/\s*\([0-9.]+\)\s*$/, '').trim();
+    return cleaned ? `Matched topic: ${cleaned}` : '';
+  }
+  // Fallback for any other snake_case: prefix
+  const snakeMatch = s.match(/^([a-z0-9]+(?:_[a-z0-9]+)+):\s*(.+)$/i);
+  if (snakeMatch) {
+    const label = snakeMatch[1].replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+    return `${label}: ${snakeMatch[2].trim()}`;
+  }
+  return s;
+}
+
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   onNavigate,
   session,
@@ -659,8 +715,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               </div>
             </div>
             <p className="px-1 font-body text-label-xs text-muted">
-              1 credit = 1 lead. Most searches finish in about 90 seconds for 500 leads. Nothing
-              is charged until the search starts.
+              1 credit = 1 lead · Uses up to {effectiveLimit.toLocaleString()} credits for this search
+              (only charged for saved leads; zero-result searches cost 0 credits).
             </p>
             {liveStatusText && (
               <div
@@ -1081,11 +1137,20 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         <span>{item.area}</span>
                         <span className="font-mono tabular-nums">{item.phone}</span>
                       </div>
-                      {item.websiteIntel && item.websiteIntel.evidence.length > 0 && (
-                        <p className="font-body text-label-xs text-muted truncate max-w-xl" title={item.websiteIntel.evidence.join(' • ')}>
-                          Proof from their website: {item.websiteIntel.evidence.slice(0, 2).join(' · ')}
-                        </p>
-                      )}
+                      {item.websiteIntel && item.websiteIntel.evidence.length > 0 && (() => {
+                        const cleanEvidence = item.websiteIntel.evidence
+                          .map(formatEvidenceForUser)
+                          .filter(Boolean);
+                        if (cleanEvidence.length === 0) return null;
+                        return (
+                          <p
+                            className="font-body text-label-xs text-muted truncate max-w-xl"
+                            title={cleanEvidence.join(' • ')}
+                          >
+                            Proof from their website: {cleanEvidence.slice(0, 2).join(' · ')}
+                          </p>
+                        );
+                      })()}
                     </div>
                   </div>
 
