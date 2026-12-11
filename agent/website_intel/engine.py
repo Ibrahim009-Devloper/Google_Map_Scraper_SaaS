@@ -489,7 +489,8 @@ class WebsiteIntelEngine:
         if not has_semantic_trap and kw_hit and targeted_snippets_all:
             best_label = kw_hit
             best_score = max(best_score, 0.80)
-            quote_snip = targeted_snippets_all[0][:140]
+            raw_snip = targeted_snippets_all[0].strip()
+            quote_snip = raw_snip if len(raw_snip) <= 140 else raw_snip[:140].rsplit(" ", 1)[0].rstrip(".,;:")
             proof_url = fetched_target_urls[0] if fetched_target_urls else url
             matched_res = WebsiteIntelResult(
                 status="matched",

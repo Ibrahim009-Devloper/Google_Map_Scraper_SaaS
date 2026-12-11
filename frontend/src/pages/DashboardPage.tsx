@@ -1161,7 +1161,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         if (cleanEvidence.length === 0) return null;
                         return (
                           <p
-                            className="font-body text-label-xs text-muted line-clamp-2 max-w-2xl"
+                            className="font-body text-label-xs text-muted break-words max-w-2xl"
                             title={cleanEvidence.join(' • ')}
                           >
                             Proof from their website: {cleanEvidence.slice(0, 2).join(' · ')}
