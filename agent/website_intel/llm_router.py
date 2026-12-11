@@ -62,16 +62,19 @@ _OPENAI_COMPAT_URLS = {
     "openrouter": "https://openrouter.ai/api/v1/chat/completions",
 }
 
-_SYSTEM_PROMPT = """You are a strict B2B lead verifier.
-Input: proof_criteria, reject_if, and a JSON list of websites (id, domain, signals, compact snippet).
-Output ONLY a JSON array (no markdown):
-[{"id":"<id>","match":true|false|null,"website_type":"<short label or uncertain>","confidence":0.0-1.0,"evidence":"<page URL + concise complete proof in <=22 words>"}]
-Rules:
-- Treat close domain synonyms and sub-specialties as valid matches (e.g. Software Developer, Backend/Frontend/Full Stack/C++/.NET/Python/Java Developer match Software Engineer).
-- If reject_if applies (e.g. agency offering service instead of hiring, or no open positions), MUST set "match": false.
-- Set "match": true ONLY when concrete proof matching proof_criteria appears in text/signals (confidence >= 0.75).
-- If evidence is weak or ambiguous, set "match": null and confidence < 0.70. Never fabricate proof.
-- Keep evidence concise (<=22 words, complete sentence, never cut mid-word). Include every input id."""
+_SYSTEM_PROMPT = (
+    "You are a strict B2B lead verifier.\n"
+    "Input: proof_criteria, reject_if, and a JSON list of websites (id, domain, signals, compact snippet).\n"
+    "Output ONLY a JSON array (no markdown):\n"
+    '[{"id":"<id>","match":true|false|null,"website_type":"<short label or uncertain>","confidence":0.0-1.0,"quote":"<exact 3-14 word verbatim quote copied from the site text>","evidence":"<page URL + concise proof citing the quote in <=22 words>"}]\n'
+    "Rules:\n"
+    "- Treat close domain synonyms and sub-specialties as valid matches (e.g. Software Developer, Backend/Frontend/Full Stack/C++/.NET/Python/Java Developer match Software Engineer; Business Intelligence Analyst, Analytics Engineer match Data Analyst).\n"
+    "- If reject_if applies (e.g. agency offering service instead of hiring, or no open positions), MUST set match to false.\n"
+    "- Set match to true ONLY when concrete verbatim proof matching ALL distinguishing terms of proof_criteria appears in text/signals (confidence >= 0.75).\n"
+    "- NEVER parrot the prompt or assume a country/product/role is supported unless that specific country/product/role actually appears in the site text!\n"
+    "- If evidence is weak, missing a required distinguishing term, or ambiguous, set match to null and confidence < 0.70. Never fabricate proof.\n"
+    "- Keep evidence concise (<=22 words, complete sentence, never cut mid-word). Include every input id."
+)
 
 
 def _default_providers() -> List[Dict[str, str]]:
@@ -190,7 +193,7 @@ class FreeLLMRouter:
                     "id": it.site_id,
                     "domain": it.domain,
                     "signals": true_sigs,
-                    "text": (it.clean_text or "")[:950],
+                    "text": (it.clean_text or "")[:1400],
                 }
             )
         payload: Dict[str, Any] = {
@@ -307,7 +310,34 @@ class FreeLLMRouter:
 
         parsed_rows = _extract_json_array(raw_reply)
         verdicts = dict(fallback_verdicts)
-        valid_ids = {it.site_id for it in items}
+        items_by_id = {it.site_id: it for it in items}
+        valid_ids = set(items_by_id.keys())
+
+        # Extract any distinguishing proper-noun / named-entity terms from niche_labels
+        # (e.g. "Bangladesh", "Ozempic", "Avocado", "Jamdani") that MUST appear in fetched site text
+        # so the LLM can never parrot the prompt without actual page content.
+        _GENERIC_LABEL_WORDS = {
+            "online", "food", "delivery", "table", "booking", "hiring", "recruiting",
+            "vacancies", "jobs", "visa", "processing", "services", "service", "website",
+            "store", "shop", "products", "product", "people", "from", "bring", "with",
+            "without", "software", "engineer", "engineers", "developer", "developers",
+            "analyst", "analysts", "data", "manager", "designer", "driver", "chef",
+            "accountant", "paralegal", "receptionist", "mechanical", "organic", "handmade",
+            "vintage", "fruit", "sales", "local", "business", "company", "agency", "agencies",
+            "uk", "us", "usa", "london", "manchester", "new", "york", "toronto", "sydney",
+            "dhaka", "miami", "austin", "houston", "berlin", "canada",
+        }
+        required_entity_stems: List[str] = []
+        for lbl in (intel_plan.niche_labels or []):
+            for tok in re.findall(r"[A-Za-z\u0980-\u09ff]{4,}", lbl):
+                low_tok = tok.lower()
+                if low_tok in _GENERIC_LABEL_WORDS:
+                    continue
+                # Country / specific product / medicine / rare noun check (proper noun or specific niche)
+                if tok[0].isupper() or low_tok in {"avocado", "avocados", "ozempic", "jamdani", "surfboard", "surfboards", "honey", "bangladesh", "bangladeshi"}:
+                    stem = low_tok[:8] if len(low_tok) > 8 else (low_tok.rstrip("s") if len(low_tok) > 5 and low_tok.endswith("s") else low_tok)
+                    if stem not in required_entity_stems:
+                        required_entity_stems.append(stem)
 
         for row in parsed_rows:
             sid = str(row.get("id") or "").strip()
@@ -316,15 +346,30 @@ class FreeLLMRouter:
             conf = _parse_confidence(row.get("confidence"))
             match_val = row.get("match")
             wtype = str(row.get("website_type") or "uncertain").strip() or "uncertain"
+            quote_raw = str(row.get("quote") or "").strip().strip('"\'')
             ev_raw = str(row.get("evidence") or "").strip()
-            if len(ev_raw) > 260:
-                ev = ev_raw[:257].rsplit(" ", 1)[0].rstrip(".,;:") + "..."
-            else:
-                ev = ev_raw
+
+            site_text_low = (items_by_id[sid].clean_text or "").lower()
 
             if match_val is True:
-                if conf >= 0.70:
-                    status: Literal["matched", "no_match", "uncertain"] = "matched"
+                # Grounding check 1: Required named entity / specific product must exist in fetched site text
+                missing_entities = [st for st in required_entity_stems if st not in site_text_low]
+                # Grounding check 2: If a quote was provided, at least 1 meaningful word from quote must exist in site_text
+                quote_grounded = True
+                if quote_raw:
+                    q_words = [w for w in re.findall(r"[a-z0-9\u0980-\u09ff]{4,}", quote_raw.lower())]
+                    if q_words and not any(w in site_text_low for w in q_words):
+                        quote_grounded = False
+
+                if missing_entities or not quote_grounded:
+                    status: Literal["matched", "no_match", "uncertain"] = "uncertain"
+                    wtype = "uncertain"
+                    conf = min(conf, 0.55)
+                    ev_raw = f"Unverified claim (missing page proof for {', '.join(missing_entities) if missing_entities else 'quote'})"
+                elif conf >= 0.70:
+                    status = "matched"
+                    if quote_raw and quote_raw.lower() not in ev_raw.lower():
+                        ev_raw = f'"{quote_raw}" — {ev_raw}' if ev_raw else f'"{quote_raw}"'
                 else:
                     status = "uncertain"
                     wtype = "uncertain"
@@ -335,6 +380,11 @@ class FreeLLMRouter:
             else:
                 status = "uncertain"
                 wtype = "uncertain"
+
+            if len(ev_raw) > 260:
+                ev = ev_raw[:257].rsplit(" ", 1)[0].rstrip(".,;:") + "..."
+            else:
+                ev = ev_raw
 
             verdicts[sid] = BatchSiteVerdict(
                 site_id=sid,

@@ -72,6 +72,9 @@ BLACKLIST_DOMAINS = {
     "restaurantguru.com", "menupix.com", "zomato.com", "ubereats.com",
     "deliveroo.co.uk", "just-eat.co.uk", "doordash.com", "grubhub.com",
     "wanderlog.com", "usmapiz.org", "unilocal.co.uk", "sydney.com",
+    "indiecoffee.london", "bestcoffee.guide", "europeancoffeetrip.com",
+    "timeout.com", "eater.com", "theinfatuation.com", "designmynight.com",
+    "squaremeal.co.uk", "goodfoodguide.co.uk", "culturetrip.com", "happycow.net",
 }
 
 _DIRECTORY_PATH_RE = re.compile(

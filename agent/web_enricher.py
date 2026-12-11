@@ -234,18 +234,36 @@ DIRECTORY_DOMAINS = {
     "wanderlog.com", "usmapiz.org", "unilocal.co.uk", "bizseek.co.uk", "bizzr.uk",
     "sbruk.com", "tradehand.com", "provenexpert.com", "locaji.co.uk", "eatwithnia.com",
     "sydney.com", "restaurantguru.com", "sluurpy.co.uk",
+    "indiecoffee.london", "bestcoffee.guide", "europeancoffeetrip.com",
+    "timeout.com", "eater.com", "theinfatuation.com", "designmynight.com",
+    "squaremeal.co.uk", "goodfoodguide.co.uk", "culturetrip.com", "happycow.net",
+    "thefork.co.uk", "opentable.co.uk", "opentable.com", "resy.com", "bookatable.co.uk",
 }
 
-# Subpage directory listing path patterns on corporate / manufacturer domains
+# Subpage directory listing path patterns on corporate / manufacturer / city-guide domains
 DIRECTORY_PATH_PATTERNS = (
     "/find-a-plumber", "/best-plumbers-in-", "/find-a-", "/find-an-",
     "/contractors/", "/directory/", "/locator/", "/dealers/",
-    "/services/dentist/", "/dentists/",
+    "/services/dentist/", "/dentists/", "/place/details/", "/listing/",
+    "/listings/", "/business-directory/", "/services/provider/",
+)
+
+# Pattern-based directory/guide domain detector (catches unseen directory domains beyond the blocklist)
+_DIRECTORY_DOMAIN_RE = re.compile(
+    r"(?:^|[.\-])(?:directory|locator|finder|nearme|near-me|bestof|top10|listings?|businesslist|"
+    r"yellowpages|whitepages|localguide|cityguide|foodguide|coffeeguide|pubguide|restaurantguide|"
+    r"indiecoffee|indiefood|finda[a-z]+|uk[a-z]+spot)(?:[.\-]|$)",
+    re.I,
+)
+_GUIDE_SUBPAGE_PATH_RE = re.compile(
+    r"^/(?:venue|venues|place|places|cafe|cafes|coffee-shop|coffee-shops|restaurant|restaurants|"
+    r"shop|shops|business|businesses|profile|profiles|provider|providers)/[a-z0-9\-]{3,}",
+    re.I,
 )
 
 
-def is_directory_or_franchise_subpage(url: Optional[str]) -> bool:
-    """Checks if a URL belongs to a directory, manufacturer aggregator, or franchise listing."""
+def is_directory_or_franchise_subpage(url: Optional[str], business_name: Optional[str] = None) -> bool:
+    """Checks if a URL belongs to a directory, city guide, manufacturer aggregator, or franchise listing."""
     if not url:
         return False
     try:
@@ -255,12 +273,26 @@ def is_directory_or_franchise_subpage(url: Optional[str]) -> bool:
             netloc = netloc.split(":")[0]
         path = parsed.path.lower()
 
-        # National directory domain check
+        # 1. Known directory / guide domain check
         if any(netloc == d or netloc.endswith("." + d) for d in DIRECTORY_DOMAINS):
             return True
-        # Directory path check
+        # 2. Pattern-based directory / guide domain check (catches unseen directory sites)
+        if _DIRECTORY_DOMAIN_RE.search(netloc):
+            return True
+        # 3. Unambiguous directory path check
         if any(pat in path for pat in DIRECTORY_PATH_PATTERNS):
             return True
+        # 4. City-guide / multi-listing path pattern when domain doesn't match the business name
+        if _GUIDE_SUBPAGE_PATH_RE.search(path):
+            if business_name:
+                biz_tokens = [t for t in re.findall(r"[a-z0-9]{4,}", business_name.lower()) if t not in {"cafe", "coffee", "shop", "london", "restaurant", "dental", "plumbing", "limited"}]
+                dom_root = netloc.split(".")[0]
+                if biz_tokens and not any(tok in dom_root for tok in biz_tokens):
+                    return True
+            else:
+                # Without business_name, flag clearly multi-venue guide paths on city TLDs (.london, .nyc, .guide)
+                if netloc.endswith((".london", ".guide", ".directory", ".nyc")):
+                    return True
     except Exception:
         pass
     return False
@@ -1477,7 +1509,7 @@ def enrich_single_lead(
             intel_outcomes_out[lead.place_id] = val
 
     # Directory / Aggregator / Franchise subpage detection
-    if is_directory_or_franchise_subpage(clean_url):
+    if is_directory_or_franchise_subpage(clean_url, business_name=lead.name):
         logger.info("Lead '%s' (%s) detected as Directory / Franchise Subpage. Discarding corporate data.", lead.name, clean_url)
         lead.website_status = "Directory / Franchise Subpage"
         lead.emails = []
