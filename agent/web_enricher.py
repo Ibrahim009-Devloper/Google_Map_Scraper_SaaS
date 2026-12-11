@@ -561,7 +561,16 @@ def score_email(email: str, website_url: str) -> int:
         # Named individual email at company domain (e.g. john@thecorporatedge.com)
         score += 25
 
-    # 3. Known valid public mail services (if small business uses Gmail/Yahoo)
+    # 3. Branch/brand-specific local part bonus (+25) when email belongs to a parent-chain domain
+    # e.g., reception.sydneycbd@nationaldentalcare.com.au for cbddental.com.au beats generic reception@
+    if site_domain and email_domain != site_domain:
+        site_root = site_domain.split(".")[0]
+        # Extract meaningful 3+ char brand/branch chunks (strip common generic industry suffixes)
+        stripped = re.sub(r"(?:dental|clinic|group|plumbing|cafe|coffee|restaurant|hotel|shop|store|london|sydney|uk|au)$", "", site_root)
+        if len(stripped) >= 3 and stripped in user_part:
+            score += 25
+
+    # 4. Known valid public mail services (if small business uses Gmail/Yahoo)
     public_domains = ("gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "icloud.com")
     if email_domain in public_domains:
         score += 15

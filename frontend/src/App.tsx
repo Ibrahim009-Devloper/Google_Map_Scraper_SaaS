@@ -131,7 +131,30 @@ export default function App() {
   // leads all resolve to the right job even before it lands in jobHistory.
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [activeJobPrompt, setActiveJobPrompt] = useState('');
-  const [activeReport, setActiveReport] = useState<SeoReportData>(DEFAULT_APEX_REPORT);
+  const [activeReport, setActiveReport] = useState<SeoReportData>(() => {
+    try {
+      const saved = sessionStorage.getItem('leadpulse_active_seo_report');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object' && parsed.businessName) {
+          return parsed as SeoReportData;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_APEX_REPORT;
+  });
+
+  useEffect(() => {
+    try {
+      if (activeReport && activeReport.businessName && activeReport !== DEFAULT_APEX_REPORT) {
+        sessionStorage.setItem('leadpulse_active_seo_report', JSON.stringify(activeReport));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeReport]);
   const [recentAudits, setRecentAudits] = useState<SeoReportData[]>([]);
 
   const [notifications, setNotifications] = useState([

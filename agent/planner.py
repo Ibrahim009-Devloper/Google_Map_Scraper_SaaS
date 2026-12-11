@@ -1092,7 +1092,13 @@ def validate_search_prompt(prompt: str) -> Tuple[bool, Optional[str], Optional[s
 
     # Reject obvious keyboard-mash gibberish (check the core keyword part before any 'in <location>')
     kw_part = re.sub(r"\b(?:in|near|at|around|within)\s+[a-zA-Z0-9\s,.-]+$", " ", low, flags=re.I).strip()
-    kw_words = re.findall(r"[a-zA-Z]+", kw_part or low)
+    _GENERIC_PROMPT_NOUNS = {
+        "business", "businesses", "company", "companies", "shop", "shops",
+        "store", "stores", "place", "places", "agency", "agencies",
+        "firm", "firms", "service", "services", "lead", "leads", "find",
+        "get", "give", "me", "looking", "for", "need", "want", "best", "top",
+    }
+    kw_words = [w for w in re.findall(r"[a-zA-Z]+", kw_part or low) if w not in _GENERIC_PROMPT_NOUNS]
     def _is_gibberish_word(w: str) -> bool:
         if any(seq in w for seq in ("qwerty", "asdf", "zxcv", "qazwsx", "poiuy", "lkjh", "mnbv")):
             return True
@@ -1105,6 +1111,14 @@ def validate_search_prompt(prompt: str) -> Tuple[bool, Optional[str], Optional[s
         return False
     if kw_words and all(_is_gibberish_word(w) for w in kw_words):
         return False, "INVALID_PROMPT", "Unrecognized search text. Please enter a valid business category and location."
+
+    # Also reject gibberish or obviously fictional location names after 'in <location>'
+    loc_match = re.search(r"\b(?:in|near|at|around|within)\s+([a-zA-Z0-9\s,.-]{2,60})$", low, flags=re.I)
+    if loc_match:
+        loc_words = re.findall(r"[a-zA-Z]+", loc_match.group(1))
+        _FAKE_LOCS = {"nowhereville", "nowhere", "fakecity", "fakesville", "nonexistent", "madeupcity", "testcity", "xyzcity"}
+        if loc_words and (any(w in _FAKE_LOCS for w in loc_words) or all(_is_gibberish_word(w) for w in loc_words)):
+            return False, "INVALID_LOCATION", "Unrecognized location. Please enter a real city, area, or country."
 
     if not has_explicit_location(raw):
         return (

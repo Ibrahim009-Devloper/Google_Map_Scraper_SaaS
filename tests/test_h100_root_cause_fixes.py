@@ -329,3 +329,27 @@ def test_llm_router_rejects_ungrounded_prompt_parroting():
     assert verdicts["site_1"].status == "uncertain"
     assert verdicts["site_2"].status == "matched"
     assert "Bangladesh" in verdicts["site_2"].evidence
+
+
+def test_nonsense_prompt_and_cbd_dental_email_and_cache_version():
+    from agent.planner import validate_search_prompt
+    from agent.web_enricher import score_email
+    from agent.website_intel.domain_cache import CACHE_SCHEMA_VERSION
+
+    assert CACHE_SCHEMA_VERSION >= 5
+
+    ok, code, msg = validate_search_prompt("5 zqxjklm businesses in Nowhereville")
+    assert ok is False
+    assert code in ("INVALID_PROMPT", "INVALID_LOCATION")
+
+    ok2, code2, _ = validate_search_prompt("5 dentists in Nowhereville")
+    assert ok2 is False
+    assert code2 == "INVALID_LOCATION"
+
+    ok3, _, _ = validate_search_prompt("5 plumbers in Dallas, TX")
+    assert ok3 is True
+
+    # Branch-specific email beats generic parent-chain reception@
+    s_branch = score_email("reception.sydneycbd@nationaldentalcare.com.au", "https://www.cbddental.com.au/")
+    s_generic = score_email("reception@nationaldentalcare.com.au", "https://www.cbddental.com.au/")
+    assert s_branch > s_generic
