@@ -158,8 +158,8 @@ export const CustomSeoAuditPage: React.FC<CustomSeoAuditPageProps> = ({
     },
     {
       step: 'STEP 04',
-      title: 'A–F Scorecard',
-      desc: 'Clean client grade, top 3 fixes, and white-label exportable PDF.',
+      title: 'Simple A–F grade',
+      desc: 'An easy-to-explain grade, the top 3 fixes, and a white-label PDF (your logo).',
     },
   ];
 
@@ -184,13 +184,14 @@ export const CustomSeoAuditPage: React.FC<CustomSeoAuditPageProps> = ({
         {/* BREADCRUMB & PAGE TITLE */}
         <section className="flex flex-col gap-2">
           <div className="flex items-center gap-2 font-mono text-label-xs text-muted uppercase tracking-wider">
-            <span>AUDIT ENGINE</span>
+            <span>SEO CHECK</span>
             <span>/</span>
-            <span className="text-ink font-semibold">NEW AUDIT</span>
+            <span className="text-ink font-semibold">NEW CHECK</span>
           </div>
-          <h1 className="sa-seq sa-d6 font-headline text-hero text-ink">Run Website &amp; Local SEO Audit</h1>
+          <h1 className="sa-seq sa-d6 font-headline text-hero text-ink">Check any website’s SEO</h1>
           <p className="font-body text-body-lg text-muted max-w-3xl">
-            Enter any domain to generate an A–F scorecard, technical findings, and competitor benchmark (Quick: ~30–90s · Deep: ~2–3 min).
+            Enter a website to get a simple A–F grade and a 0–100 health score, the top fixes and a
+            competitor benchmark (Quick: about 30–90s · Deep: about 2–3 min).
           </p>
         </section>
 
@@ -312,7 +313,7 @@ export const CustomSeoAuditPage: React.FC<CustomSeoAuditPageProps> = ({
               {/* Quota-Safe API Options */}
               <div className="pt-3 border-t border-hairline flex flex-wrap items-center gap-3">
                 <span className="font-mono text-label-xs text-muted uppercase">
-                  OPTIONAL API CHECKS (QUOTA-SAFE):
+                  OPTIONAL EXTRAS:
                 </span>
                 <label className="inline-flex items-center gap-2 font-body text-body-sm text-ink cursor-pointer">
                   <input
@@ -321,7 +322,7 @@ export const CustomSeoAuditPage: React.FC<CustomSeoAuditPageProps> = ({
                     onChange={(e) => setRunPageSpeed(e.target.checked)}
                     className="accent-brand-blue"
                   />
-                  <span>Google PageSpeed</span>
+                  <span>Google speed test</span>
                 </label>
                 <label className="inline-flex items-center gap-2 font-body text-body-sm text-ink cursor-pointer">
                   <input
@@ -330,7 +331,7 @@ export const CustomSeoAuditPage: React.FC<CustomSeoAuditPageProps> = ({
                     onChange={(e) => setRunOpenPageRank(e.target.checked)}
                     className="accent-brand-blue"
                   />
-                  <span>Open PageRank</span>
+                  <span>Website authority</span>
                 </label>
                 <label className="inline-flex items-center gap-2 font-body text-body-sm text-ink cursor-pointer">
                   <input
@@ -339,14 +340,14 @@ export const CustomSeoAuditPage: React.FC<CustomSeoAuditPageProps> = ({
                     onChange={(e) => setRunAiReport(e.target.checked)}
                     className="accent-brand-blue"
                   />
-                  <span>AI Executive Summary</span>
+                  <span>Plain-English summary</span>
                 </label>
               </div>
 
               {/* Bottom Controls Row */}
               <div className="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-3">
-                  <span className="font-mono text-label-xs text-muted uppercase">DEPTH MODE:</span>
+                  <span className="font-mono text-label-xs text-muted uppercase">HOW DEEP:</span>
                   <div className="inline-flex items-center p-1 rounded-sm bg-page border border-hairline">
                     <button
                       type="button"
@@ -388,7 +389,7 @@ export const CustomSeoAuditPage: React.FC<CustomSeoAuditPageProps> = ({
                     <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                       {isRunning ? 'progress_activity' : 'bolt'}
                     </span>
-                    <span>{isRunning ? 'AUDITING...' : 'RUN AUDIT'}</span>
+                    <span>{isRunning ? 'CHECKING...' : 'RUN SEO CHECK'}</span>
                   </button>
                 </div>
               </div>

@@ -36,6 +36,7 @@ const PLANS: PlanDefinition[] = [
       'Emails & phone numbers',
       'Basic website scan',
       'CSV export',
+      'White-label PDF reports (your logo)',
       'Duplicate & junk filtering',
       'Email support',
     ],
@@ -52,8 +53,8 @@ const PLANS: PlanDefinition[] = [
       'Deep website & CMS scanner',
       'Verified public email finder',
       'Automated SEO health scoring',
-      'Formatted Excel & white-label reports',
-      'Priority support on WhatsApp',
+      'Formatted Excel & ready-to-send report templates',
+      'Priority email support',
     ],
     cta: 'Choose Pro',
   },
@@ -108,8 +109,9 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             Simple monthly pricing. Scale as you grow.
           </h1>
           <p className="font-body text-body-lg text-muted max-w-2xl">
-            Pick a plan that fits your pipeline. We email your invoice right away — your
-            workspace activates within 1–2 hours of payment.
+            Pick a plan that fits your pipeline. Every plan is measured in credits — 1 credit =
+            1 lead. We email your invoice right away; your workspace activates within 1–2 hours of
+            payment.
           </p>
         </header>
 
@@ -287,7 +289,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
           {[
             ['verified_user', 'Secure manual invoice process'],
             ['schedule', 'Account active within 1–2 hours'],
-            ['support_agent', 'WhatsApp + email support'],
+            ['support_agent', 'Email support'],
           ].map(([icon, label]) => (
             <span key={label} className="inline-flex items-center gap-2 font-body text-body-sm text-muted">
               <span className="material-symbols-outlined text-[18px] text-brand-green" aria-hidden="true">

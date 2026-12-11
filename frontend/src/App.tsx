@@ -157,20 +157,10 @@ export default function App() {
   }, [activeReport]);
   const [recentAudits, setRecentAudits] = useState<SeoReportData[]>([]);
 
-  const [notifications, setNotifications] = useState([
-    {
-      id: 'notif-1',
-      title: 'East London Plumbers run finished — 386 no-website leads ready',
-      time: '2m ago',
-      unread: true,
-    },
-    {
-      id: 'notif-2',
-      title: 'Apex Plumbing SEO Report scored 78/100 (High Priority)',
-      time: '14m ago',
-      unread: false,
-    },
-  ]);
+  // No seeded demo notifications: the bell only shows activity from this workspace.
+  const [notifications, setNotifications] = useState<
+    { id: string; title: string; time: string; unread: boolean }[]
+  >([]);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 

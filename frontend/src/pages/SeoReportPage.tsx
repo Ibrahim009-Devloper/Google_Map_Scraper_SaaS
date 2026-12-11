@@ -356,13 +356,14 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
                   <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
                     {loadingFull ? 'progress_activity' : 'bolt'}
                   </span>
-                  <span>{loadingFull ? 'Running Full Audit...' : 'Run Full SEO Audit'}</span>
+                  <span>{loadingFull ? 'Running full check...' : 'Run full SEO check'}</span>
                 </button>
               </div>
             </div>
 
             <p className="font-body text-body-sm text-muted">
-              Basic free SEO audit runs for every lead. Full reports are generated one lead at a time.
+              Every lead gets a free basic check. The full report adds Google speed, authority and
+              pitch ideas, one lead at a time.
             </p>
           </div>
 
@@ -375,7 +376,7 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
               <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                 description
               </span>
-              <span>View Full SEO Report</span>
+              <span>View full SEO report</span>
             </button>
             <button
               type="button"
@@ -385,7 +386,7 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
               <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                 download
               </span>
-              <span>Download White-Label Report (PDF)</span>
+              <span>Download white-label PDF (your logo)</span>
             </button>
           </div>
         </section>
@@ -395,25 +396,25 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
           <article className="lg:col-span-7 bg-card border border-hairline rounded-lg p-6 flex flex-col justify-between gap-5">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="p-3.5 rounded-md bg-page border border-hairline flex flex-col gap-1">
-                <span className="font-body text-label-xs text-muted">SEO Health Score</span>
+                <span className="font-body text-label-xs text-muted">Website health (higher is better)</span>
                 <span className="font-mono text-h2 text-accent-amber tabular-nums">
                   {report.seoHealthScore !== null ? `${report.seoHealthScore}/100` : 'N/A'}
                 </span>
               </div>
               <div className="p-3.5 rounded-md bg-page border border-hairline flex flex-col gap-1">
-                <span className="font-body text-label-xs text-muted">Opportunity Score</span>
+                <span className="font-body text-label-xs text-muted">Pitch opportunity (higher = more to fix)</span>
                 <span className="font-mono text-h2 text-accent-blue tabular-nums">
                   {report.opportunityScore !== null ? `${report.opportunityScore}/100` : 'N/A'}
                 </span>
               </div>
               <div className="p-3.5 rounded-md bg-page border border-hairline flex flex-col gap-1">
-                <span className="font-body text-label-xs text-muted">HTTP · TTFB</span>
+                <span className="font-body text-label-xs text-muted">Server response</span>
                 <span className="font-mono text-card-title text-accent-green tabular-nums">
                   {report.httpTtfb}
                 </span>
               </div>
               <div className="p-3.5 rounded-md bg-page border border-hairline flex flex-col gap-1">
-                <span className="font-body text-label-xs text-muted">Word Count</span>
+                <span className="font-body text-label-xs text-muted">Words on page</span>
                 <span className="font-mono text-card-title text-ink tabular-nums">
                   {report.wordCount}
                 </span>
@@ -422,11 +423,11 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
 
             <div className="p-4 rounded-md bg-page border border-hairline flex flex-col gap-2 text-body-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-muted">Target URL</span>
+                <span className="text-muted">Page we checked</span>
                 <span className="font-mono text-label-sm text-ink break-all">{report.targetUrl}</span>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-muted">Final URL</span>
+                <span className="text-muted">Page we landed on</span>
                 <span className="font-mono text-label-sm text-ink break-all">{report.finalUrl}</span>
               </div>
               <div className="pt-2 border-t border-hairline flex flex-col gap-0.5">
@@ -434,7 +435,7 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
                 <span className="font-body text-body-sm font-semibold text-ink">{report.pageTitle}</span>
               </div>
               <div className="flex flex-col gap-0.5">
-                <span className="text-label-xs text-muted">H1</span>
+                <span className="text-label-xs text-muted">Main headline (H1)</span>
                 <span className="font-body text-body-sm font-semibold text-ink">{report.h1}</span>
               </div>
             </div>
@@ -448,7 +449,7 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
                   <span className="material-symbols-outlined text-[20px] text-brand-sky" aria-hidden="true">
                     auto_awesome
                   </span>
-                  <h2 className="font-headline text-card-title text-ink">Sales Icebreaker Hook</h2>
+                  <h2 className="font-headline text-card-title text-ink">What to say to this lead</h2>
                 </div>
                 <button
                   type="button"

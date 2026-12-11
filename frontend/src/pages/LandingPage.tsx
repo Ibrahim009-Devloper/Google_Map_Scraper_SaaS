@@ -3,6 +3,7 @@ import { FeaturesPinnedSection } from '../components/FeaturesPinnedSection';
 import { HeroRealEarth3D } from '../components/HeroRealEarth3D';
 import { HowLeadPulseWorks } from '../components/HowLeadPulseWorks';
 import { LeadPulseWordmark } from '../components/LeadPulseWordmark';
+import { ProofGrid } from '../components/ProofGrid';
 import { RealisticSnowfall } from '../components/RealisticSnowfall';
 import { AppRoute } from '../types';
 
@@ -16,7 +17,7 @@ const NICHES = [
   'Roofers',
   'Cleaners',
   'Electricians',
-  'HVAC',
+  'Heating & cooling',
   'Lawyers',
   'Accountants',
   'Gyms',
@@ -140,7 +141,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 onClick={() => onNavigate('seo-audit')}
                 className="font-sans text-body-sm text-muted hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                SEO Audit
+                Free SEO check
               </button>
             </nav>
 
@@ -171,11 +172,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
 
           <div className="hero-copy">
             <h1 className="font-serif text-[clamp(1.7rem,3.4vw,2.6rem)] leading-[1.1] tracking-[-0.015em] text-ink text-balance max-w-[24ch]">
-              Find leads that are ready to buy
+              Find local businesses worth pitching
             </h1>
             <p className="font-sans text-body-md sm:text-body-lg text-muted max-w-[34rem] text-pretty">
-              LeadPulse scans local businesses, drops the dead ends, and hands you the owners who
-              actually answer — verified emails, missing websites and live buying signals.
+              LeadPulse scans local businesses, drops the ones that already have everything, and
+              shows you exactly who to contact — with verified emails, missing websites and
+              websites that need work.
             </p>
             <div className="hero-actions">
               <button
@@ -199,6 +201,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
               >
                 How it works
               </a>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-sans text-body-sm text-muted">
+              <span className="font-semibold text-ink">25 free leads</span>
+              <span aria-hidden="true" className="text-taupe/70">·</span>
+              <span>No account needed</span>
+              <span aria-hidden="true" className="text-taupe/70">·</span>
+              <span>No card required</span>
             </div>
           </div>
         </section>
@@ -226,7 +235,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 onClick={() => onNavigate('dashboard')}
                 className="absolute bottom-3.5 left-3.5 sm:bottom-5 sm:left-5 z-10 bg-cream-light border border-hairline rounded-card px-4 py-3 flex flex-col items-start gap-1 text-left max-w-[225px] shadow-[0_12px_32px_rgba(0,0,0,0.34)] hover:border-taupe transition-colors cursor-pointer"
               >
-                <span className="font-sans text-label-xs text-muted uppercase">Live run preview</span>
+                <span className="font-sans text-label-xs text-muted uppercase">Sample run</span>
                 <div className="flex items-baseline gap-2">
                   <span className="font-serif text-[30px] leading-none text-ink tabular-nums">1,248</span>
                   <span className="font-sans text-label-sm text-ink">Total Leads Found</span>
@@ -240,7 +249,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
               {/* Static interaction cue */}
               <div className="pointer-events-none hidden sm:flex items-center gap-1.5 absolute bottom-5 right-5 z-10 px-3 py-1.5 rounded-full bg-[#0D1322]/90 border border-white/15 text-cream-light/85 font-sans text-label-xs">
                 <span className="material-symbols-outlined text-[15px]">3d_rotation</span>
-                <span>Drag to rotate</span>
+                <span>Drag to rotate the globe</span>
               </div>
             </div>
           </section>
@@ -272,8 +281,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
           className="relative z-10 bg-cream h-14 sm:h-24 border-y border-hairline/60"
         />
 
-        {/* FEATURES — PINNED 4-STEP SCROLL SEQUENCE */}
+        {/* FEATURES — PINNED 5-STEP SCROLL SEQUENCE */}
         <FeaturesPinnedSection />
+
+        <ProofGrid />
 
         {/* LOWER SECTIONS */}
         <div className="relative z-10 flex-1 w-full max-w-[1160px] mx-auto px-6 sm:px-10 pt-24 pb-20 flex flex-col gap-28">
@@ -338,8 +349,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
             </div>
             <div className="flex flex-col gap-1.5">
               <span className="font-serif text-stat-serif text-[#241F18] tabular-nums">88%</span>
-              <span className="font-sans text-body-sm text-[#4A4235] font-medium">No Website Accuracy</span>
+              <span className="font-sans text-body-sm text-[#4A4235] font-medium">
+                No-website accuracy (410 of 464)
+              </span>
             </div>
+            <p className="col-span-2 lg:col-span-4 pt-2 border-t border-hairline font-sans text-label-xs text-muted">
+              Sample run — 1,248 leads from a single search. Your results depend on your market.
+            </p>
           </section>
 
           {/* CLOSING CTA — REALISTIC SNOWY ALPINE MOUNTAIN + LIVE FALLING SNOW */}
@@ -380,6 +396,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
           <div className="max-w-[1160px] w-full mx-auto px-6 sm:px-10 pb-8 flex flex-wrap items-center justify-between gap-4">
             <span className="font-sans text-body-sm text-[#433B2F] font-medium">© 2026 LeadPulse</span>
             <nav aria-label="Footer" className="flex flex-wrap items-center gap-6">
+              <a
+                href="mailto:support@leadpulse.app"
+                className="font-sans text-body-sm text-[#433B2F] font-medium hover:text-[#241F18] transition-colors"
+              >
+                support@leadpulse.app
+              </a>
               <button
                 type="button"
                 onClick={() => onNavigate('contact')}

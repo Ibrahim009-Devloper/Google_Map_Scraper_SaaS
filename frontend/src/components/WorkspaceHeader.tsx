@@ -98,13 +98,16 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
               onClick={() => onNavigate('seo-audit')}
               className={navLinkClass(activeRoute === 'seo-audit')}
             >
-              SEO Audit
+              SEO check
             </button>
           </nav>
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0 relative">
-          <span className="hidden xl:inline-flex items-center px-3 py-1.5 rounded-full bg-page border border-hairline font-mono text-label-sm text-ink tabular-nums whitespace-nowrap">
+          <span
+            title="1 credit = 1 lead"
+            className="hidden xl:inline-flex items-center px-3 py-1.5 rounded-full bg-page border border-hairline font-mono text-label-sm text-ink tabular-nums whitespace-nowrap"
+          >
             {credits.toLocaleString()} credits
           </span>
 
@@ -186,7 +189,7 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
               onClick={() => onNavigate('pricing')}
               className="px-4 py-2 rounded-full brand-gradient-btn text-card font-body text-body-sm font-semibold hover:opacity-95 transition-opacity shrink-0 whitespace-nowrap cursor-pointer"
             >
-              {session.plan === 'Starter' ? 'Go Pro' : `${session.plan} Plan`}
+              {session.plan === 'Starter' ? 'Upgrade plan' : 'Plans & billing'}
             </button>
           )}
 
@@ -222,7 +225,7 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
                   }}
                   className="text-left px-2.5 py-1.5 rounded-sm font-body text-body-sm text-ink hover:bg-page cursor-pointer"
                 >
-                  Run Custom SEO Audit
+                  Run an SEO check
                 </button>
                 <button
                   type="button"

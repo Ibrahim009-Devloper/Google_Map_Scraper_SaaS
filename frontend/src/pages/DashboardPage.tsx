@@ -514,7 +514,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   };
 
   return (
-    <div className="bg-page text-ink font-body antialiased min-h-screen flex flex-col">
+    <div className="bg-page text-ink font-body antialiased min-h-screen flex flex-col overflow-x-clip">
       <WorkspaceHeader
         activeRoute="dashboard"
         onNavigate={onNavigate}
@@ -531,10 +531,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         <section className="flex flex-col items-center gap-7">
           <div className="dash-later dl-1 text-center max-w-3xl flex flex-col gap-3">
             <h1 className="font-hero-display text-hero-display-dash text-ink tracking-tight text-balance">
-              Find leads that are <em className="italic font-semibold">ready to buy.</em>
+              Find local businesses <em className="italic font-semibold">worth pitching.</em>
             </h1>
             <p className="font-body text-body-lg text-muted max-w-2xl mx-auto">
-              Harvest Google Maps leads, extract verified public emails, and pitch with instant SEO audits — client-ready in minutes.
+              Search Google Maps, collect verified public emails, and check each website before you
+              pitch.
             </p>
           </div>
 
@@ -563,6 +564,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               aria-label="Search prompt"
               className="w-full px-3 py-2 border-0 bg-transparent text-ink font-body text-body-lg placeholder:text-muted focus:ring-0 focus:outline-none resize-none"
             />
+            <p className="-mt-1 px-3 font-body text-label-xs text-muted">
+              Say what you want in plain English. Add “with email” for verified emails only, or
+              “no website” for businesses that need a site.
+            </p>
 
             {scrapeError && (
               <div className="px-3.5 py-2.5 rounded-sm bg-accent-red-bg border border-accent-red/20 text-accent-red font-body text-body-sm">
@@ -588,9 +593,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     }
                     className="appearance-none bg-none pl-8 pr-8 py-1.5 rounded-full border border-hairline bg-page text-ink font-body text-body-sm focus:border-brand-blue focus:ring-0 cursor-pointer"
                   >
-                    <option value="100">Up to 100 leads</option>
-                    <option value="250">Up to 250 leads</option>
-                    <option value="500">Up to 500 leads</option>
+                    <option value="100">100 leads per search</option>
+                    <option value="250">250 leads per search</option>
+                    <option value="500">500 leads per search</option>
                     <option value="custom">Custom limit</option>
                   </select>
                   <span
@@ -618,7 +623,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   <span className="material-symbols-outlined text-[16px] text-brand-blue" aria-hidden="true">
                     auto_awesome
                   </span>
-                  <span>AI Planner auto-detects emails, SEO &amp; website conditions from your prompt</span>
+                  <span>LeadPulse reads your prompt and works out emails, website checks and SEO for you</span>
                 </span>
               </div>
 
@@ -649,10 +654,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   >
                     {isScraping ? 'progress_activity' : 'bolt'}
                   </span>
-                  <span>{isScraping ? 'Harvesting...' : 'Start Scraping'}</span>
+                  <span>{isScraping ? 'Searching...' : 'Start search'}</span>
                 </button>
               </div>
             </div>
+            <p className="px-1 font-body text-label-xs text-muted">
+              1 credit = 1 lead. Most searches finish in about 90 seconds for 500 leads. Nothing
+              is charged until the search starts.
+            </p>
             {liveStatusText && (
               <div
                 role="status"
@@ -753,7 +762,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 >
                   {realJobHistory.map((job) => (
                     <option key={job.id} value={job.id}>
-                      {job.locationLabel} ({job.totalLeads.toLocaleString()}) · {job.createdAt}
+                      {job.locationLabel} · {job.totalLeads.toLocaleString()} leads · {job.createdAt}
                     </option>
                   ))}
                 </select>
@@ -795,7 +804,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </article>
 
             <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col justify-between gap-3">
-              <span className="font-body text-body-sm text-muted">Reachable Website Share</span>
+              <span className="font-body text-body-sm text-muted">Have a reachable website</span>
               <span className="font-mono text-stat text-accent-blue tabular-nums">
                 {displayedTotalLeads > 0 ? `${hasWebsitePercent}%` : '—'}
               </span>
@@ -815,18 +824,21 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <div className="flex flex-col gap-1">
               <div className="flex flex-wrap items-center gap-3">
                 <h2 id="feed-heading" className="font-headline text-h2 text-ink">
-                  Live Leads Feed
+                  Your leads
                 </h2>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent-red-bg text-live-red font-mono text-label-xs">
-                  <span className="w-2 h-2 rounded-full bg-live-red animate-pulse" />
-                  <span>LIVE</span>
-                </span>
+                {isScraping && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent-red-bg text-live-red font-mono text-label-xs">
+                    <span className="w-2 h-2 rounded-full bg-live-red animate-pulse" />
+                    <span>LIVE</span>
+                  </span>
+                )}
                 <span className="px-2.5 py-0.5 rounded-sm bg-page border border-hairline font-mono text-label-xs text-muted">
-                  {isPreviewData ? 'DESIGN PREVIEW DATA' : 'LIVE HARVEST DATA'}
+                  {isPreviewData ? 'SAMPLE DATA' : 'SAVED RESULTS'}
                 </span>
               </div>
               <p className="font-body text-body-md text-muted">
-                Newest leads first — website scan, email and SEO score included.
+                Newest first. Every lead shows the website check, email and SEO score where we could
+                get them.
               </p>
             </div>
 
@@ -839,7 +851,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 }}
                 className="px-3.5 py-2 rounded-sm bg-card border border-hairline text-ink font-body text-body-sm hover:border-brand-blue cursor-pointer whitespace-nowrap"
               >
-                Download Feed CSV
+                Download shown leads (CSV)
               </button>
               <button
                 type="button"
@@ -864,7 +876,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 }}
                 className="px-3.5 py-2 rounded-sm bg-card border border-hairline text-ink font-body text-body-sm hover:border-brand-blue cursor-pointer whitespace-nowrap"
               >
-                Export Excel XLSX
+                Download Excel (XLSX)
               </button>
               <button
                 type="button"
@@ -889,7 +901,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 }}
                 className="px-4 py-2 rounded-sm brand-gradient-btn text-card font-body text-body-sm font-semibold cursor-pointer whitespace-nowrap"
               >
-                Download All CSV
+                Download all leads (CSV)
               </button>
               <button
                 type="button"
@@ -926,23 +938,36 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </div>
           </div>
 
+          <p className="font-body text-label-xs text-muted -mt-1">
+            Excel is the best file for pitching. CSV opens in any spreadsheet. JSON is for
+            developers.
+          </p>
+
           {/* Tabs + Search Field */}
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-1.5 bg-card border border-hairline rounded-md p-1">
               {(
                 [
-                  { key: 'all', label: 'All Leads' },
+                  { key: 'all', label: 'All leads' },
                   ...(!pendingStartPrompt && hasWebsiteIntel
                     ? [
-                        { key: 'matched' as const, label: `Matched (${intelCounts.matched})` },
+                        {
+                          key: 'matched' as const,
+                          label: `Matched to prompt (${intelCounts.matched})`,
+                        },
                         ...(intelCounts.bonus > 0
-                          ? [{ key: 'bonus' as const, label: `Bonus: Uncertain (${intelCounts.bonus})` }]
+                          ? [
+                              {
+                                key: 'bonus' as const,
+                                label: `Bonus — not sure (${intelCounts.bonus})`,
+                              },
+                            ]
                           : []),
                       ]
                     : []),
                   { key: 'noweb', label: 'No Website' },
                   { key: 'email', label: 'With Email' },
-                  { key: 'hot', label: 'Hot Priority' },
+                  { key: 'hot', label: 'High priority' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -977,6 +1002,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               />
             </div>
           </div>
+
+          <p className="font-body text-label-xs text-muted -mt-1">
+            “Matched to prompt” means the condition was confirmed on the website. Bonus leads are
+            extra and are not counted in your limit.
+          </p>
 
           {/* Lead Cards List */}
           <div id="lead-cards-list" className="flex flex-col gap-3">
@@ -1044,7 +1074,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                           >
                             star
                           </span>
-                          <span>{item.rating}</span>
+                          <span title="Google rating out of 5">{item.rating} / 5</span>
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-3 font-body text-body-sm text-muted">
@@ -1053,7 +1083,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       </div>
                       {item.websiteIntel && item.websiteIntel.evidence.length > 0 && (
                         <p className="font-body text-label-xs text-muted truncate max-w-xl" title={item.websiteIntel.evidence.join(' • ')}>
-                          Proof: {item.websiteIntel.evidence.slice(0, 2).join(' · ')}
+                          Proof from their website: {item.websiteIntel.evidence.slice(0, 2).join(' · ')}
                         </p>
                       )}
                     </div>
@@ -1064,22 +1094,22 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       <>
                         {item.websiteIntel.status === 'matched' && (
                           <span className="px-2.5 py-0.5 rounded-full bg-accent-green-bg text-accent-green font-mono text-label-xs whitespace-nowrap">
-                            MATCHED · {Math.round(item.websiteIntel.confidence * 100)}%
+                            Matched · {Math.round(item.websiteIntel.confidence * 100)}% sure
                           </span>
                         )}
                         {item.websiteIntel.status === 'uncertain' && (
                           <span className="px-2.5 py-0.5 rounded-full bg-accent-amber-bg text-accent-amber font-mono text-label-xs whitespace-nowrap">
-                            UNCERTAIN · BONUS
+                            Bonus · not sure
                           </span>
                         )}
                         {item.websiteIntel.status === 'unknown' && (
                           <span className="px-2.5 py-0.5 rounded-full bg-page border border-hairline text-muted font-mono text-label-xs whitespace-nowrap">
-                            UNKNOWN · BONUS
+                            Bonus · couldn't check
                           </span>
                         )}
                         {item.websiteIntel.platform && item.websiteIntel.platform !== 'unknown' && (
                           <span className="px-2.5 py-0.5 rounded-full bg-page border border-hairline text-ink font-mono text-label-xs whitespace-nowrap">
-                            {item.websiteIntel.platform}
+                            Built with {item.websiteIntel.platform}
                           </span>
                         )}
                       </>
@@ -1145,7 +1175,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         onClick={() => handleDownloadLeadPdf(item)}
                         className="px-3 py-1 rounded-full bg-card border border-brand-blue text-brand-blue font-body text-label-xs font-semibold hover:bg-brand-blue hover:text-card inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60"
                       >
-                        {downloadingPdfId === item.id ? 'Building PDF...' : 'Full SEO PDF'}
+                        {downloadingPdfId === item.id ? 'Building PDF...' : 'Download SEO PDF'}
                       </button>
                     )}
 
@@ -1154,7 +1184,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       onClick={() => onOpenLeadSeo(item)}
                       className="px-3 py-1 rounded-full bg-page border border-hairline text-ink font-body text-label-xs font-semibold hover:border-brand-blue inline-flex items-center cursor-pointer whitespace-nowrap"
                     >
-                      View SEO
+                      View SEO report
                     </button>
                   </div>
                 </article>
@@ -1187,7 +1217,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </span>
             <h3 className="font-headline text-card-title text-ink">Google Maps Data</h3>
             <p className="font-body text-body-sm text-muted text-balance">
-              Extract verified business names, ratings, phone numbers, and street addresses in minutes.
+              Business name, Google rating, phone number and street address — collected for you.
             </p>
           </article>
 
@@ -1197,7 +1227,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </span>
             <h3 className="font-headline text-card-title text-ink">Website Scan</h3>
             <p className="font-body text-body-sm text-muted text-balance">
-              Automatically detect missing websites, broken domains, CMS platforms, and public emails.
+              Spot missing or unreachable websites, see what each site is built on, and find public emails.
             </p>
           </article>
 
@@ -1207,7 +1237,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </span>
             <h3 className="font-headline text-card-title text-ink">SEO Health Score</h3>
             <p className="font-body text-body-sm text-muted text-balance">
-              Score every prospect from 0 to 100 so you can pitch high-impact web fixes first.
+              Every website gets a 0–100 score (higher is better) so you can pitch the biggest fixes first.
             </p>
           </article>
 
@@ -1215,9 +1245,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <span className="material-symbols-outlined text-[22px] text-brand-sky" aria-hidden="true">
               auto_awesome
             </span>
-            <h3 className="font-headline text-card-title text-ink">AI Icebreakers</h3>
+            <h3 className="font-headline text-card-title text-ink">Pitch ideas included</h3>
             <p className="font-body text-body-sm text-muted text-balance">
-              Generate tailored outreach openers referencing each business&rsquo;s website and rating gaps.
+              Each SEO report includes a ready-to-use opener based on the website and its rating gap.
             </p>
           </article>
         </section>

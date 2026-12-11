@@ -372,7 +372,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               className={`font-sans text-body-md text-muted ${itemClass}`}
               style={staggerStyle(2)}
             >
-              Start harvesting local leads with 50 free trial credits — no card required.
+              Create your free account — no card required. New accounts are reviewed before their
+              first search. Not ready? Try 25 leads as a guest, with no account at all.
             </p>
           </div>
 
