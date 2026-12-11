@@ -25,7 +25,7 @@ import platform
 from typing import Optional, List, Dict, Any
 
 import aiosqlite
-from fastapi import FastAPI, Request, Response, Header, HTTPException, Query, status
+from fastapi import FastAPI, Request, Response, Header, HTTPException, Query, UploadFile, File, status
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
@@ -169,6 +169,12 @@ if FRONTEND_DIR.exists():
     async def serve_config_js():
         return FileResponse(str(FRONTEND_DIR / "config.js"), media_type="application/javascript")
 
+    @app.get("/admin.css", tags=["Frontend"])
+    async def serve_admin_css():
+        # Compiled Tailwind for the admin console (frontend/admin.css, built by
+        # `npm run build:admin`). Explicit route so it resolves on every host.
+        return FileResponse(str(FRONTEND_DIR / "admin.css"), media_type="text/css")
+
     @app.get("/", tags=["Frontend"])
     async def serve_frontend():
         dist_index = FRONTEND_DIST_DIR / "index.html"
@@ -190,14 +196,16 @@ if FRONTEND_DIR.exists():
 def health_check():
     neon = neon_db.check_neon_health()
     supa_ok = user_store.cloud_available()
+    tool_cfg = temp_store.get_tool_settings_sync()
     return {
-        "status": "active",
+        "status": "maintenance" if tool_cfg.get("maintenance_mode") else "active",
         "service": "LeadPulse Harvester Pro",
         "supabase_connected": supa_ok,
         "neon_connected": neon["connected"],
         "database_connected": bool(supa_ok or neon["connected"]),
         "storage": user_store.storage_status().get("mode"),
-        "anonymous_lead_limit": ANONYMOUS_LEAD_LIMIT,
+        "anonymous_lead_limit": int(tool_cfg.get("anonymous_lead_limit", ANONYMOUS_LEAD_LIMIT)),
+        "maintenance_mode": bool(tool_cfg.get("maintenance_mode", False)),
     }
 
 
@@ -573,6 +581,12 @@ class ReviewSubmitRequest(BaseModel):
 
 @app.post("/api/auth/register", tags=["Auth"])
 async def register_new_user(payload: RegisterRequest):
+    tool_cfg = temp_store.get_tool_settings_sync()
+    if not tool_cfg.get("allow_new_signups", True):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="New account registration is currently paused by the administrator.",
+        )
     clean_email = payload.email.strip().lower()
     email_check = security.verify_real_email_domain(clean_email)
     if not email_check.get("valid"):
@@ -589,12 +603,15 @@ async def register_new_user(payload: RegisterRequest):
     if not ok:
         temp_store.log_event_sync("WARN", "auth", f"Registration rejected: '{clean_email}' already exists.")
         raise HTTPException(status_code=409, detail="Email already registered. Please sign in.")
-    temp_store.log_event_sync("INFO", "auth", f"New account registered with 100 free credits: '{clean_email}'.")
+    bonus_credits = int(tool_cfg.get("signup_bonus_credits", 100))
+    if bonus_credits != 100:
+        security.set_user_limit(clean_email, bonus_credits)
+    temp_store.log_event_sync("INFO", "auth", f"New account registered with {bonus_credits} free credits: '{clean_email}'.")
     return {
         "status": "success",
-        "message": "Account created with 100 free credits (100 leads).",
+        "message": f"Account created with {bonus_credits} free credits ({bonus_credits} leads).",
         "email": clean_email,
-        "credits": 100,
+        "credits": bonus_credits,
         "storage": user_store.storage_status().get("mode"),
     }
 
@@ -650,18 +667,20 @@ async def get_client_quota(
             "storage": user_store.storage_status().get("mode"),
         }
 
+    tool_cfg = temp_store.get_tool_settings_sync()
+    live_anon_limit = int(tool_cfg.get("anonymous_lead_limit", ANONYMOUS_LEAD_LIMIT))
     session_owner = security.get_client_identifier(request)
     anon_usage = await temp_store.get_anonymous_usage(session_owner)
     current_scraped = anon_usage["total_leads_scraped"]
     jobs_count = anon_usage["jobs_count"]
-    remaining = max(0, ANONYMOUS_LEAD_LIMIT - current_scraped)
+    remaining = max(0, live_anon_limit - current_scraped)
     return {
         "is_authenticated": False,
         "session_owner": session_owner,
         "total_leads_scraped": current_scraped,
         "used": current_scraped,
         "jobs_count": jobs_count,
-        "limit": ANONYMOUS_LEAD_LIMIT,
+        "limit": live_anon_limit,
         "remaining": remaining,
         "job_limit": ANONYMOUS_JOB_LIMIT,
         "is_limit_reached": remaining <= 0,
@@ -757,15 +776,33 @@ async def start_scraping_job(
         client_ip = session_owner.replace("anon_ip_", "").replace("_", ".")
         user_email = f"Guest ({client_ip})"
 
-    # Guest limit: 200 leads total. More than 200 requires login + admin approval.
+    tool_cfg = temp_store.get_tool_settings_sync()
+    if tool_cfg.get("maintenance_mode"):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(tool_cfg.get("maintenance_message") or "System is currently in maintenance mode."),
+        )
+    live_anon_limit = int(tool_cfg.get("anonymous_lead_limit", ANONYMOUS_LEAD_LIMIT))
+    live_max_per_job = int(tool_cfg.get("max_leads_per_job", 500))
+
+    # Guest limit enforcement (controlled via Sensitive Vault)
     if not is_authenticated:
+        if not tool_cfg.get("allow_guest_scraping", True):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "status": "login_required",
+                    "code": "LOGIN_REQUIRED",
+                    "message": "Guest scraping is currently disabled. Please create a free account or sign in.",
+                },
+            )
         anon_usage = await temp_store.get_anonymous_usage(session_owner)
-        remaining_free = max(0, ANONYMOUS_LEAD_LIMIT - anon_usage["total_leads_scraped"])
-        requested = payload.target_leads or 100
-        if remaining_free <= 0 or requested > ANONYMOUS_LEAD_LIMIT:
+        remaining_free = max(0, live_anon_limit - anon_usage["total_leads_scraped"])
+        requested = payload.target_leads or min(live_anon_limit, 100)
+        if remaining_free <= 0 or requested > live_anon_limit:
             if remaining_free <= 0:
                 message = (
-                    f"Free limit reached ({anon_usage['total_leads_scraped']}/{ANONYMOUS_LEAD_LIMIT}). "
+                    f"Free limit reached ({anon_usage['total_leads_scraped']}/{live_anon_limit}). "
                     "Sign in and get admin approval to continue."
                 )
             else:
@@ -783,6 +820,10 @@ async def start_scraping_job(
             )
         effective_limit_for_job = min(requested, remaining_free)
         max_allowed_for_job = remaining_free
+    else:
+        if effective_limit_for_job is not None:
+            effective_limit_for_job = min(effective_limit_for_job, live_max_per_job)
+        max_allowed_for_job = min(max_allowed_for_job, live_max_per_job)
 
     # Concurrency Lock: 1 active job per user/IP (Fix #3: atomic claim,
     # so concurrent requests cannot both pass the check before registering).
@@ -841,12 +882,18 @@ async def start_scraping_job(
         # 100% Prompt-Driven Planner: preserve planner-detected enrichment, email, SEO,
         # and Website Intelligence settings. Legacy payload booleans act strictly as
         # additive OR overrides when explicitly True (never clobbering planner flags to False).
-        should_audit_seo = bool(action_plan.enrichment.audit_seo or payload.audit_seo)
+        should_audit_seo = bool(
+            (action_plan.enrichment.audit_seo or payload.audit_seo)
+            and tool_cfg.get("enable_seo_audit", True)
+        )
         should_must_have_email = bool(action_plan.filters.must_have_email or payload.must_have_email)
         should_run_intel = bool(
             getattr(action_plan, "website_intelligence", None)
             and action_plan.website_intelligence.enabled
+            and tool_cfg.get("enable_website_intelligence", True)
         )
+        if getattr(action_plan, "website_intelligence", None) and not tool_cfg.get("enable_website_intelligence", True):
+            action_plan.website_intelligence.enabled = False
         should_scrape_web = bool(
             action_plan.enrichment.enabled
             or payload.scrape_website
@@ -1847,8 +1894,18 @@ async def get_admin_diagnostics(
 
 @app.get("/api/site-content", tags=["Public"])
 async def get_public_site_content():
-    """Returns admin-editable About This Tool, About, Contact Us, and visibility settings."""
-    return await asyncio.to_thread(temp_store.get_site_content_sync)
+    """Returns admin-editable public page copy, images, visibility, and safe runtime flags."""
+    content = await asyncio.to_thread(temp_store.get_site_content_sync)
+    tool_cfg = await asyncio.to_thread(temp_store.get_tool_settings_sync)
+    result = dict(content)
+    result["maintenance_mode"] = bool(tool_cfg.get("maintenance_mode", False))
+    result["maintenance_message"] = str(tool_cfg.get("maintenance_message") or "")
+    result["allow_new_signups"] = bool(tool_cfg.get("allow_new_signups", True))
+    result["allow_guest_scraping"] = bool(tool_cfg.get("allow_guest_scraping", True))
+    result["signup_bonus_credits"] = int(tool_cfg.get("signup_bonus_credits", 100))
+    result["anonymous_lead_limit"] = int(tool_cfg.get("anonymous_lead_limit", ANONYMOUS_LEAD_LIMIT))
+    result["enable_dodo_checkout"] = bool(tool_cfg.get("enable_dodo_checkout", True))
+    return result
 
 
 @app.get("/api/admin/site-content", tags=["Admin"])
@@ -1873,6 +1930,193 @@ async def update_admin_site_content(
     else:
         updated = await asyncio.to_thread(temp_store.set_site_content_sync, body)
     return updated
+
+
+# ---------------------------------------------------------------------------
+# Admin Image / Media Uploads for Site Content Studio
+# ---------------------------------------------------------------------------
+
+UPLOADS_DIR = Path(__file__).resolve().parent.parent / "data" / "uploads"
+_ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"}
+_SAFE_ASSET_RE = re.compile(r"^[a-zA-Z0-9_-]+\.(png|jpg|jpeg|webp|gif|avif)$", re.IGNORECASE)
+_MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
+
+
+@app.post("/api/admin/upload-asset", tags=["Admin"])
+async def upload_admin_asset(
+    file: UploadFile = File(...),
+    authorization: Optional[str] = Header(None),
+):
+    """Admin-only: uploads an image for the Content Studio and returns its public /api/assets/... URL."""
+    security.require_admin_user(authorization)
+    orig_name = (file.filename or "").strip()
+    ext = Path(orig_name).suffix.lower()
+    if ext not in _ALLOWED_IMAGE_EXTS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported image type. Allowed: PNG, JPG, JPEG, WEBP, GIF, AVIF.",
+        )
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(data) > _MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image too large. Maximum size is 5 MB.")
+
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    safe_filename = f"cms_{uuid.uuid4().hex[:16]}{ext}"
+    target = UPLOADS_DIR / safe_filename
+    await asyncio.to_thread(target.write_bytes, data)
+    temp_store.log_event_sync("INFO", "admin", f"Uploaded CMS image asset: {safe_filename} ({len(data)} bytes).")
+    return {
+        "status": "uploaded",
+        "filename": safe_filename,
+        "url": f"/api/assets/{safe_filename}",
+        "size": len(data),
+    }
+
+
+@app.get("/api/assets/{filename}", tags=["Public"])
+async def serve_uploaded_asset(filename: str):
+    """Serves admin-uploaded CMS images safely."""
+    if not _SAFE_ASSET_RE.match(filename or ""):
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    target = UPLOADS_DIR / filename
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    return FileResponse(str(target), headers={"Cache-Control": "public, max-age=86400"})
+
+
+# ---------------------------------------------------------------------------
+# Sensitive Controls Vault (Protected by Separate Password)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/admin/sensitive/status", tags=["Admin Sensitive"])
+async def get_sensitive_vault_status(
+    authorization: Optional[str] = Header(None),
+    x_sensitive_token: Optional[str] = Header(None, alias="X-Sensitive-Token"),
+):
+    """Admin-only: checks whether the separate Sensitive Vault password is set and currently unlocked."""
+    security.require_admin_user(authorization)
+    return {
+        "configured": security.is_sensitive_password_configured(),
+        "unlocked": security.is_sensitive_token_valid(x_sensitive_token),
+    }
+
+
+@app.post("/api/admin/sensitive/setup", tags=["Admin Sensitive"])
+async def setup_sensitive_vault_password(
+    payload: dict,
+    authorization: Optional[str] = Header(None),
+):
+    """Admin-only: one-time setup for the separate Sensitive Vault password."""
+    security.require_admin_user(authorization)
+    password = str((payload or {}).get("password") or "")
+    res = security.setup_sensitive_password(password)
+    if not res.get("ok"):
+        raise HTTPException(status_code=res.get("status", 400), detail=res.get("message"))
+    token, ttl = security.issue_sensitive_token()
+    temp_store.log_event_sync("WARN", "security", "Separate Sensitive Vault password configured for the first time.")
+    return {"status": "configured", "sensitive_token": token, "expires_in": ttl}
+
+
+@app.post("/api/admin/sensitive/unlock", tags=["Admin Sensitive"])
+async def unlock_sensitive_vault(
+    request: Request,
+    payload: dict,
+    authorization: Optional[str] = Header(None),
+):
+    """Admin-only: verifies the separate Sensitive Vault password and returns a short-lived vault token."""
+    security.require_admin_user(authorization)
+    if not security.is_sensitive_password_configured():
+        raise HTTPException(status_code=409, detail="Sensitive vault password is not set yet. Complete setup first.")
+    ip = get_remote_address(request)
+    allowed, retry_after = security.sensitive_rate_allowed(ip)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many failed sensitive vault attempts. Try again in {retry_after}s.",
+        )
+    password = str((payload or {}).get("password") or "")
+    if not security.verify_sensitive_password(password):
+        security.record_sensitive_failure(ip)
+        temp_store.log_event_sync("WARN", "security", f"Failed Sensitive Vault unlock attempt from {ip}.")
+        raise HTTPException(status_code=401, detail="Invalid sensitive vault password.")
+    security.clear_sensitive_failures(ip)
+    token, ttl = security.issue_sensitive_token()
+    temp_store.log_event_sync("INFO", "security", f"Sensitive Vault unlocked from {ip}.")
+    return {"status": "unlocked", "sensitive_token": token, "expires_in": ttl}
+
+
+@app.post("/api/admin/sensitive/lock", tags=["Admin Sensitive"])
+async def lock_sensitive_vault(
+    authorization: Optional[str] = Header(None),
+    x_sensitive_token: Optional[str] = Header(None, alias="X-Sensitive-Token"),
+):
+    """Admin-only: immediately locks the Sensitive Vault session."""
+    security.require_admin_user(authorization)
+    security.revoke_sensitive_token(x_sensitive_token)
+    return {"status": "locked"}
+
+
+@app.post("/api/admin/sensitive/change-password", tags=["Admin Sensitive"])
+async def change_sensitive_vault_password(
+    payload: dict,
+    authorization: Optional[str] = Header(None),
+    x_sensitive_token: Optional[str] = Header(None, alias="X-Sensitive-Token"),
+):
+    """Double-locked: rotates the separate Sensitive Vault password."""
+    security.require_sensitive_admin(authorization, x_sensitive_token)
+    body = payload or {}
+    res = security.change_sensitive_password(
+        str(body.get("current_password") or ""),
+        str(body.get("new_password") or ""),
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=res.get("status", 400), detail=res.get("message"))
+    token, ttl = security.issue_sensitive_token()
+    temp_store.log_event_sync("WARN", "security", "Sensitive Vault password rotated by admin.")
+    return {"status": "updated", "sensitive_token": token, "expires_in": ttl}
+
+
+@app.get("/api/admin/sensitive/settings", tags=["Admin Sensitive"])
+async def get_sensitive_tool_settings(
+    authorization: Optional[str] = Header(None),
+    x_sensitive_token: Optional[str] = Header(None, alias="X-Sensitive-Token"),
+):
+    """Double-locked: returns live tool controls and masked API key statuses."""
+    security.require_sensitive_admin(authorization, x_sensitive_token)
+    settings = await asyncio.to_thread(temp_store.get_tool_settings_sync)
+    secrets_status = await asyncio.to_thread(temp_store.get_masked_secrets_status_sync)
+    return {"settings": settings, "secrets": secrets_status}
+
+
+@app.put("/api/admin/sensitive/settings", tags=["Admin Sensitive"])
+async def update_sensitive_tool_settings(
+    payload: dict,
+    authorization: Optional[str] = Header(None),
+    x_sensitive_token: Optional[str] = Header(None, alias="X-Sensitive-Token"),
+):
+    """Double-locked: updates live tool controls and optional API key overrides."""
+    security.require_sensitive_admin(authorization, x_sensitive_token)
+    body = payload or {}
+    if body.get("reset_defaults"):
+        settings = await asyncio.to_thread(
+            temp_store.set_tool_settings_sync, temp_store.DEFAULT_TOOL_SETTINGS
+        )
+    elif isinstance(body.get("settings"), dict):
+        settings = await asyncio.to_thread(temp_store.set_tool_settings_sync, body["settings"])
+    else:
+        settings = await asyncio.to_thread(temp_store.set_tool_settings_sync, body)
+
+    if isinstance(body.get("secret_overrides"), dict) and body["secret_overrides"]:
+        await asyncio.to_thread(temp_store.set_secret_overrides_sync, body["secret_overrides"])
+        changed_keys = [k for k in body["secret_overrides"].keys() if k in temp_store.MANAGED_SECRET_KEYS]
+        if changed_keys:
+            temp_store.log_event_sync("WARN", "security", f"Sensitive Vault updated API keys: {', '.join(changed_keys)}")
+
+    temp_store.log_event_sync("INFO", "admin", "Sensitive Vault tool settings updated.")
+    secrets_status = await asyncio.to_thread(temp_store.get_masked_secrets_status_sync)
+    return {"settings": settings, "secrets": secrets_status}
 
 
 @app.get("/api/admin/proxies", tags=["Admin Proxy Pool"])

@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import os
 import re
+import secrets
 import socket
 import threading
 import time
@@ -580,5 +581,142 @@ def require_admin_user(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden: Admin access strictly prohibited. Only verified system owners are authorized.",
+        )
+    return user
+
+
+# ---------------------------------------------------------------------------
+# Separate Sensitive Vault Password & Short-Lived Session Tokens
+# ---------------------------------------------------------------------------
+
+_SENSITIVE_TOKEN_TTL_SECONDS = 30 * 60  # 30 minutes
+_SENSITIVE_MAX_ATTEMPTS = 5
+_SENSITIVE_WINDOW_SECONDS = 15 * 60
+_sensitive_sessions: Dict[str, float] = {}
+_sensitive_sessions_lock = threading.Lock()
+_sensitive_attempts: Dict[str, List[float]] = {}
+_sensitive_attempts_lock = threading.Lock()
+
+
+def _get_env_sensitive_password() -> str:
+    return (os.getenv("ADMIN_SENSITIVE_PASSWORD") or "").strip()
+
+
+def is_sensitive_password_configured() -> bool:
+    """Returns True if a separate Sensitive Vault password is set (in DB or env)."""
+    return bool(temp_store.get_sensitive_password_hash_sync() or _get_env_sensitive_password())
+
+
+def sensitive_rate_allowed(ip: str) -> Tuple[bool, int]:
+    now = time.time()
+    with _sensitive_attempts_lock:
+        attempts = [
+            t for t in _sensitive_attempts.get(ip, [])
+            if (now - t) < _SENSITIVE_WINDOW_SECONDS
+        ]
+        _sensitive_attempts[ip] = attempts
+        if len(attempts) >= _SENSITIVE_MAX_ATTEMPTS:
+            retry_after = int(_SENSITIVE_WINDOW_SECONDS - (now - attempts[0]))
+            return False, max(1, retry_after)
+    return True, 0
+
+
+def record_sensitive_failure(ip: str) -> None:
+    with _sensitive_attempts_lock:
+        _sensitive_attempts.setdefault(ip, []).append(time.time())
+
+
+def clear_sensitive_failures(ip: str) -> None:
+    with _sensitive_attempts_lock:
+        _sensitive_attempts.pop(ip, None)
+
+
+def verify_sensitive_password(password: str) -> bool:
+    """Verifies the separate Sensitive Vault password (DB hash takes precedence over env)."""
+    stored_hash = temp_store.get_sensitive_password_hash_sync()
+    if stored_hash:
+        return user_store.verify_password(password or "", stored_hash)
+    env_pw = _get_env_sensitive_password()
+    if env_pw:
+        return constant_time_equals(password or "", env_pw)
+    return False
+
+
+def setup_sensitive_password(password: str) -> Dict[str, Any]:
+    """One-time setup for the separate Sensitive Vault password (only when unset)."""
+    if is_sensitive_password_configured():
+        return {"ok": False, "status": 409, "message": "Sensitive vault password is already set."}
+    clean = (password or "").strip()
+    if len(clean) < 8:
+        return {"ok": False, "status": 400, "message": "Sensitive password must be at least 8 characters."}
+    if is_weak_password(clean):
+        return {"ok": False, "status": 400, "message": "Please choose a stronger sensitive password."}
+    pw_hash = user_store.hash_password(clean)
+    temp_store.set_sensitive_password_hash_sync(pw_hash)
+    return {"ok": True}
+
+
+def change_sensitive_password(current_password: str, new_password: str) -> Dict[str, Any]:
+    """Rotates the separate Sensitive Vault password and revokes active vault sessions."""
+    if not verify_sensitive_password(current_password):
+        return {"ok": False, "status": 401, "message": "Current sensitive password is incorrect."}
+    clean = (new_password or "").strip()
+    if len(clean) < 8:
+        return {"ok": False, "status": 400, "message": "New sensitive password must be at least 8 characters."}
+    if is_weak_password(clean):
+        return {"ok": False, "status": 400, "message": "Please choose a stronger sensitive password."}
+    pw_hash = user_store.hash_password(clean)
+    temp_store.set_sensitive_password_hash_sync(pw_hash)
+    with _sensitive_sessions_lock:
+        _sensitive_sessions.clear()
+    return {"ok": True}
+
+
+def issue_sensitive_token() -> Tuple[str, int]:
+    """Issues a short-lived Sensitive Vault token (30 minutes TTL)."""
+    token = f"svt_{secrets.token_urlsafe(32)}"
+    expires_at = time.time() + _SENSITIVE_TOKEN_TTL_SECONDS
+    with _sensitive_sessions_lock:
+        # Prune expired tokens
+        now = time.time()
+        expired = [k for k, exp in _sensitive_sessions.items() if exp <= now]
+        for k in expired:
+            _sensitive_sessions.pop(k, None)
+        _sensitive_sessions[token] = expires_at
+    return token, _SENSITIVE_TOKEN_TTL_SECONDS
+
+
+def revoke_sensitive_token(token: Optional[str]) -> None:
+    if not token:
+        return
+    with _sensitive_sessions_lock:
+        _sensitive_sessions.pop(token.strip(), None)
+
+
+def is_sensitive_token_valid(token: Optional[str]) -> bool:
+    if not token or not token.startswith("svt_"):
+        return False
+    now = time.time()
+    with _sensitive_sessions_lock:
+        exp = _sensitive_sessions.get(token.strip())
+        if not exp:
+            return False
+        if exp <= now:
+            _sensitive_sessions.pop(token.strip(), None)
+            return False
+        return True
+
+
+def require_sensitive_admin(
+    authorization: Optional[str] = Header(None),
+    x_sensitive_token: Optional[str] = Header(None, alias="X-Sensitive-Token"),
+    supabase_client: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """Double-lock: requires BOTH valid Admin auth AND an unlocked Sensitive Vault token."""
+    user = require_admin_user(authorization, supabase_client=supabase_client)
+    if not is_sensitive_token_valid(x_sensitive_token):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Sensitive vault is locked. Enter your sensitive password to access these controls.",
         )
     return user

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { RealisticSnowfall } from './RealisticSnowfall';
+import { copy, copyImage, copyList, type SiteContentProps } from '../utils/siteContent';
 
 interface FeatureStepConfig {
   title: string;
@@ -107,7 +108,14 @@ function renderWordSpans(text: string, startDelay: number) {
   ));
 }
 
-export const FeaturesPinnedSection: React.FC = () => {
+export const FeaturesPinnedSection: React.FC<SiteContentProps> = ({ siteContent = {} }) => {
+  const steps = FEATURE_STEPS.map((step, idx) => ({
+    ...step,
+    title: copy(siteContent, `feature_step_${idx + 1}_title`, step.title),
+    paragraph: copy(siteContent, `feature_step_${idx + 1}_body`, step.paragraph),
+    bullets: copyList(siteContent, `feature_step_${idx + 1}_bullets`, step.bullets),
+    imageSrc: copyImage(siteContent, `feature_step_${idx + 1}_image_url`, step.imageSrc),
+  }));
   const sectionRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const stepRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -225,7 +233,7 @@ export const FeaturesPinnedSection: React.FC = () => {
     >
       <div className="how-pin">
         <div className="how-bg" aria-hidden="true">
-          {FEATURE_STEPS.map((step, i) => (
+          {steps.map((step, i) => (
             <img
               key={`${step.title}-${i}`}
               ref={(el) => {
@@ -252,7 +260,7 @@ export const FeaturesPinnedSection: React.FC = () => {
           </div>
 
           <div ref={stageRef} className="how-stage">
-            {FEATURE_STEPS.map((step, i) => {
+            {steps.map((step, i) => {
               const titleWords = step.title.trim().split(/\s+/);
               const paraWords = step.paragraph.trim().split(/\s+/);
               const afterTitle = 20 + titleWords.length * WORD_STAGGER;

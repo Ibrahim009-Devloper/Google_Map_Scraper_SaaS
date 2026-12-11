@@ -255,11 +255,15 @@ def create_product_review(
 
 
 def get_product_reviews(limit: int = 20) -> List[Dict[str, Any]]:
-    """Retrieves recent product reviews for display in the UI feedback section."""
+    """
+    Retrieves recent product reviews for display in the UI feedback section.
+    Fix #5: selects only public columns so reviewer emails are never exposed
+    on the public endpoint.
+    """
     client = get_supabase_client()
     resp = (
         client.table("product_reviews")
-        .select("*")
+        .select("id,user_name,rating,comment,wants_paid_version,created_at")
         .order("created_at", desc=True)
         .limit(limit)
         .execute()

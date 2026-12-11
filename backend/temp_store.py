@@ -1904,6 +1904,140 @@ DEFAULT_SITE_CONTENT: Dict[str, Any] = {
     "contact_whatsapp": "",
     "contact_address": "Remote / Global Support",
     "footer_tagline": "LeadPulse Harvester — Fast, accurate local business leads in plain English.",
+
+    # ---- Site-wide branding -------------------------------------------------
+    "brand_name": "LeadPulse",
+    "site_tagline": "Google Maps lead generation, website scans and SEO audits.",
+
+    # ---- Landing page: navigation ------------------------------------------
+    "nav_how_it_works": "How it works",
+    "nav_features": "Features",
+    "nav_pricing": "Pricing",
+    "nav_seo_check": "Free SEO check",
+    "nav_login": "Log in",
+    "nav_signup": "Create account",
+
+    # ---- Landing page: hero -------------------------------------------------
+    "hero_headline": "Find local businesses worth pitching",
+    "hero_subhead": (
+        "LeadPulse scans local businesses, drops the ones that already have everything, and "
+        "shows you exactly who to contact — with verified emails, missing websites and "
+        "websites that need work."
+    ),
+    "hero_cta_primary": "Get started",
+    "hero_cta_secondary": "How it works",
+    "hero_free_leads": "25 free leads",
+    "hero_note_1": "No account needed",
+    "hero_note_2": "No card",
+    "hero_pricing_link": "See pricing",
+
+    # ---- Landing page: sample run + metrics ---------------------------------
+    "sample_leads_total": "1,248",
+    "sample_no_website": "386",
+    "sample_emails_found": "642",
+    "sample_accuracy": "88%",
+    "sample_accuracy_note": "No-website accuracy (410 of 464)",
+    "sample_caption": "Sample run — 1,248 leads from a single search. Your results depend on your market.",
+
+    # ---- Landing page: trust strip + problem cards --------------------------
+    "trust_strip": "Built for agencies finding local clients",
+    "industries": "Plumbers\nDentists\nRoofers\nCleaners\nElectricians\nHeating & cooling\nLawyers\nAccountants\nGyms\nFlorists\nPharmacies\nRestaurants",
+    "problem_title": "Manual lead hunting stopped working",
+    "problem_card_1_title": "Maps digging eats your day",
+    "problem_card_1_body": "Opening business after business on Google Maps, checking for a website, hunting for an email — hours gone for a handful of leads.",
+    "problem_card_2_title": "Most lists are stale",
+    "problem_card_2_body": "Bought lead lists go out of date fast. Numbers change, businesses close, websites appear — and you pitch the wrong door.",
+    "problem_card_3_title": "No proof to pitch with",
+    "problem_card_3_body": "Without a real score and a real report, your outreach is just another cold email asking for trust.",
+
+    # ---- Landing page: closing CTA ------------------------------------------
+    "cta_title": "Start harvesting leads today",
+    "cta_body": "Create a free account and get 100 credits (100 leads). 1 credit = 1 lead. No card required.",
+    "cta_button": "Create free account",
+
+    # ---- Footer -------------------------------------------------------------
+    "footer_copyright": "© 2026 LeadPulse",
+    "footer_contact_label": "Contact Us",
+    "footer_terms_label": "Terms of Service",
+    "footer_privacy_label": "Privacy Policy",
+    "terms_body": "LeadPulse provides business discovery, publicly listed contact enrichment, and technical website SEO auditing tools for agencies and B2B consultants. Users agree to comply with applicable local outreach and data protection regulations.",
+    "privacy_body": "LeadPulse processes public business directory signals and publicly accessible HTML metadata on demand. Account details and saved workspace runs remain private to your workspace.",
+
+    # ---- How it works (3 steps) ---------------------------------------------
+    "how_title": "How LeadPulse works.",
+    "how_step_1_title": "Describe who you want",
+    "how_step_1_body": "Just type a simple sentence in plain English — who you want, where they are, and what matters to you.",
+    "how_step_2_title": "LeadPulse checks every site",
+    "how_step_2_body": "We collect matching businesses from Google Maps, visit their real websites, and verify every detail before it reaches your list.",
+    "how_step_3_title": "Export and win the client",
+    "how_step_3_body": "Download a clean spreadsheet ready for outreach, or send a branded SEO report showing the business exactly what to fix.",
+
+    # ---- Features (5 pinned steps) ------------------------------------------
+    "feature_step_1_title": "No-website businesses, ready to pitch",
+    "feature_step_1_body": "Find real local businesses that still do not have a website of their own — the easiest prospects to sell a new site to.",
+    "feature_step_1_bullets": "Checks whether a listed link is a real business site or just a social page\nFilters out third-party directories so you never waste time on dead leads\nMarks social-only businesses clearly for fast outreach",
+    "feature_step_2_title": "Verified emails from real websites",
+    "feature_step_2_body": "Collect working business email addresses straight from the company’s own website instead of guessing or buying stale lists.",
+    "feature_step_2_bullets": "Visits Contact, About, and team pages automatically to find real emails\nBlocks directory, helpdesk, and spam-trap addresses before export\nWhen you ask for verified emails, only leads with a confirmed email appear",
+    "feature_step_3_title": "Instant 0–100 SEO health score",
+    "feature_step_3_body": "Spot weak, slow, or outdated business websites at a glance so you know who needs help most and what to pitch first.",
+    "feature_step_3_bullets": "Gives every website a clear 0–100 health score and pitch priority\nLists missing page titles, broken links, and security issues clearly\nLoads Google PageSpeed and site authority on demand for any lead",
+    "feature_step_4_title": "White-label reports and exports",
+    "feature_step_4_body": "Turn any audit into a polished client PDF (your logo, your brand), or download clean spreadsheets ready for your team.",
+    "feature_step_4_bullets": "Add your own agency logo, brand name, and colors to every PDF report\nExport CSV, JSON, or a 3-sheet Excel workbook in a single click\nEvery Excel report sorts website fixes from most urgent to minor",
+    "feature_step_5_title": "AI custom prompts",
+    "feature_step_5_body": "Type any condition in plain English: 'restaurants that sell avocado online', 'agencies that do UK visa processing'. LeadPulse reads each website, confirms the match, and shows the evidence. Uncertain hits are kept as bonus leads, not counted toward your limit.",
+    "feature_step_5_bullets": "Checks store catalogs, menus, and service pages automatically\nMatches yes-and-no rules together, like online delivery with no table booking\nShows the exact website link and quote that proved every match",
+
+    # ---- Editable Images (empty = keep default built-in image) --------------
+    "brand_logo_url": "",
+    "cta_image_url": "",
+    "contact_hero_image_url": "",
+    "how_step_1_image_url": "",
+    "how_step_2_image_url": "",
+    "how_step_3_image_url": "",
+    "feature_step_1_image_url": "",
+    "feature_step_2_image_url": "",
+    "feature_step_3_image_url": "",
+    "feature_step_4_image_url": "",
+    "feature_step_5_image_url": "",
+
+    # ---- Pricing page -------------------------------------------------------
+    "pricing_title": "Simple monthly pricing. Scale as you grow.",
+    "pricing_intro": "Pick a plan that fits your pipeline. Every plan is measured in credits — 1 credit = 1 lead. We email your invoice right away; your workspace activates within 1–2 hours of payment.",
+    "plan_starter_name": "Starter",
+    "plan_starter_tagline": "For solo operators testing the waters.",
+    "plan_starter_price": "$19",
+    "plan_starter_period": "/ month",
+    "plan_starter_credits": "5,000 credits / month",
+    "plan_starter_features": "Google Maps lead extraction\nEmails & phone numbers\nBasic website scan\nCSV export\nWhite-label PDF reports (your logo, your brand)\nDuplicate & junk filtering\nEmail support",
+    "plan_starter_cta": "Choose Starter",
+    "plan_pro_name": "Pro",
+    "plan_pro_tagline": "For freelancers who pitch every week.",
+    "plan_pro_price": "$39",
+    "plan_pro_period": "/ month",
+    "plan_pro_credits": "15,000 credits / month",
+    "plan_pro_badge": "Most popular",
+    "plan_pro_features": "Everything in Starter\nDeep website & CMS scanner\nVerified public email finder\nAutomated SEO health scoring\nFormatted Excel & ready-to-send report templates\nPriority email support",
+    "plan_pro_cta": "Choose Pro",
+    "plan_premium_name": "Premium",
+    "plan_premium_tagline": "For agencies running several clients.",
+    "plan_premium_price": "$79",
+    "plan_premium_period": "/ month",
+    "plan_premium_credits": "Unlimited credits (fair use)",
+    "plan_premium_features": "Everything in Pro\n3 team seats included\nPriority workers & faster runs\nCustom export templates\nDedicated onboarding call\nInvoice & VAT-ready receipts",
+    "plan_premium_cta": "Choose Premium",
+    "onetime_title": "Prefer to pay once? Own it for good.",
+    "onetime_body": "A single payment of $300 unlocks every Premium feature and includes 12 months of updates — no monthly billing, and no renewal until you decide to.",
+    "onetime_price": "$300",
+    "onetime_badge": "ONE-TIME ACCESS",
+    "onetime_cta": "Buy once — $300",
+
+    # ---- Contact page -------------------------------------------------------
+    "contact_email": "support@leadpulse.app",
+    "contact_info_email": "info@empwr3d.io",
+    "contact_hero_title": "Built for agencies that pitch with real proof.",
+    "contact_hero_body": "LeadPulse helps web agencies, local SEO specialists, and B2B consultants discover qualified local businesses directly from live Google Maps signals, enrich public contact details, and generate client-ready white-label SEO audit reports in minutes.",
 }
 
 
@@ -1954,10 +2088,229 @@ def set_site_content_sync(updates: Dict[str, Any]) -> Dict[str, Any]:
     return current
 
 
+# ---------------------------------------------------------------------------
+# Sensitive Tool Controls & Secrets Vault (Protected by Separate Password)
+# ---------------------------------------------------------------------------
+
+DEFAULT_TOOL_SETTINGS: Dict[str, Any] = {
+    "maintenance_mode": False,
+    "maintenance_message": "LeadPulse is currently undergoing scheduled maintenance. Please check back shortly.",
+    "allow_new_signups": True,
+    "allow_guest_scraping": True,
+    "signup_bonus_credits": 100,
+    "anonymous_lead_limit": 25,
+    "max_leads_per_job": 500,
+    "custom_seo_audit_cost": 0,
+    "enable_website_intelligence": True,
+    "enable_seo_audit": True,
+    "enable_dodo_checkout": True,
+    "seo_bulk_max_pages": 6,
+    "seo_deep_max_pages": 20,
+    "website_workers": 10,
+    "plan_starter_credits_num": 5000,
+    "plan_pro_credits_num": 15000,
+    "plan_premium_credits_num": 100000,
+    "plan_onetime_credits_num": 100000,
+}
+
+MANAGED_SECRET_KEYS: List[str] = [
+    "GROQ_API_KEYS",
+    "GEMINI_API_KEYS",
+    "OPENROUTER_API_KEY",
+    "SAMBANOVA_API_KEY",
+    "CLOUDFLARE_API_TOKEN",
+    "CLOUDFLARE_ACCOUNT_ID",
+    "COHERE_API_KEY",
+    "PAGESPEED_API_KEY",
+    "OPEN_PAGERANK_API_KEY",
+    "DODO_PAYMENTS_API_KEY",
+]
+
+
+def get_tool_settings_sync() -> Dict[str, Any]:
+    """Returns live tool control settings from SQLite app_settings."""
+    init_db_sync()
+    merged = dict(DEFAULT_TOOL_SETTINGS)
+    try:
+        with _sync_db_lock:
+            with get_sync_connection() as conn:
+                row = conn.execute(
+                    "SELECT value FROM app_settings WHERE key = 'tool_settings'"
+                ).fetchone()
+                if row and row[0]:
+                    saved = json.loads(row[0])
+                    if isinstance(saved, dict):
+                        for k, v in saved.items():
+                            if k in merged:
+                                merged[k] = v
+    except Exception as exc:
+        print(f"[TempStore] get_tool_settings_sync error: {exc}", flush=True)
+    return merged
+
+
+def set_tool_settings_sync(updates: Dict[str, Any]) -> Dict[str, Any]:
+    """Saves live tool control settings to SQLite app_settings with strict type coercion."""
+    init_db_sync()
+    current = get_tool_settings_sync()
+    for k, default_val in DEFAULT_TOOL_SETTINGS.items():
+        if k not in updates:
+            continue
+        raw_val = updates[k]
+        if isinstance(default_val, bool):
+            current[k] = bool(raw_val)
+        elif isinstance(default_val, int):
+            try:
+                num = int(raw_val)
+            except (TypeError, ValueError):
+                continue
+            if k in {"signup_bonus_credits", "anonymous_lead_limit", "custom_seo_audit_cost"}:
+                num = max(0, min(num, 1_000_000))
+            elif k == "max_leads_per_job":
+                num = max(1, min(num, 100_000))
+            elif k in {"seo_bulk_max_pages", "seo_deep_max_pages"}:
+                num = max(1, min(num, 50))
+            elif k == "website_workers":
+                num = max(1, min(num, 30))
+            else:
+                num = max(0, min(num, 10_000_000))
+            current[k] = num
+        else:
+            current[k] = str(raw_val if raw_val is not None else "").strip()
+    with _sync_db_lock:
+        with get_sync_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at)
+                VALUES ('tool_settings', ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (json.dumps(current, ensure_ascii=False),),
+            )
+            conn.commit()
+    return current
+
+
+def get_sensitive_password_hash_sync() -> Optional[str]:
+    """Returns stored PBKDF2 hash for the separate Sensitive Vault password, if set."""
+    init_db_sync()
+    try:
+        with _sync_db_lock:
+            with get_sync_connection() as conn:
+                row = conn.execute(
+                    "SELECT value FROM app_settings WHERE key = 'sensitive_password_hash'"
+                ).fetchone()
+                return str(row[0]).strip() if row and row[0] else None
+    except Exception:
+        return None
+
+
+def set_sensitive_password_hash_sync(pw_hash: str) -> None:
+    """Stores or rotates the separate Sensitive Vault password hash."""
+    init_db_sync()
+    with _sync_db_lock:
+        with get_sync_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at)
+                VALUES ('sensitive_password_hash', ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (pw_hash,),
+            )
+            conn.commit()
+
+
+def get_secret_overrides_sync() -> Dict[str, str]:
+    """Returns persisted API key overrides from SQLite app_settings."""
+    init_db_sync()
+    try:
+        with _sync_db_lock:
+            with get_sync_connection() as conn:
+                row = conn.execute(
+                    "SELECT value FROM app_settings WHERE key = 'secret_overrides'"
+                ).fetchone()
+                if row and row[0]:
+                    parsed = json.loads(row[0])
+                    if isinstance(parsed, dict):
+                        return {
+                            k: str(v)
+                            for k, v in parsed.items()
+                            if k in MANAGED_SECRET_KEYS and isinstance(v, str)
+                        }
+    except Exception as exc:
+        print(f"[TempStore] get_secret_overrides_sync error: {exc}", flush=True)
+    return {}
+
+
+def set_secret_overrides_sync(updates: Dict[str, Any]) -> Dict[str, str]:
+    """Updates persisted API key overrides and applies them immediately to os.environ."""
+    init_db_sync()
+    current = get_secret_overrides_sync()
+    for key in MANAGED_SECRET_KEYS:
+        if key not in updates:
+            continue
+        val = str(updates[key] or "").strip()
+        if val == "__CLEAR__":
+            current.pop(key, None)
+            os.environ.pop(key, None)
+        elif val:
+            current[key] = val
+            os.environ[key] = val
+    with _sync_db_lock:
+        with get_sync_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at)
+                VALUES ('secret_overrides', ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (json.dumps(current, ensure_ascii=False),),
+            )
+            conn.commit()
+    return current
+
+
+def apply_secret_overrides_to_env_sync() -> None:
+    """Applies any admin-saved API key overrides into os.environ on startup."""
+    overrides = get_secret_overrides_sync()
+    for key, val in overrides.items():
+        if val:
+            os.environ[key] = val
+
+
+def get_masked_secrets_status_sync() -> List[Dict[str, Any]]:
+    """Returns safe masked status of managed API keys (never returns raw secret values)."""
+    overrides = get_secret_overrides_sync()
+    items: List[Dict[str, Any]] = []
+    for key in MANAGED_SECRET_KEYS:
+        effective = (os.getenv(key) or "").strip()
+        configured = bool(effective)
+        masked = ""
+        if configured:
+            tail = effective[-4:] if len(effective) >= 6 else "****"
+            masked = f"••••{tail}"
+        items.append(
+            {
+                "key": key,
+                "configured": configured,
+                "source": "vault" if key in overrides else ("env" if configured else "unset"),
+                "masked": masked,
+            }
+        )
+    return items
+
+
 # Ensure tables and migrations exist on load
 try:
     init_db_sync()
     clean_mock_jobs_sync()
+    apply_secret_overrides_to_env_sync()
 except Exception:
     pass
 

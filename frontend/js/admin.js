@@ -1,10 +1,28 @@
 let adminToken = localStorage.getItem("adminToken") || null;
-const API_BASE = String(window.LEADPULSE_API_BASE || "").trim().replace(/\/+$/, "");
+let sensitiveToken = sessionStorage.getItem("adminSensitiveToken") || null;
+
+function resolveApiBase() {
+  const fromRuntime = String(window.LEADPULSE_API_BASE || "").trim().replace(/\/+$/, "");
+  if (fromRuntime) return fromRuntime;
+  const host = String(window.location.hostname || "").toLowerCase();
+  if (host === "leadpluseharvesterpro.devs.li" || host.endsWith(".pages.dev")) {
+    return "https://api.leadpluseharvesterpro.devs.li";
+  }
+  return "";
+}
+
+const API_BASE = resolveApiBase();
 
 function apiUrl(path) {
   if (!path) return API_BASE || "/";
   if (/^https?:\/\//i.test(path)) return path;
   return `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
+function sensitiveHeaders(extra = {}) {
+  const headers = authHeaders(extra);
+  if (sensitiveToken) headers["X-Sensitive-Token"] = sensitiveToken;
+  return headers;
 }
 
 const els = {
@@ -65,7 +83,42 @@ const els = {
   logTabs: document.getElementById("logTabs"),
   logSearch: document.getElementById("logSearch"),
   logRefreshBtn: document.getElementById("logRefreshBtn"),
-  logAutoRefresh: document.getElementById("logAutoRefresh")
+  logAutoRefresh: document.getElementById("logAutoRefresh"),
+  logLiveDot: document.getElementById("logLiveDot"),
+  // Navigation / shell
+  sidebar: document.getElementById("adminSidebar"),
+  navOverlay: document.getElementById("adminNavOverlay"),
+  mobileNavBtn: document.getElementById("mobileNavBtn"),
+  mobileNavClose: document.getElementById("mobileNavClose"),
+  viewTitle: document.getElementById("adminViewTitle"),
+  viewSubtitle: document.getElementById("adminViewSubtitle"),
+  navPendingCount: document.getElementById("navPendingCount"),
+  navUserCount: document.getElementById("navUserCount"),
+  navJobCount: document.getElementById("navJobCount"),
+  navProxyCount: document.getElementById("navProxyCount"),
+  adminIdentity: document.getElementById("adminIdentity"),
+  adminAvatar: document.getElementById("adminAvatar"),
+  passToggle: document.getElementById("adminPassToggle"),
+  refreshAllBtn: document.getElementById("refreshAllBtn"),
+  refreshAllIcon: document.getElementById("refreshAllIcon"),
+  lastRefresh: document.getElementById("lastRefresh"),
+  recentActivity: document.getElementById("recentActivity"),
+  pendingUsersBadge: document.getElementById("pendingUsersBadge"),
+  approvalsCount: document.getElementById("approvalsCount"),
+  userSearch: document.getElementById("userSearch"),
+  usersFooter: document.getElementById("usersFooter"),
+  jobSearch: document.getElementById("jobSearch"),
+  jobsFooter: document.getElementById("jobsFooter"),
+  miniProxyHealthy: document.getElementById("miniProxyHealthy"),
+  miniProxyCooldown: document.getElementById("miniProxyCooldown"),
+  miniProxyDown: document.getElementById("miniProxyDown"),
+  proxyModeMini: document.getElementById("proxyModeMini"),
+  miniAuditWithLeads: document.getElementById("miniAuditWithLeads"),
+  miniAuditMismatch: document.getElementById("miniAuditMismatch"),
+  miniStorage: document.getElementById("miniStorage"),
+  miniStorageNote: document.getElementById("miniStorageNote"),
+  contentPreviewLink: document.getElementById("contentPreviewLink"),
+  toastHost: document.getElementById("toastHost")
 };
 
 let activeLogLevel = "ALL";
@@ -74,6 +127,133 @@ let needsAdminSetup = false;
 let clearConfirmArmed = false;
 let clearConfirmTimer = null;
 let bannerTimer = null;
+let usersCache = [];
+let jobsCache = [];
+let logsCache = [];
+let refreshing = false;
+
+// --- Section routing -------------------------------------------------------
+// Each sidebar entry maps to a <section class="view" data-view-panel="…">.
+// The hash (#proxies) is the single source of truth so links/refresh/share work.
+const VIEW_META = {
+  dashboard: { title: "Dashboard", subtitle: "Live snapshot of accounts, scraping jobs and leads." },
+  approvals: { title: "Approvals", subtitle: "Let new customers in — access is granted instantly." },
+  users: { title: "Users", subtitle: "Accounts, access status and daily lead limits." },
+  jobs: { title: "Jobs & Leads", subtitle: "Every scraper run, its leads and the proxies it used." },
+  proxies: { title: "Proxy Pool", subtitle: "Health, rotation and failover for the Webshare pool." },
+  quality: { title: "Lead Audit", subtitle: "Reported vs. actually stored leads, per job." },
+  logs: { title: "System Logs", subtitle: "Backend, auth, storage and live scraper events." },
+  diagnostics: { title: "Diagnostics", subtitle: "Storage backend, secrets and runtime health." },
+  content: { title: "Site Content", subtitle: "Pick any page to edit its copy, buttons, and images." },
+  sensitive: { title: "Sensitive Controls", subtitle: "Separate-password vault for live quotas, switches, and API keys." }
+};
+
+function currentView() {
+  const hash = (location.hash || "").replace(/^#/, "");
+  return VIEW_META[hash] ? hash : "dashboard";
+}
+
+function renderView(view = currentView()) {
+  document.querySelectorAll("[data-view-panel]").forEach(panel => {
+    panel.classList.toggle("is-active", panel.dataset.viewPanel === view);
+  });
+  document.querySelectorAll(".admin-nav[data-view]").forEach(link => {
+    const active = link.dataset.view === view;
+    link.classList.toggle("is-active", active);
+    if (active) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+  const meta = VIEW_META[view];
+  if (els.viewTitle) els.viewTitle.textContent = meta.title;
+  if (els.viewSubtitle) els.viewSubtitle.textContent = meta.subtitle;
+  document.title = `LeadPulse Admin · ${meta.title}`;
+  closeMobileNav();
+}
+
+function closeMobileNav() {
+  if (!els.sidebar) return;
+  els.sidebar.classList.add("-translate-x-full");
+  els.sidebar.classList.remove("translate-x-0");
+  if (els.navOverlay) els.navOverlay.classList.add("hidden");
+  if (els.mobileNavBtn) els.mobileNavBtn.setAttribute("aria-expanded", "false");
+}
+
+function openMobileNav() {
+  if (!els.sidebar) return;
+  els.sidebar.classList.remove("-translate-x-full");
+  els.sidebar.classList.add("translate-x-0");
+  if (els.navOverlay) els.navOverlay.classList.remove("hidden");
+  if (els.mobileNavBtn) els.mobileNavBtn.setAttribute("aria-expanded", "true");
+}
+
+// --- HTML helpers ----------------------------------------------------------
+function escAttr(value) {
+  return esc(value);
+}
+
+// Status/pill tones used across tables & cards. Keep in sync with the classes
+// scanned by `npm run build:admin` (they live in admin.js and admin.html).
+function pill(text, tone = "neutral") {
+  const tones = {
+    neutral: "border-slate-200 bg-slate-50 text-slate-600",
+    slate: "border-slate-200 bg-slate-50 text-slate-600",
+    blue: "border-blue-200 bg-blue-50 text-blue-700",
+    green: "border-emerald-200 bg-emerald-50 text-emerald-700",
+    amber: "border-amber-200 bg-amber-50 text-amber-700",
+    red: "border-rose-200 bg-rose-50 text-rose-700",
+    indigo: "border-indigo-200 bg-indigo-50 text-indigo-700",
+    solid: "border-slate-800 bg-slate-800 text-white"
+  };
+  return `<span class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${tones[tone] || tones.neutral}">${text}</span>`;
+}
+
+function jobStatusTone(status) {
+  const s = String(status || "").toLowerCase();
+  if (/(complete|done|success|finish)/.test(s)) return "green";
+  if (/(run|active|progress|scrap|queued)/.test(s)) return "blue";
+  if (/(fail|error|cancel|stall)/.test(s)) return "red";
+  return "slate";
+}
+
+function initials(nameOrEmail) {
+  const value = String(nameOrEmail || "?").trim();
+  const parts = value.replace(/@.*$/, "").split(/[\s._-]+/).filter(Boolean);
+  const letters = parts.slice(0, 2).map(p => p[0]).join("") || "?";
+  return esc(letters.toUpperCase());
+}
+
+function avatarHtml(nameOrEmail, size = "h-9 w-9") {
+  const palette = ["bg-amber-100 text-amber-800", "bg-emerald-100 text-emerald-800", "bg-indigo-100 text-indigo-800", "bg-rose-100 text-rose-800", "bg-sky-100 text-sky-800", "bg-stone-200 text-stone-800"];
+  const key = String(nameOrEmail || "").split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const tone = palette[key % palette.length];
+  return `<span class="grid ${size} shrink-0 place-items-center rounded-full text-xs font-bold ${tone}" aria-hidden="true">${initials(nameOrEmail)}</span>`;
+}
+
+function emptyRow(cols, message, icon = "") {
+  return `<tr><td colspan="${cols}" class="px-5 py-12 text-center">
+    <div class="mx-auto grid h-11 w-11 place-items-center rounded-full border border-hairline bg-cream text-taupe">${icon || '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>'}</div>
+    <p class="mt-3 text-sm font-medium text-ink">${message}</p>
+  </td></tr>`;
+}
+
+function timeAgo(value) {
+  if (!value) return "—";
+  const then = new Date(value).getTime();
+  if (!Number.isFinite(then)) return String(value);
+  const diff = Math.max(0, Date.now() - then);
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return days < 30 ? `${days}d ago` : new Date(then).toLocaleDateString();
+}
+
+function formatNumber(n) {
+  const value = Number(n || 0);
+  return value.toLocaleString("en-US");
+}
 
 function authHeaders(extra = {}) {
   return adminToken ? { ...extra, "Authorization": `Bearer ${adminToken}` } : extra;
@@ -119,6 +299,44 @@ function showActionBanner(message, tone = "info") {
   bannerTimer = setTimeout(() => {
     els.actionBanner.classList.add("hidden");
   }, 6000);
+  // Keep a small toast trail so the result of an action is never missed
+  // when the user has scrolled away from the banner.
+  pushToast(message, tone);
+}
+
+function pushToast(message, tone = "info") {
+  if (!els.toastHost) return;
+  const tones = {
+    success: "border-l-emerald-500 text-emerald-800",
+    error: "border-l-rose-500 text-rose-800",
+    warn: "border-l-amber-500 text-amber-800",
+    info: "border-l-slate-800 text-slate-800"
+  };
+  const node = document.createElement("div");
+  node.className = `toast rounded-xl border border-slate-200 border-l-4 bg-white px-3.5 py-2.5 text-xs font-medium shadow-lg shadow-slate-900/5 ${tones[tone] || tones.info}`;
+  node.setAttribute("role", "status");
+  node.textContent = message;
+  els.toastHost.appendChild(node);
+  setTimeout(() => {
+    node.style.transition = "opacity .25s ease, transform .25s ease";
+    node.style.opacity = "0";
+    node.style.transform = "translateY(6px)";
+    setTimeout(() => node.remove(), 260);
+  }, tone === "error" ? 7000 : 4500);
+  while (els.toastHost.children.length > 4) {
+    els.toastHost.firstElementChild?.remove();
+  }
+}
+
+function setRefreshBusy(busy) {
+  refreshing = busy;
+  if (els.refreshAllBtn) els.refreshAllBtn.disabled = busy;
+  if (els.refreshAllIcon) els.refreshAllIcon.classList.toggle("animate-spin", busy);
+}
+
+function stampRefreshed() {
+  if (!els.lastRefresh) return;
+  els.lastRefresh.textContent = `Updated ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
 }
 
 function setAdminLoading(loading) {
@@ -223,20 +441,29 @@ async function adminLogin() {
   await loadAll();
 }
 
+function paintStorageBadge(node, connected, tip) {
+  if (!node) return;
+  node.className = connected
+    ? "inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-700"
+    : "inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-800";
+  node.title = tip || "";
+  node.innerHTML = `<span class="h-1.5 w-1.5 rounded-full ${connected ? "bg-emerald-500" : "bg-amber-500"}"></span>${connected ? "Supabase connected" : "Local fallback"}`;
+}
+
 async function loadStorage() {
   try {
     const res = await adminFetch("/api/admin/storage");
     if (!res.ok) return;
     const data = await res.json();
-    if (!els.storage) return;
-    if (data.connected) {
-      els.storage.textContent = "Supabase connected";
-      els.storage.className = "px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200";
-      els.storage.title = data.supabase_url || "";
-    } else {
-      els.storage.textContent = "Local fallback";
-      els.storage.className = "px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200";
-      els.storage.title = data.error || "Supabase unreachable. Data is stored in local SQLite.";
+    paintStorageBadge(els.storage, !!data.connected, data.connected ? data.supabase_url : (data.error || "Supabase unreachable. Data is stored in local SQLite."));
+    paintStorageBadge(document.getElementById("storageBadgeDesktop"), !!data.connected, data.connected ? data.supabase_url : (data.error || ""));
+    if (els.miniStorage) {
+      els.miniStorage.textContent = data.connected ? "Supabase / Postgres" : "Local SQLite fallback";
+    }
+    if (els.miniStorageNote && data.connected) {
+      els.miniStorageNote.textContent = "Jobs, leads and logs are safe across restarts.";
+    } else if (els.miniStorageNote) {
+      els.miniStorageNote.textContent = data.error || "Supabase unreachable — only local SQLite is active.";
     }
   } catch {}
 }
@@ -245,11 +472,15 @@ async function loadOverview() {
   const res = await adminFetch("/api/admin/overview");
   if (!res.ok) return;
   const data = await res.json();
-  if (els.userCount) els.userCount.textContent = data.total_users ?? 0;
-  if (els.jobCount) els.jobCount.textContent = data.total_jobs ?? 0;
-  if (els.leadCount) els.leadCount.textContent = data.total_leads_scraped ?? 0;
-  if (els.pendingCount) els.pendingCount.textContent = data.pending_users ?? 0;
-  if (els.approvedCount) els.approvedCount.textContent = data.approved_users ?? 0;
+  if (els.userCount) els.userCount.textContent = formatNumber(data.total_users);
+  if (els.jobCount) els.jobCount.textContent = formatNumber(data.total_jobs);
+  if (els.leadCount) els.leadCount.textContent = formatNumber(data.total_leads_scraped);
+  if (els.pendingCount) els.pendingCount.textContent = formatNumber(data.pending_users);
+  if (els.approvedCount) els.approvedCount.textContent = formatNumber(data.approved_users);
+  if (els.navPendingCount) els.navPendingCount.textContent = formatNumber(data.pending_users);
+  if (els.navUserCount) els.navUserCount.textContent = formatNumber(data.total_users);
+  if (els.navJobCount) els.navJobCount.textContent = formatNumber(data.total_jobs);
+  if (els.pendingUsersBadge) els.pendingUsersBadge.textContent = formatNumber(data.pending_users);
 }
 
 async function loadPending() {
@@ -257,17 +488,51 @@ async function loadPending() {
   if (!res.ok) return;
   const data = await res.json();
   const pending = data.pending || [];
+
+  // Dashboard side card
   const container = document.getElementById("pendingUsers");
-  if (!container) return;
-  container.innerHTML = pending.length ? pending.map(email => `
-    <div class="flex items-center justify-between border border-blue-100 rounded-lg px-3 py-2 gap-3">
-      <span class="truncate">${esc(email)}</span>
-      <button data-approve="${esc(email)}" class="shrink-0 px-3 py-1 rounded-lg bg-blue-700 text-white text-xs font-bold">Approve</button>
-    </div>
-  `).join("") : '<span class="text-slate-500">No pending users.</span>';
-  container.querySelectorAll("[data-approve]").forEach(btn => {
-    btn.addEventListener("click", () => approveUser(btn.dataset.approve));
-  });
+  if (container) {
+    container.innerHTML = pending.length ? pending.map(email => `
+      <div class="flex items-center justify-between gap-3 rounded-xl border border-hairline px-3 py-2 transition hover:bg-cream/60">
+        <div class="flex min-w-0 items-center gap-2.5">
+          ${avatarHtml(email, "h-8 w-8")}
+          <span class="truncate text-xs font-medium text-ink">${esc(email)}</span>
+        </div>
+        <button data-approve="${escAttr(email)}" type="button" class="shrink-0 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-emerald-700 disabled:opacity-50 cursor-pointer">Approve</button>
+      </div>
+    `).join("") : `<div class="flex items-center gap-2.5 rounded-xl border border-dashed border-hairline px-3 py-4 text-xs text-taupe">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-emerald-600" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+        You're all caught up — no accounts are waiting.
+      </div>`;
+    container.querySelectorAll("[data-approve]").forEach(btn => {
+      btn.addEventListener("click", () => approveUser(btn.dataset.approve));
+    });
+  }
+
+  // Full approvals view
+  if (els.approvalsCount) els.approvalsCount.textContent = `${pending.length} pending`;
+  const list = document.getElementById("approvalsList");
+  if (list) {
+    list.innerHTML = pending.length ? pending.map(email => `
+      <div class="flex items-start justify-between gap-3 rounded-xl border border-hairline bg-cream/40 p-3.5">
+        <div class="flex min-w-0 items-start gap-3">
+          ${avatarHtml(email, "h-9 w-9")}
+          <div class="min-w-0">
+            <p class="truncate text-sm font-semibold text-ink">${esc(String(email).split("@")[0])}</p>
+            <p class="truncate text-[11px] text-muted">${esc(email)}</p>
+            <p class="mt-1 text-[10px] font-semibold uppercase tracking-wider text-accent-amber">Awaiting approval</p>
+          </div>
+        </div>
+        <button data-approve="${escAttr(email)}" type="button" class="shrink-0 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-emerald-700 disabled:opacity-50 cursor-pointer">Approve</button>
+      </div>
+    `).join("") : `<div class="py-10 text-center">
+        <p class="text-sm font-medium text-ink">Nothing to approve right now.</p>
+        <p class="mt-1 text-xs text-taupe">New signups will appear here instantly.</p>
+      </div>`;
+    list.querySelectorAll("[data-approve]").forEach(btn => {
+      btn.addEventListener("click", () => approveUser(btn.dataset.approve));
+    });
+  }
 }
 
 async function approveUser(email) {
@@ -309,30 +574,49 @@ async function loadUsers() {
   const res = await adminFetch("/api/admin/users?limit=200");
   if (!res.ok) return;
   const data = await res.json();
-  const users = data.users || [];
+  usersCache = data.users || [];
+  renderUsers();
+}
+
+function renderUsers() {
+  if (!els.usersTable) return;
+  const q = (els.userSearch?.value || "").trim().toLowerCase();
+  const users = q
+    ? usersCache.filter(u => `${u.name || ""} ${u.email || ""}`.toLowerCase().includes(q))
+    : usersCache;
+
   els.usersTable.innerHTML = users.map(u => `
-    <tr>
-      <td class="px-3 py-2 font-mono text-xs text-slate-500">${esc(u.id)}</td>
-      <td class="px-3 py-2">${esc(u.name || "")}</td>
-      <td class="px-3 py-2">${esc(u.email || "")}</td>
-      <td class="px-3 py-2">
-        <span class="px-2 py-0.5 rounded-full text-xs font-bold ${u.approved ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}">
-          ${u.approved ? "Approved" : "Pending"}
-        </span>
-      </td>
-      <td class="px-3 py-2">
-        <div class="flex items-center gap-2">
-          <input data-limit="${esc(u.email)}" type="number" min="1" max="1000000" value="${Number(u.daily_limit || 200)}"
-                 class="w-24 rounded-lg border border-blue-100 px-2 py-1 text-xs" />
-          <button data-save="${esc(u.email)}" class="px-2 py-1 rounded-lg bg-blue-700 text-white text-xs font-bold">Save</button>
+    <tr class="transition-colors hover:bg-cream/40">
+      <td class="px-5 py-3">
+        <div class="flex items-center gap-2.5">
+          ${avatarHtml(u.name || u.email)}
+          <div class="min-w-0 leading-tight">
+            <p class="max-w-[180px] truncate text-sm font-semibold text-ink">${esc(u.name || String(u.email || "").split("@")[0] || "—")}</p>
+            <p class="mt-0.5 font-mono text-[10px] text-taupe">#${esc(u.id)}</p>
+          </div>
         </div>
-        <div class="text-[11px] text-slate-400 mt-1">${Number(u.daily_limit || 200) >= 1000000 ? "Unlimited" : "Leads / day"}</div>
       </td>
-      <td class="px-3 py-2">
-        ${u.approved ? '<span class="text-xs text-slate-400">—</span>' : `<button data-approve="${esc(u.email)}" class="px-2 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve</button>`}
+      <td class="px-3 py-3 text-xs text-muted">${esc(u.email || "—")}</td>
+      <td class="px-3 py-3">${u.approved ? pill("Approved", "green") : pill("Pending", "amber")}</td>
+      <td class="px-3 py-3">
+        <div class="flex items-center gap-2">
+          <div class="relative">
+            <input data-limit="${escAttr(u.email)}" type="number" min="1" max="1000000" value="${Number(u.daily_limit || 200)}" aria-label="Daily lead limit for ${escAttr(u.email)}"
+                   class="tabular w-28 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 pr-10 text-xs text-ink outline-none focus:border-slate-800 focus:ring-4 focus:ring-slate-800/10" />
+            <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-medium text-taupe">${Number(u.daily_limit || 200) >= 1000000 ? "∞" : "/day"}</span>
+          </div>
+          <button data-save="${escAttr(u.email)}" type="button" class="cursor-pointer rounded-lg bg-slate-800 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-slate-900 disabled:opacity-50">Save</button>
+        </div>
+      </td>
+      <td class="px-5 py-3 text-right">
+        ${u.approved ? '<span class="text-[11px] text-taupe">—</span>' : `<button data-approve="${escAttr(u.email)}" type="button" class="cursor-pointer rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-emerald-700 disabled:opacity-50">Approve</button>`}
       </td>
     </tr>
-  `).join("") || '<tr><td colspan="6" class="px-3 py-4 text-center text-slate-500">No users yet.</td></tr>';
+  `).join("") || emptyRow(5, q ? `No users match “${esc(q)}”.` : "No users yet.");
+
+  if (els.usersFooter) {
+    els.usersFooter.textContent = `Showing ${users.length} of ${usersCache.length} accounts · ${usersCache.filter(u => !u.approved).length} pending approval`;
+  }
 
   els.usersTable.querySelectorAll("[data-save]").forEach(btn => {
     btn.addEventListener("click", () => {
@@ -348,19 +632,19 @@ async function loadUsers() {
 
 function renderJobProxyBadges(summary) {
   if (!summary || !summary.total_requests) {
-    return '<span class="text-[11px] text-slate-400">No telemetry</span>';
+    return '<span class="text-[11px] text-taupe">No telemetry</span>';
   }
   const parts = [];
   if (summary.used_count > 0) {
-    parts.push(`<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">${Number(summary.used_count)} used</span>`);
+    parts.push(pill(`${Number(summary.used_count)} used`, "blue"));
   }
   if (summary.blocked_count > 0) {
-    parts.push(`<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">${Number(summary.blocked_count)} blocked</span>`);
+    parts.push(pill(`${Number(summary.blocked_count)} blocked`, "red"));
   } else if (summary.used_count > 0) {
-    parts.push('<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">0 blocked</span>');
+    parts.push(pill("0 blocked", "green"));
   }
   if (summary.direct_requests > 0) {
-    parts.push(`<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">Direct IP (${Number(summary.direct_requests)})</span>`);
+    parts.push(pill(`Direct IP (${Number(summary.direct_requests)})`, "amber"));
   }
   return `<div class="flex flex-wrap items-center gap-1">${parts.join("")}</div>`;
 }
@@ -369,24 +653,37 @@ async function loadJobs() {
   const res = await adminFetch("/api/admin/jobs?limit=100");
   if (!res.ok) return;
   const data = await res.json();
-  const jobs = data.jobs || [];
+  jobsCache = data.jobs || [];
+  renderJobs();
+}
+
+function renderJobs() {
+  if (!els.jobsTable) return;
+  const q = (els.jobSearch?.value || "").trim().toLowerCase();
+  const jobs = q
+    ? jobsCache.filter(j => `${j.user_email || "guest"} ${j.job_id || ""} ${j.prompt || ""}`.toLowerCase().includes(q))
+    : jobsCache;
+
   els.jobsTable.innerHTML = jobs.map(j => `
-    <tr>
-      <td class="px-3 py-2 text-xs">${esc(j.user_email || "Guest")}</td>
-      <td class="px-3 py-2 font-mono text-xs">${esc(j.job_id || "")}</td>
-      <td class="px-3 py-2 max-w-[320px] truncate" title="${esc(j.prompt || "")}">${esc(j.prompt || "")}</td>
-      <td class="px-3 py-2">${esc(j.status || "")}</td>
-      <td class="px-3 py-2">${Number(j.leads_count || 0)}</td>
-      <td class="px-3 py-2">${renderJobProxyBadges(j.proxy_summary)}</td>
-      <td class="px-3 py-2 whitespace-nowrap">
-        <div class="flex items-center gap-2">
-          <button data-job="${esc(j.job_id)}" type="button" class="text-blue-700 hover:underline text-xs font-semibold cursor-pointer">View Leads</button>
-          <span class="text-slate-300">|</span>
-          <button data-job-proxies="${esc(j.job_id)}" type="button" class="text-indigo-700 hover:underline text-xs font-semibold cursor-pointer">Proxies</button>
+    <tr class="transition-colors hover:bg-cream/40">
+      <td class="px-5 py-3 text-xs font-medium text-ink">${esc(j.user_email || "Guest")}</td>
+      <td class="px-3 py-3 font-mono text-[11px] text-taupe">${esc(j.job_id || "")}</td>
+      <td class="max-w-[320px] truncate px-3 py-3 text-xs text-muted" title="${escAttr(j.prompt || "")}">${esc(j.prompt || "—")}</td>
+      <td class="px-3 py-3">${pill(esc(j.status || "unknown"), jobStatusTone(j.status))}</td>
+      <td class="tabular px-3 py-3 text-right text-sm font-semibold ${Number(j.leads_count || 0) > 0 ? "text-emerald-700" : "text-taupe"}">${formatNumber(j.leads_count)}</td>
+      <td class="px-3 py-3">${renderJobProxyBadges(j.proxy_summary)}</td>
+      <td class="px-5 py-3 text-right whitespace-nowrap">
+        <div class="inline-flex items-center gap-1.5">
+          <button data-job="${escAttr(j.job_id)}" type="button" class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-ink transition hover:border-slate-800">Leads</button>
+          <button data-job-proxies="${escAttr(j.job_id)}" type="button" class="cursor-pointer rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100">Proxies</button>
         </div>
       </td>
     </tr>
-  `).join("") || '<tr><td colspan="7" class="px-3 py-4 text-center text-slate-500">No jobs yet.</td></tr>';
+  `).join("") || emptyRow(7, q ? `No jobs match “${esc(q)}”.` : "No jobs yet — start a scrape from the app.");
+
+  if (els.jobsFooter) {
+    els.jobsFooter.textContent = `Showing ${jobs.length} of ${jobsCache.length} jobs · ${formatNumber(jobsCache.reduce((sum, j) => sum + Number(j.leads_count || 0), 0))} leads reported`;
+  }
 
   els.jobsTable.querySelectorAll("[data-job]").forEach(btn => {
     btn.addEventListener("click", () => {
@@ -416,28 +713,19 @@ async function viewJobProxies(jobId, scrollToCard = false) {
       els.jobProxySummary.textContent = `${jobId} · ${s.used_count || 0} proxies used · ${s.blocked_count || 0} blocked · ${s.total_requests || 0} total reqs${s.direct_requests ? ` · ${s.direct_requests} Direct IP` : ""}`;
     }
     if (!rows.length) {
-      els.jobProxiesTable.innerHTML = '<tr><td colspan="7" class="px-4 py-6 text-center text-slate-500">No proxy telemetry recorded for this job (older job or zero outbound requests).</td></tr>';
+      els.jobProxiesTable.innerHTML = emptyRow(7, "No proxy telemetry for this run (older job or zero outbound requests).");
     } else {
       els.jobProxiesTable.innerHTML = rows.map(p => `
-        <tr class="${p.blocked ? "bg-rose-50/70" : "hover:bg-slate-50"}">
-          <td class="px-3.5 py-2.5 font-mono text-[11px] text-slate-800">${esc(p.label)}</td>
-          <td class="px-3.5 py-2.5">
-            <span class="px-2 py-0.5 rounded text-[10px] font-semibold ${p.mode === "proxy" ? "bg-blue-50 text-blue-700 border border-blue-200" : "bg-amber-50 text-amber-700 border border-amber-200"}">
-              ${p.mode === "proxy" ? "Webshare Proxy" : "Direct Server IP"}
-            </span>
+        <tr class="${p.blocked ? "bg-rose-50/70" : "transition-colors hover:bg-cream/40"}">
+          <td class="px-4 py-2.5 font-mono text-[11px] text-ink">${esc(p.label)}</td>
+          <td class="px-3 py-2.5">${pill(p.mode === "proxy" ? "Webshare Proxy" : "Direct Server IP", p.mode === "proxy" ? "blue" : "amber")}</td>
+          <td class="tabular px-3 py-2.5 text-right font-mono text-[11px] text-muted">${Number(p.requests || 0)}</td>
+          <td class="tabular px-3 py-2.5 font-mono text-[11px]">
+            <span class="font-semibold text-emerald-700">${Number(p.successes || 0)}</span><span class="text-taupe"> / </span><span class="font-semibold text-rose-700">${Number(p.failures || 0)}</span>
           </td>
-          <td class="px-3.5 py-2.5 font-mono text-[11px] text-slate-700">${Number(p.requests || 0)}</td>
-          <td class="px-3.5 py-2.5 font-mono text-[11px]">
-            <span class="text-emerald-700 font-semibold">${Number(p.successes || 0)}</span> /
-            <span class="text-rose-700 font-semibold">${Number(p.failures || 0)}</span>
-          </td>
-          <td class="px-3.5 py-2.5">
-            ${p.blocked
-              ? '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">BLOCKED</span>'
-              : '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">OK</span>'}
-          </td>
-          <td class="px-3.5 py-2.5 max-w-[240px] truncate text-[11px] text-slate-500" title="${esc((p.block_reasons || []).join(" | "))}">${esc((p.block_reasons || []).join(" | ") || "—")}</td>
-          <td class="px-3.5 py-2.5 font-mono text-[10px] text-slate-500">${esc(p.last_used_at ? new Date(p.last_used_at).toLocaleTimeString() : "—")}</td>
+          <td class="px-3 py-2.5">${p.blocked ? pill("BLOCKED", "red") : pill("OK", "green")}</td>
+          <td class="max-w-[240px] truncate px-3 py-2.5 text-[11px] text-muted" title="${escAttr((p.block_reasons || []).join(" | "))}">${esc((p.block_reasons || []).join(" | ") || "—")}</td>
+          <td class="px-4 py-2.5 font-mono text-[10px] text-taupe">${esc(p.last_used_at ? new Date(p.last_used_at).toLocaleTimeString() : "—")}</td>
         </tr>
       `).join("");
     }
@@ -450,6 +738,7 @@ async function viewJobProxies(jobId, scrollToCard = false) {
 }
 
 async function viewJobLeads(jobId) {
+  if (els.jobLeadCount) els.jobLeadCount.textContent = `Loading ${jobId}…`;
   const res = await adminFetch(`/api/admin/jobs/${encodeURIComponent(jobId)}/leads?limit=500`);
   if (!res.ok) {
     els.jobLeads.textContent = "Failed to load leads.";
@@ -457,27 +746,44 @@ async function viewJobLeads(jobId) {
   }
   const data = await res.json();
   const leads = data.leads || [];
-  if (els.jobLeadCount) els.jobLeadCount.textContent = `${leads.length} leads`;
-  els.jobLeads.innerHTML = leads.map(l => `
-    <div class="py-1.5 border-b border-blue-50 grid grid-cols-1 md:grid-cols-4 gap-2">
-      <span class="font-semibold text-slate-800 truncate">${esc(l.name || "")}</span>
-      <span class="font-mono text-slate-600">${esc(l.phone || "—")}</span>
-      <span class="truncate text-slate-500" title="${esc(l.address || "")}">${esc(l.address || l.neighborhood || "—")}</span>
-      <span class="truncate font-mono text-emerald-700">${esc((l.emails || []).join(", ") || "—")}</span>
+  if (els.jobLeadCount) els.jobLeadCount.textContent = `${formatNumber(leads.length)} leads`;
+  els.jobLeads.innerHTML = leads.length ? `
+    <div class="sticky -top-3 z-10 mb-1 hidden grid-cols-1 gap-2 bg-card/95 py-2 text-[10px] font-semibold uppercase tracking-wider text-taupe backdrop-blur md:grid md:grid-cols-4">
+      <span>Business</span><span>Phone</span><span>Address</span><span>Email</span>
     </div>
-  `).join("") || "No leads.";
+    ${leads.map(l => `
+      <div class="grid grid-cols-1 gap-1 rounded-lg border-b border-hairline/70 py-2 transition-colors hover:bg-cream/50 md:grid-cols-4 md:gap-2">
+        <span class="truncate text-xs font-semibold text-ink">${esc(l.name || "Unnamed")}</span>
+        <span class="truncate font-mono text-[11px] text-muted">${esc(l.phone || "—")}</span>
+        <span class="truncate text-[11px] text-taupe" title="${escAttr(l.address || "")}">${esc(l.address || l.neighborhood || "—")}</span>
+        <span class="truncate font-mono text-[11px] text-emerald-700">${esc((l.emails || []).join(", ") || "—")}</span>
+      </div>
+    `).join("")}
+  ` : `<div class="py-12 text-center">
+      <p class="text-sm font-medium text-ink">This job returned no leads.</p>
+      <p class="mt-1 text-xs text-taupe">Check the run proxy audit for blocked requests.</p>
+    </div>`;
 }
 
 function diagCard(label, value, tone = "blue") {
   const tones = {
-    blue: "text-blue-900",
+    blue: "text-slate-800",
     green: "text-emerald-700",
     red: "text-rose-700",
     amber: "text-amber-700"
   };
-  return `<div class="rounded-xl border border-blue-100 bg-blue-50/40 p-3">
-    <p class="text-[10px] uppercase tracking-wide text-slate-500">${esc(label)}</p>
-    <p class="mt-1 font-semibold ${tones[tone] || tones.blue} break-words">${esc(value)}</p>
+  const dots = {
+    blue: "bg-slate-500",
+    green: "bg-emerald-500",
+    red: "bg-rose-500",
+    amber: "bg-amber-500"
+  };
+  return `<div class="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">
+    <div class="flex items-center gap-1.5">
+      <span class="h-1.5 w-1.5 rounded-full ${dots[tone] || dots.blue}" aria-hidden="true"></span>
+      <p class="text-[10px] font-semibold uppercase tracking-wider text-taupe">${esc(label)}</p>
+    </div>
+    <p class="mt-1.5 break-words text-sm font-semibold ${tones[tone] || tones.blue}">${esc(value)}</p>
   </div>`;
 }
 
@@ -523,6 +829,10 @@ async function loadDiagnostics() {
       ? "Jobs, leads, guest quota and logs are read from Supabase. A Render restart will not erase them."
       : (cloud.error || "Supabase unavailable — only local SQLite is active.")} ${proxyNote}`;
   }
+  if (els.miniStorage) {
+    els.miniStorage.textContent = runtime;
+    if (els.miniStorageNote) els.miniStorageNote.textContent = proxyNote;
+  }
 }
 
 // --- Smart Webshare Proxy Pool Manager ---
@@ -545,17 +855,24 @@ function showProxyStatus(message, tone = "info") {
 }
 
 function proxyStatusBadge(status, cooldownSec) {
-  if (status === "healthy") {
-    return '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Healthy</span>';
-  }
+  if (status === "healthy") return pill("Healthy", "green");
   if (status === "cooldown") {
     const rem = cooldownSec > 0 ? ` (${cooldownSec}s)` : "";
-    return `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">Cooldown${esc(rem)}</span>`;
+    return pill(`Cooldown${esc(rem)}`, "amber");
   }
-  if (status === "down") {
-    return '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">Down</span>';
+  if (status === "down") return pill("Down", "red");
+  return pill("Untested", "slate");
+}
+
+function paintProxyMode(node, snapshot) {
+  if (!node) return;
+  if (snapshot.execution_mode === "proxy") {
+    node.textContent = `Proxy mode · ${snapshot.active_workers} workers`;
+    node.className = "rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700";
+  } else {
+    node.textContent = `Direct IP fallback · ${snapshot.active_workers} workers`;
+    node.className = "rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700";
   }
-  return '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">Untested</span>';
 }
 
 function renderProxies(snapshot) {
@@ -565,48 +882,37 @@ function renderProxies(snapshot) {
   if (els.proxyUntestedCount) els.proxyUntestedCount.textContent = snapshot.untested ?? 0;
   if (els.proxyCooldownCount) els.proxyCooldownCount.textContent = snapshot.cooldown ?? 0;
   if (els.proxyDownCount) els.proxyDownCount.textContent = snapshot.down ?? 0;
-
-  if (els.proxyModeBadge) {
-    if (snapshot.execution_mode === "proxy") {
-      els.proxyModeBadge.textContent = `Proxy Mode · ${snapshot.active_workers} Workers`;
-      els.proxyModeBadge.className = "px-3 py-1 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200";
-    } else {
-      els.proxyModeBadge.textContent = `Server Direct IP Fallback · ${snapshot.active_workers} Workers`;
-      els.proxyModeBadge.className = "px-3 py-1 rounded-lg text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200";
-    }
-  }
+  if (els.navProxyCount) els.navProxyCount.textContent = formatNumber(snapshot.total);
+  if (els.miniProxyHealthy) els.miniProxyHealthy.textContent = snapshot.healthy ?? 0;
+  if (els.miniProxyCooldown) els.miniProxyCooldown.textContent = snapshot.cooldown ?? 0;
+  if (els.miniProxyDown) els.miniProxyDown.textContent = snapshot.down ?? 0;
+  paintProxyMode(els.proxyModeBadge, snapshot);
+  if (els.proxyModeMini) els.proxyModeMini.textContent = snapshot.execution_mode === "proxy" ? "Proxy mode" : "Direct IP";
 
   if (!els.proxiesTable) return;
   const rows = snapshot.proxies || [];
   if (!rows.length) {
-    els.proxiesTable.innerHTML = '<tr><td colspan="8" class="px-3.5 py-6 text-center text-slate-500">No proxies in pool. Paste Webshare proxies above to enable proxy rotation, or leave empty to use Server IP fallback.</td></tr>';
+    els.proxiesTable.innerHTML = emptyRow(8, "No proxies in the pool yet. Paste Webshare proxies above to enable rotation — or leave it empty to scrape from the server IP.");
     return;
   }
 
   els.proxiesTable.innerHTML = rows.map(p => `
-    <tr class="hover:bg-slate-50 transition-colors">
-      <td class="px-3 py-2.5 font-mono text-[11px] text-slate-800">${esc(p.label)}</td>
-      <td class="px-3 py-2.5">
-        <span class="px-2 py-0.5 rounded text-[10px] font-semibold ${p.source === "admin" ? "bg-blue-50 text-blue-700 border border-blue-200" : "bg-slate-100 text-slate-700 border border-slate-200"}">
-          ${p.source === "admin" ? "Admin CRM" : "Env Secret"}
-        </span>
-      </td>
-      <td class="px-3 py-2.5 text-[11px] ${p.has_auth ? "text-emerald-700 font-semibold" : "text-slate-500"}">
-        ${p.has_auth ? "Auto-Auth" : "IP Auth"}
-      </td>
+    <tr class="transition-colors hover:bg-cream/40">
+      <td class="px-5 py-2.5 font-mono text-[11px] text-ink">${esc(p.label)}</td>
+      <td class="px-3 py-2.5">${p.source === "admin" ? pill("Admin CRM", "blue") : pill("Env secret", "slate")}</td>
+      <td class="px-3 py-2.5 text-[11px] ${p.has_auth ? "font-semibold text-emerald-700" : "text-muted"}">${p.has_auth ? "Auto-auth" : "IP auth"}</td>
       <td class="px-3 py-2.5">${proxyStatusBadge(p.status, p.cooldown_remaining_sec)}</td>
-      <td class="px-3 py-2.5 font-mono text-[11px] text-slate-600">${p.latency_ms != null ? `${Number(p.latency_ms)} ms` : "—"}</td>
-      <td class="px-3 py-2.5 font-mono text-[11px]">
-        <span class="text-emerald-700 font-semibold">${Number(p.success_count || 0)}</span> /
-        <span class="text-rose-700 font-semibold">${Number(p.fail_count || 0)}</span>
+      <td class="tabular px-3 py-2.5 font-mono text-[11px] text-muted">${p.latency_ms != null ? `${Number(p.latency_ms)} ms` : "—"}</td>
+      <td class="tabular px-3 py-2.5 font-mono text-[11px]">
+        <span class="font-semibold text-emerald-700">${Number(p.success_count || 0)}</span><span class="text-taupe"> / </span><span class="font-semibold text-rose-700">${Number(p.fail_count || 0)}</span>
       </td>
-      <td class="px-3 py-2.5 max-w-[200px] truncate text-[11px] text-slate-500" title="${esc(p.last_error || "")}">${esc(p.last_error || "—")}</td>
-      <td class="px-3 py-2.5">
-        <div class="flex items-center gap-1.5">
-          <button data-proxy-check="${esc(p.id)}" type="button" class="px-2 py-1 rounded bg-slate-100 hover:bg-blue-100 text-slate-700 text-[11px] font-semibold cursor-pointer transition">Test</button>
+      <td class="max-w-[200px] truncate px-3 py-2.5 text-[11px] text-taupe" title="${escAttr(p.last_error || "")}">${esc(p.last_error || "—")}</td>
+      <td class="px-5 py-2.5 text-right">
+        <div class="inline-flex items-center gap-1.5">
+          <button data-proxy-check="${escAttr(p.id)}" type="button" class="cursor-pointer rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-ink transition hover:border-slate-800">Test</button>
           ${p.source === "admin"
-            ? `<button data-proxy-del="${esc(p.id)}" type="button" class="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer transition">Remove</button>`
-            : '<span class="text-[10px] text-slate-400">Env</span>'}
+            ? `<button data-proxy-del="${escAttr(p.id)}" type="button" class="cursor-pointer rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-100">Remove</button>`
+            : '<span class="text-[10px] text-taupe">Env</span>'}
         </div>
       </td>
     </tr>
@@ -774,16 +1080,18 @@ async function loadLeadAudit() {
   if (els.leadAuditSummary) {
     els.leadAuditSummary.textContent = `${data.jobs_with_leads || 0} jobs produced leads · ${data.mismatches || 0} mismatches`;
   }
+  if (els.miniAuditWithLeads) els.miniAuditWithLeads.textContent = data.jobs_with_leads ?? 0;
+  if (els.miniAuditMismatch) els.miniAuditMismatch.textContent = data.mismatches ?? 0;
   if (!els.leadAuditTable) return;
   els.leadAuditTable.innerHTML = jobs.map(j => `
-    <tr>
-      <td class="px-3 py-2 font-mono text-xs">${esc(j.job_id)}</td>
-      <td class="px-3 py-2 text-xs">${esc(j.status)}</td>
-      <td class="px-3 py-2 text-xs">${Number(j.reported_leads || 0)}</td>
-      <td class="px-3 py-2 text-xs font-bold ${Number(j.stored_leads || 0) > 0 ? "text-emerald-700" : "text-rose-700"}">${Number(j.stored_leads || 0)}</td>
-      <td class="px-3 py-2 text-xs">${j.lead_match ? '<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-bold">Verified</span>' : '<span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-bold">Mismatch</span>'}</td>
+    <tr class="transition-colors hover:bg-cream/40">
+      <td class="px-5 py-3 font-mono text-[11px] text-taupe">${esc(j.job_id)}</td>
+      <td class="px-3 py-3">${pill(esc(j.status || "unknown"), jobStatusTone(j.status))}</td>
+      <td class="tabular px-3 py-3 text-right text-sm text-muted">${Number(j.reported_leads || 0)}</td>
+      <td class="tabular px-3 py-3 text-right text-sm font-bold ${Number(j.stored_leads || 0) > 0 ? "text-emerald-700" : "text-rose-700"}">${Number(j.stored_leads || 0)}</td>
+      <td class="px-5 py-3">${j.lead_match ? pill("Verified", "green") : pill("Mismatch", "red")}</td>
     </tr>
-  `).join("") || '<tr><td colspan="5" class="px-3 py-4 text-center text-slate-500">No jobs yet.</td></tr>';
+  `).join("") || emptyRow(5, "No jobs to audit yet.");
 }
 
 function logTone(level) {
@@ -793,6 +1101,51 @@ function logTone(level) {
   if (value === "SUCCESS") return "border-emerald-200 bg-emerald-50 text-emerald-700";
   if (value === "PLAN" || value === "CONFIG") return "border-blue-200 bg-blue-50 text-blue-700";
   return "border-slate-200 bg-slate-50 text-slate-600";
+}
+
+function logDotTone(level) {
+  const value = String(level || "INFO").toUpperCase();
+  if (value === "ERROR") return "bg-rose-500";
+  if (value === "WARN") return "bg-amber-500";
+  if (value === "SUCCESS") return "bg-emerald-500";
+  if (value === "PLAN" || value === "CONFIG") return "bg-blue-500";
+  return "bg-slate-400";
+}
+
+function logRow(l) {
+  const meta = l.metadata && typeof l.metadata === "object" ? l.metadata : {};
+  const trace = meta.traceback ? `<pre class="mt-1.5 whitespace-pre-wrap rounded-md bg-rose-50 p-2 text-[10px] text-rose-600">${esc(String(meta.traceback).slice(0, 700))}</pre>` : "";
+  return `<div class="rounded-lg border border-hairline bg-white px-3 py-2 transition-colors hover:border-slate-300">
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="h-1.5 w-1.5 shrink-0 rounded-full ${logDotTone(l.level)}" aria-hidden="true"></span>
+      <span class="tabular text-[10px] text-taupe">${esc(l.timestamp)}</span>
+      <span class="rounded border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${logTone(l.level)}">${esc(l.level)}</span>
+      <span class="text-[10px] font-semibold text-blue-600">[${esc(l.source || (l.kind === "job" ? "scraper" : "backend"))}]</span>
+      ${l.job_id ? `<span class="text-[10px] text-taupe">${esc(l.job_id)}</span>` : ""}
+    </div>
+    <div class="mt-1 break-words text-slate-700">${esc(l.message)}</div>
+    ${trace}
+  </div>`;
+}
+
+async function loadRecentActivity() {
+  if (!els.recentActivity) return;
+  try {
+    const params = new URLSearchParams({ level: "ALL", source: "all", limit: "6" });
+    const res = await adminFetch(`/api/admin/system-logs?${params.toString()}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const logs = data.logs || [];
+    els.recentActivity.innerHTML = logs.length ? logs.map(l => `
+      <div class="flex items-start gap-2 rounded-lg px-1.5 py-1.5">
+        <span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${logDotTone(l.level)}" aria-hidden="true"></span>
+        <div class="min-w-0 flex-1">
+          <p class="line-clamp-1 text-slate-700" title="${escAttr(l.message)}">${esc(l.message)}</p>
+          <p class="mt-0.5 text-[10px] text-taupe">${esc(l.source || "backend")} · ${timeAgo(l.timestamp)}</p>
+        </div>
+      </div>
+    `).join("") : '<p class="py-6 text-center text-xs text-taupe">No recent events.</p>';
+  } catch (_) {}
 }
 
 async function loadSystemLogs() {
@@ -821,29 +1174,34 @@ async function loadSystemLogs() {
     });
     els.logTabs.querySelectorAll("[data-log-level]").forEach(btn => {
       const active = btn.dataset.logLevel === activeLogLevel;
-      btn.className = `log-tab px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${active ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`;
+      // Tones live in data attributes so the active pill keeps its colour identity.
+      const activeTone = {
+        ALL: "border-slate-800 bg-slate-800 text-white",
+        ERROR: "border-rose-200 bg-rose-50 text-rose-700",
+        WARN: "border-amber-200 bg-amber-50 text-amber-700",
+        SUCCESS: "border-emerald-200 bg-emerald-50 text-emerald-700",
+        SCRAPER: "border-blue-200 bg-blue-50 text-blue-700"
+      };
+      btn.className = active
+        ? `log-tab cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${activeTone[btn.dataset.logLevel] || ""}`
+        : "log-tab cursor-pointer rounded-lg border border-transparent px-2.5 py-1 text-[11px] font-semibold text-taupe transition hover:bg-cream hover:text-ink";
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
     });
   }
 
   if (els.systemLogs) {
-    els.systemLogs.innerHTML = logs.map(l => {
-      const meta = l.metadata && typeof l.metadata === "object" ? l.metadata : {};
-      const trace = meta.traceback ? `<pre class="mt-1 whitespace-pre-wrap text-[10px] text-rose-500">${esc(String(meta.traceback).slice(0, 700))}</pre>` : "";
-      return `<div class="rounded-lg border border-slate-100 px-2.5 py-2 bg-white">
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="text-slate-400">${esc(l.timestamp)}</span>
-          <span class="px-1.5 py-0.5 rounded border font-bold ${logTone(l.level)}">${esc(l.level)}</span>
-          <span class="text-blue-600">[${esc(l.source || (l.kind === "job" ? "scraper" : "backend"))}]</span>
-          ${l.job_id ? `<span class="text-slate-400">${esc(l.job_id)}</span>` : ""}
-        </div>
-        <div class="mt-1 text-slate-700 break-words">${esc(l.message)}</div>
-        ${trace}
-      </div>`;
-    }).join("") || '<div class="text-slate-500">No logs for this filter.</div>';
+    els.systemLogs.innerHTML = logs.map(logRow).join("") || '<div class="py-10 text-center text-taupe">No logs for this filter.</div>';
   }
   if (els.logFooter) {
     els.logFooter.textContent = `Showing ${logs.length} of ${data.count || 0} matching logs · source: ${data.source || "unknown"}`;
   }
+  paintLogLive(!!logAutoRefreshTimer);
+}
+
+function paintLogLive(on) {
+  if (!els.logLiveDot) return;
+  els.logLiveDot.innerHTML = `<span class="h-1.5 w-1.5 rounded-full ${on ? "bg-emerald-500" : "bg-stone-300"}"></span>${on ? "Live · 15s" : "Paused"}`;
+  els.logLiveDot.className = `ml-auto inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider ${on ? "text-emerald-700" : "text-taupe"}`;
 }
 
 function setLogAutoRefresh(enabled) {
@@ -854,62 +1212,196 @@ function setLogAutoRefresh(enabled) {
   if (enabled && adminToken) {
     logAutoRefreshTimer = setInterval(() => loadSystemLogs().catch(() => {}), 15000);
   }
+  if (els.logLiveDot) {
+    els.logLiveDot.innerHTML = `<span class="h-1.5 w-1.5 rounded-full ${enabled && adminToken ? "bg-emerald-500" : "bg-stone-300"}"></span>${enabled && adminToken ? "Live · 15s" : "Paused"}`;
+    els.logLiveDot.className = `ml-auto inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider ${enabled && adminToken ? "text-emerald-700" : "text-taupe"}`;
+  }
+}
+
+// --- Content studio (Per-Page Directory + Editor + Image Upload) ----------
+const CONTENT_PAGE_META = {
+  landing: { title: "Landing Page", route: "/", subtitle: "Hero, metrics strip, problem cards, closing CTA & backdrop image." },
+  how: { title: "How It Works", route: "/#how", subtitle: "Section heading, 3 walkthrough steps & step images." },
+  features: { title: "Features Section", route: "/#features", subtitle: "All 5 pinned feature cards: headings, descriptions, bullets & images." },
+  pricing: { title: "Pricing Page", route: "/#pricing", subtitle: "Plan headlines, Starter / Pro / Premium cards & One-Time offer." },
+  about: { title: "About Us & Tool Info", route: "/about", subtitle: "Dedicated About Us page and About This Tool details." },
+  contact: { title: "Contact Us", route: "/#contact", subtitle: "Contact hero, backdrop image, emails, phone, WhatsApp & address." },
+  brand: { title: "Brand, Nav, Footer & Legal", route: "/", subtitle: "Site-wide branding, logo image, navigation, visibility & legal copy." },
+};
+
+let activeContentPage = null;
+let pendingUploadKey = null;
+
+function siteContentFields() {
+  return document.querySelectorAll("[data-site-key]");
+}
+
+function resolvePreviewImageUrl(val) {
+  const trimmed = String(val || "").trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith("data:image/")) return trimmed;
+  if (trimmed.startsWith("/api/assets/")) return apiUrl(trimmed);
+  return trimmed;
+}
+
+function syncImagePreview(key, val) {
+  const img = document.querySelector(`[data-image-preview="${key}"]`);
+  if (!img) return;
+  const resolved = resolvePreviewImageUrl(val);
+  if (resolved) {
+    img.src = resolved;
+    img.classList.remove("hidden");
+  } else {
+    img.removeAttribute("src");
+    img.classList.add("hidden");
+  }
+}
+
+function readSiteContentForm() {
+  const payload = {};
+  siteContentFields().forEach(el => {
+    const key = el.dataset.siteKey;
+    if (!key) return;
+    payload[key] = el.dataset.siteBool ? Boolean(el.checked) : el.value;
+  });
+  return payload;
+}
+
+function writeSiteContentForm(content) {
+  siteContentFields().forEach(el => {
+    const key = el.dataset.siteKey;
+    if (!key) return;
+    const value = content[key];
+    if (el.dataset.siteBool) {
+      el.checked = value !== false;
+    } else {
+      el.value = value == null ? "" : String(value);
+      if (key.endsWith("_image_url") || key.endsWith("_logo_url")) {
+        syncImagePreview(key, el.value);
+      }
+    }
+  });
+}
+
+function showContentDirectory() {
+  activeContentPage = null;
+  const dir = document.getElementById("contentPageDirectory");
+  const editor = document.getElementById("contentPageEditor");
+  if (dir) dir.classList.remove("hidden");
+  if (editor) editor.classList.add("hidden");
+}
+
+function openContentPage(pageKey) {
+  const meta = CONTENT_PAGE_META[pageKey] || CONTENT_PAGE_META.landing;
+  activeContentPage = pageKey;
+  const dir = document.getElementById("contentPageDirectory");
+  const editor = document.getElementById("contentPageEditor");
+  if (dir) dir.classList.add("hidden");
+  if (editor) editor.classList.remove("hidden");
+
+  const titleEl = document.getElementById("contentEditorTitle");
+  const routeEl = document.getElementById("contentEditorRoute");
+  const subEl = document.getElementById("contentEditorSubtitle");
+  const previewLink = document.getElementById("contentPreviewLink");
+  if (titleEl) titleEl.textContent = meta.title;
+  if (routeEl) routeEl.textContent = meta.route;
+  if (subEl) subEl.textContent = meta.subtitle;
+  if (previewLink) previewLink.setAttribute("href", meta.route || "/");
+
+  document.querySelectorAll("[data-content-panel]").forEach(panel => {
+    panel.classList.toggle("hidden", panel.dataset.contentPanel !== pageKey);
+  });
+  const msgEl = document.getElementById("siteContentMsg");
+  if (msgEl) msgEl.classList.add("hidden");
+}
+
+async function handleCmsImageFileChange(event) {
+  const input = event.target;
+  const file = input?.files?.[0];
+  const targetKey = pendingUploadKey;
+  input.value = "";
+  pendingUploadKey = null;
+  if (!file || !targetKey) return;
+
+  const formData = new FormData();
+  formData.append("file", file);
+  pushToast("Uploading image...", "info");
+  try {
+    const res = await fetch(apiUrl("/api/admin/upload-asset"), {
+      method: "POST",
+      headers: authHeaders(),
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "Image upload failed.");
+    const field = document.querySelector(`[data-site-key="${targetKey}"]`);
+    if (field) {
+      field.value = data.url || "";
+      syncImagePreview(targetKey, field.value);
+    }
+    pushToast("Image uploaded. Click 'Save & apply' to publish.", "success");
+  } catch (err) {
+    pushToast(err.message || "Image upload failed.", "error");
+  }
+}
+
+function wireContentStudio() {
+  document.querySelectorAll("[data-open-page]").forEach(btn => {
+    btn.addEventListener("click", () => openContentPage(btn.dataset.openPage));
+  });
+  const backBtn = document.getElementById("backToPagesBtn");
+  if (backBtn) backBtn.addEventListener("click", showContentDirectory);
+
+  const fileInput = document.getElementById("cmsImageFileInput");
+  if (fileInput) fileInput.addEventListener("change", handleCmsImageFileChange);
+
+  document.querySelectorAll("[data-upload-for]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      pendingUploadKey = btn.dataset.uploadFor;
+      if (fileInput) fileInput.click();
+    });
+  });
+
+  document.querySelectorAll("[data-clear-image]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.clearImage;
+      const field = document.querySelector(`[data-site-key="${key}"]`);
+      if (field) {
+        field.value = "";
+        syncImagePreview(key, "");
+      }
+    });
+  });
+
+  siteContentFields().forEach(el => {
+    const key = el.dataset.siteKey || "";
+    if (key.endsWith("_image_url") || key.endsWith("_logo_url")) {
+      el.addEventListener("input", () => syncImagePreview(key, el.value));
+    }
+  });
+
+  showContentDirectory();
 }
 
 async function loadSiteContentAdmin() {
-  try {
-    const res = await fetch(apiUrl("/api/admin/site-content"), { headers: authHeaders() });
-    if (!res.ok) return;
-    const c = await res.json();
-    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ""; };
-    const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = v !== false; };
-    setChk("scShowAboutSection", c.show_about_section);
-    setChk("scShowFooter", c.show_footer);
-    setChk("scShowAboutPage", c.show_about_page);
-    setChk("scShowContactPage", c.show_contact_page);
-    setVal("scAboutToolTitle", c.about_tool_title);
-    setVal("scAboutToolSummary", c.about_tool_summary);
-    setVal("scAboutToolSources", c.about_tool_sources);
-    setVal("scAboutToolFeatures", c.about_tool_features);
-    setVal("scAboutToolExamples", c.about_tool_examples);
-    setVal("scAboutPageTitle", c.about_page_title);
-    setVal("scAboutPageBody", c.about_page_body);
-    setVal("scContactTitle", c.contact_page_title);
-    setVal("scContactIntro", c.contact_page_intro);
-    setVal("scContactEmail", c.contact_email);
-    setVal("scContactPhone", c.contact_phone);
-    setVal("scContactWhatsapp", c.contact_whatsapp);
-    setVal("scContactAddress", c.contact_address);
-    setVal("scFooterTagline", c.footer_tagline);
-  } catch (_) {}
+  const res = await fetch(apiUrl("/api/admin/site-content"), { headers: authHeaders() });
+  if (!res.ok) throw new Error("Could not load site content.");
+  const content = await res.json();
+  writeSiteContentForm(content || {});
+  return content;
 }
 
 async function saveSiteContentAdmin(resetDefaults = false) {
   const msgEl = document.getElementById("siteContentMsg");
-  const getVal = (id) => (document.getElementById(id)?.value ?? "");
-  const getChk = (id) => Boolean(document.getElementById(id)?.checked);
-  const payload = resetDefaults
-    ? { reset_defaults: true }
-    : {
-        show_about_section: getChk("scShowAboutSection"),
-        show_footer: getChk("scShowFooter"),
-        show_about_page: getChk("scShowAboutPage"),
-        show_contact_page: getChk("scShowContactPage"),
-        about_tool_title: getVal("scAboutToolTitle"),
-        about_tool_summary: getVal("scAboutToolSummary"),
-        about_tool_sources: getVal("scAboutToolSources"),
-        about_tool_features: getVal("scAboutToolFeatures"),
-        about_tool_examples: getVal("scAboutToolExamples"),
-        about_page_title: getVal("scAboutPageTitle"),
-        about_page_body: getVal("scAboutPageBody"),
-        contact_page_title: getVal("scContactTitle"),
-        contact_page_intro: getVal("scContactIntro"),
-        contact_email: getVal("scContactEmail"),
-        contact_phone: getVal("scContactPhone"),
-        contact_whatsapp: getVal("scContactWhatsapp"),
-        contact_address: getVal("scContactAddress"),
-        footer_tagline: getVal("scFooterTagline"),
-      };
+  const showMsg = (text, ok) => {
+    if (!msgEl) return;
+    msgEl.textContent = text;
+    msgEl.className = `mb-4 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+      ok ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-rose-200 bg-rose-50 text-rose-700"
+    }`;
+    msgEl.classList.remove("hidden");
+  };
+  const payload = resetDefaults ? { reset_defaults: true } : readSiteContentForm();
   try {
     const res = await fetch(apiUrl("/api/admin/site-content"), {
       method: "PUT",
@@ -917,35 +1409,400 @@ async function saveSiteContentAdmin(resetDefaults = false) {
       body: JSON.stringify(payload),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || "Failed to save site content.");
-    if (resetDefaults) await loadSiteContentAdmin();
-    if (msgEl) {
-      msgEl.textContent = resetDefaults
-        ? "Reset to default copy and applied live!"
-        : "Saved! Changes are now live on the public dashboard.";
-      msgEl.className = "rounded-xl px-3.5 py-2.5 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200";
-      msgEl.classList.remove("hidden");
-    }
+    if (!res.ok) throw new Error(data.detail || "Could not save site content.");
+    writeSiteContentForm(data || {});
+    showMsg(resetDefaults ? "Reset to default content — live now." : "Saved! Your public site is updated immediately.", true);
+    pushToast(resetDefaults ? "Site content reset." : "Site content saved.", "success");
   } catch (err) {
-    if (msgEl) {
-      msgEl.textContent = err.message || "Save failed.";
-      msgEl.className = "rounded-xl px-3.5 py-2.5 text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200";
-      msgEl.classList.remove("hidden");
-    }
+    showMsg(err.message || "Save failed.", false);
+    pushToast(err.message || "Save failed.", "error");
   }
 }
 
-async function loadAll() {
+// --- Sensitive Controls Vault (Separate Password Gate) --------------------
+let sensitiveVaultConfigured = true;
+
+function updateSensitiveNavBadge(unlocked) {
+  const badge = document.getElementById("navSensitiveBadge");
+  if (!badge) return;
+  badge.textContent = unlocked ? "Open" : "Locked";
+}
+
+function showSensitiveLockScreen(configured) {
+  sensitiveVaultConfigured = Boolean(configured);
+  const lockEl = document.getElementById("sensitiveVaultLock");
+  const bodyEl = document.getElementById("sensitiveVaultBody");
+  const titleEl = document.getElementById("sensitiveLockTitle");
+  const subEl = document.getElementById("sensitiveLockSubtitle");
+  const confirmWrap = document.getElementById("sensitiveConfirmWrap");
+  const btn = document.getElementById("sensitiveUnlockBtn");
+  const msg = document.getElementById("sensitiveLockMsg");
+  if (lockEl) lockEl.classList.remove("hidden");
+  if (bodyEl) bodyEl.classList.add("hidden");
+  if (msg) msg.classList.add("hidden");
+  if (titleEl) titleEl.textContent = configured ? "Sensitive Controls Vault" : "Set Sensitive Vault Password";
+  if (subEl) {
+    subEl.textContent = configured
+      ? "Protected by a separate security password. Unlock to manage live quotas, feature switches, maintenance mode, and API keys."
+      : "Create a separate password (min 8 characters) to protect sensitive tool controls and API keys. Even admins must enter this password.";
+  }
+  if (confirmWrap) confirmWrap.classList.toggle("hidden", configured);
+  if (btn) btn.textContent = configured ? "Unlock Vault" : "Create Password & Unlock";
+  updateSensitiveNavBadge(false);
+}
+
+function showSensitiveWorkspace() {
+  const lockEl = document.getElementById("sensitiveVaultLock");
+  const bodyEl = document.getElementById("sensitiveVaultBody");
+  if (lockEl) lockEl.classList.add("hidden");
+  if (bodyEl) bodyEl.classList.remove("hidden");
+  updateSensitiveNavBadge(true);
+}
+
+function writeToolSettingsForm(settings) {
+  document.querySelectorAll("[data-tool-key]").forEach(el => {
+    const key = el.dataset.toolKey;
+    if (!key) return;
+    const val = settings[key];
+    if (el.dataset.toolBool) {
+      el.checked = Boolean(val);
+    } else {
+      el.value = val == null ? "" : String(val);
+    }
+  });
+}
+
+function readToolSettingsForm() {
+  const out = {};
+  document.querySelectorAll("[data-tool-key]").forEach(el => {
+    const key = el.dataset.toolKey;
+    if (!key) return;
+    if (el.dataset.toolBool) {
+      out[key] = Boolean(el.checked);
+    } else if (el.dataset.toolInt) {
+      const n = parseInt(el.value, 10);
+      if (!Number.isNaN(n)) out[key] = n;
+    } else {
+      out[key] = el.value;
+    }
+  });
+  return out;
+}
+
+function renderSensitiveSecrets(secretsList) {
+  const host = document.getElementById("sensitiveSecretsList");
+  if (!host) return;
+  host.innerHTML = "";
+  (secretsList || []).forEach(item => {
+    const card = document.createElement("div");
+    card.className = "rounded-xl border border-hairline bg-white p-3.5 space-y-2";
+    const statusClass = item.configured
+      ? "bg-accent-green-bg text-accent-green"
+      : "bg-cream text-taupe";
+    const statusText = item.configured ? `Configured (${item.source}) ${item.masked}` : "Not set";
+    card.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <code class="font-mono text-[11px] font-semibold text-ink">${esc(item.key)}</code>
+        <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusClass}">${esc(statusText)}</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <input type="password" data-secret-input="${esc(item.key)}" placeholder="Enter new key to update..." autocomplete="new-password"
+               class="min-w-0 flex-1 rounded-lg border border-hairline px-2.5 py-1.5 text-xs text-ink outline-none focus:border-ink" />
+        <label class="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted whitespace-nowrap">
+          <input type="checkbox" data-secret-clear="${esc(item.key)}" class="h-3.5 w-3.5 accent-rose-600" /> Clear
+        </label>
+      </div>
+    `;
+    host.appendChild(card);
+  });
+}
+
+async function loadSensitiveSettings() {
+  const res = await fetch(apiUrl("/api/admin/sensitive/settings"), { headers: sensitiveHeaders() });
+  if (res.status === 403) {
+    sensitiveToken = null;
+    sessionStorage.removeItem("adminSensitiveToken");
+    await loadSensitiveVaultStatus();
+    return;
+  }
+  if (!res.ok) throw new Error("Could not load sensitive settings.");
+  const data = await res.json();
+  writeToolSettingsForm(data.settings || {});
+  renderSensitiveSecrets(data.secrets || []);
+}
+
+async function loadSensitiveVaultStatus() {
+  const res = await fetch(apiUrl("/api/admin/sensitive/status"), { headers: sensitiveHeaders() });
+  if (!res.ok) return;
+  const data = await res.json();
+  if (data.unlocked) {
+    showSensitiveWorkspace();
+    await loadSensitiveSettings();
+  } else {
+    sensitiveToken = null;
+    sessionStorage.removeItem("adminSensitiveToken");
+    showSensitiveLockScreen(Boolean(data.configured));
+  }
+}
+
+async function handleSensitiveUnlockSubmit(event) {
+  event.preventDefault();
+  const pwInput = document.getElementById("sensitivePasswordInput");
+  const confirmInput = document.getElementById("sensitivePasswordConfirm");
+  const msgEl = document.getElementById("sensitiveLockMsg");
+  const pw = (pwInput?.value || "").trim();
+  const showLockErr = (text) => {
+    if (!msgEl) return;
+    msgEl.textContent = text;
+    msgEl.className = "rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700";
+    msgEl.classList.remove("hidden");
+  };
+  if (!pw) {
+    showLockErr("Please enter the sensitive vault password.");
+    return;
+  }
+  if (!sensitiveVaultConfigured) {
+    const confirmPw = (confirmInput?.value || "").trim();
+    if (pw.length < 8) {
+      showLockErr("Password must be at least 8 characters.");
+      return;
+    }
+    if (pw !== confirmPw) {
+      showLockErr("Passwords do not match.");
+      return;
+    }
+  }
+  const endpoint = sensitiveVaultConfigured ? "/api/admin/sensitive/unlock" : "/api/admin/sensitive/setup";
   try {
-    await Promise.all([
+    const res = await fetch(apiUrl(endpoint), {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ password: pw }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "Could not unlock vault.");
+    sensitiveToken = data.sensitive_token || null;
+    if (sensitiveToken) sessionStorage.setItem("adminSensitiveToken", sensitiveToken);
+    if (pwInput) pwInput.value = "";
+    if (confirmInput) confirmInput.value = "";
+    showSensitiveWorkspace();
+    await loadSensitiveSettings();
+    pushToast("Sensitive Vault unlocked.", "success");
+  } catch (err) {
+    showLockErr(err.message || "Unlock failed.");
+  }
+}
+
+async function lockSensitiveVault() {
+  try {
+    await fetch(apiUrl("/api/admin/sensitive/lock"), {
+      method: "POST",
+      headers: sensitiveHeaders(),
+    });
+  } catch (_) {}
+  sensitiveToken = null;
+  sessionStorage.removeItem("adminSensitiveToken");
+  showSensitiveLockScreen(true);
+  pushToast("Sensitive Vault locked.", "info");
+}
+
+async function saveSensitiveSettings(resetDefaults = false) {
+  const msgEl = document.getElementById("sensitiveSaveMsg");
+  const showMsg = (text, ok) => {
+    if (!msgEl) return;
+    msgEl.textContent = text;
+    msgEl.className = `rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+      ok ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-rose-200 bg-rose-50 text-rose-700"
+    }`;
+    msgEl.classList.remove("hidden");
+  };
+
+  const secretOverrides = {};
+  if (!resetDefaults) {
+    document.querySelectorAll("[data-secret-input]").forEach(el => {
+      const key = el.dataset.secretInput;
+      const val = (el.value || "").trim();
+      if (val) secretOverrides[key] = val;
+    });
+    document.querySelectorAll("[data-secret-clear]").forEach(el => {
+      if (el.checked) secretOverrides[el.dataset.secretClear] = "__CLEAR__";
+    });
+  }
+
+  const body = resetDefaults
+    ? { reset_defaults: true }
+    : { settings: readToolSettingsForm(), secret_overrides: secretOverrides };
+
+  try {
+    const res = await fetch(apiUrl("/api/admin/sensitive/settings"), {
+      method: "PUT",
+      headers: sensitiveHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 403) {
+      showSensitiveLockScreen(true);
+      throw new Error(data.detail || "Vault session expired. Please unlock again.");
+    }
+    if (!res.ok) throw new Error(data.detail || "Could not save sensitive settings.");
+    writeToolSettingsForm(data.settings || {});
+    renderSensitiveSecrets(data.secrets || []);
+    showMsg(resetDefaults ? "Sensitive settings reset to defaults." : "Sensitive settings saved & applied live.", true);
+    pushToast(resetDefaults ? "Sensitive settings reset." : "Sensitive settings saved.", "success");
+  } catch (err) {
+    showMsg(err.message || "Save failed.", false);
+    pushToast(err.message || "Save failed.", "error");
+  }
+}
+
+async function handleChangeSensitivePassword(event) {
+  event.preventDefault();
+  const curEl = document.getElementById("curSensitivePw");
+  const newEl = document.getElementById("newSensitivePw");
+  const confEl = document.getElementById("confirmNewSensitivePw");
+  const msgEl = document.getElementById("changeSensitivePwMsg");
+  const showMsg = (text, ok) => {
+    if (!msgEl) return;
+    msgEl.textContent = text;
+    msgEl.className = `rounded-xl border px-3 py-2 text-xs font-semibold ${
+      ok ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-rose-200 bg-rose-50 text-rose-700"
+    }`;
+    msgEl.classList.remove("hidden");
+  };
+  const cur = (curEl?.value || "").trim();
+  const next = (newEl?.value || "").trim();
+  const conf = (confEl?.value || "").trim();
+  if (next.length < 8) {
+    showMsg("New password must be at least 8 characters.", false);
+    return;
+  }
+  if (next !== conf) {
+    showMsg("New passwords do not match.", false);
+    return;
+  }
+  try {
+    const res = await fetch(apiUrl("/api/admin/sensitive/change-password"), {
+      method: "POST",
+      headers: sensitiveHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ current_password: cur, new_password: next }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "Could not update vault password.");
+    sensitiveToken = data.sensitive_token || sensitiveToken;
+    if (sensitiveToken) sessionStorage.setItem("adminSensitiveToken", sensitiveToken);
+    if (curEl) curEl.value = "";
+    if (newEl) newEl.value = "";
+    if (confEl) confEl.value = "";
+    showMsg("Sensitive vault password updated. All other sessions were locked.", true);
+    pushToast("Vault password updated.", "success");
+  } catch (err) {
+    showMsg(err.message || "Password update failed.", false);
+  }
+}
+
+function wireSensitiveVault() {
+  const unlockForm = document.getElementById("sensitiveUnlockForm");
+  if (unlockForm) unlockForm.addEventListener("submit", handleSensitiveUnlockSubmit);
+  const lockBtn = document.getElementById("lockSensitiveBtn");
+  if (lockBtn) lockBtn.addEventListener("click", lockSensitiveVault);
+  const saveBtn = document.getElementById("saveSensitiveBtn");
+  if (saveBtn) saveBtn.addEventListener("click", () => saveSensitiveSettings(false));
+  const resetBtn = document.getElementById("resetSensitiveBtn");
+  if (resetBtn) resetBtn.addEventListener("click", () => saveSensitiveSettings(true));
+  const pwForm = document.getElementById("changeSensitivePwForm");
+  if (pwForm) pwForm.addEventListener("submit", handleChangeSensitivePassword);
+}
+
+async function loadAll() {
+  setRefreshBusy(true);
+  try {
+    // Each loader handles its own errors so one failing endpoint (e.g. an old
+    // backend without /diagnostics) can never blank the rest of the console.
+    const results = await Promise.allSettled([
       loadStorage(), loadOverview(), loadPending(), loadUsers(), loadJobs(),
       loadProxies(), loadDiagnostics(), loadLeadAudit(), loadSystemLogs(),
-      loadSiteContentAdmin()
+      loadRecentActivity(), loadSiteContentAdmin(), loadSensitiveVaultStatus()
     ]);
+    const failed = results.filter(r => r.status === "rejected");
+    if (failed.length) {
+      const first = failed[0].reason;
+      showActionBanner(first?.message || "Some panels failed to load. Try refreshing.", "warn");
+    }
+    stampRefreshed();
     setLogAutoRefresh(!!els.logAutoRefresh?.checked);
-  } catch (err) {
-    showLoginError(err.message);
+  } finally {
+    setRefreshBusy(false);
   }
+}
+
+// --- Session / shell wiring ------------------------------------------------
+function showDashboard() {
+  if (els.loginCard) els.loginCard.classList.add("hidden");
+  if (els.dashboard) els.dashboard.classList.remove("hidden");
+  if (els.status) els.status.textContent = "Session active";
+  if (els.logoutBtn) els.logoutBtn.classList.remove("hidden");
+  const identity = (els.user?.value || "").trim() || localStorage.getItem("adminIdentity") || "Administrator";
+  localStorage.setItem("adminIdentity", identity);
+  if (els.adminIdentity) els.adminIdentity.textContent = identity;
+  if (els.adminAvatar) els.adminAvatar.textContent = initials(identity);
+  renderView();
+}
+
+function showLogin() {
+  if (els.dashboard) els.dashboard.classList.add("hidden");
+  if (els.loginCard) els.loginCard.classList.remove("hidden");
+  document.title = "LeadPulse — Admin Console";
+}
+
+function wireShell() {
+  if (els.mobileNavBtn) els.mobileNavBtn.addEventListener("click", openMobileNav);
+  if (els.mobileNavClose) els.mobileNavClose.addEventListener("click", closeMobileNav);
+  if (els.navOverlay) els.navOverlay.addEventListener("click", closeMobileNav);
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") closeMobileNav();
+  });
+
+  // Sidebar links drive the hash; renderView() follows the hashchange event.
+  document.querySelectorAll(".admin-nav[data-view]").forEach(link => {
+    link.addEventListener("click", () => {
+      const view = link.dataset.view;
+      if (location.hash !== `#${view}`) {
+        location.hash = view;
+      } else {
+        renderView(view);
+      }
+      closeMobileNav();
+    });
+  });
+  window.addEventListener("hashchange", () => renderView());
+
+  if (els.passToggle && els.pass) {
+    els.passToggle.addEventListener("click", () => {
+      const show = els.pass.type === "password";
+      els.pass.type = show ? "text" : "password";
+      els.passToggle.setAttribute("aria-pressed", show ? "true" : "false");
+      els.passToggle.setAttribute("aria-label", show ? "Hide password" : "Show password");
+      els.pass.focus();
+    });
+  }
+
+  if (els.refreshAllBtn) {
+    els.refreshAllBtn.addEventListener("click", () => {
+      if (refreshing) return;
+      loadAll().then(() => pushToast("Console refreshed.", "success"));
+    });
+  }
+
+  if (els.userSearch) els.userSearch.addEventListener("input", renderUsers);
+  if (els.jobSearch) els.jobSearch.addEventListener("input", renderJobs);
+
+  wireContentStudio();
+  wireSensitiveVault();
+
+  // Browser back/forward out of the console shouldn't leave stale tokens.
+  window.addEventListener("storage", e => {
+    if (e.key === "adminToken" && !e.newValue && adminToken) logoutAdmin();
+  });
 }
 
 if (els.form) {
@@ -1014,12 +1871,23 @@ const resetSiteContentBtn = document.getElementById("resetSiteContentBtn");
 if (saveSiteContentBtn) saveSiteContentBtn.addEventListener("click", () => saveSiteContentAdmin(false));
 if (resetSiteContentBtn) resetSiteContentBtn.addEventListener("click", () => saveSiteContentAdmin(true));
 
-if (adminToken) {
-  els.loginCard.classList.add("hidden");
-  els.dashboard.classList.remove("hidden");
-  els.status.textContent = "Logged in";
-  if (els.logoutBtn) els.logoutBtn.classList.remove("hidden");
-  loadAll();
+// admin.js is a classic (non-deferred) script, so only listen here — the DOM
+// may not be parsed yet when this file runs. All binding happens once the
+// document is ready.
+function boot() {
+  wireShell();
+  renderView();
+  if (adminToken) {
+    showDashboard();
+    loadAll();
+  } else {
+    showLogin();
+    checkBootstrapStatus();
+  }
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", boot, {once: true});
 } else {
-  checkBootstrapStatus();
+  boot();
 }

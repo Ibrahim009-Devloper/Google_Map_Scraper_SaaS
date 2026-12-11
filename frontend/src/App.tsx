@@ -10,6 +10,7 @@ import {
   mapBackendSeoReportToUi,
   setAuthToken,
 } from './utils/api';
+import { getCachedSiteContent, loadSiteContent } from './utils/siteContent';
 
 const AuthPage = lazy(() => import('./pages/AuthPage').then((m) => ({ default: m.AuthPage })));
 const ContactPage = lazy(() => import('./pages/ContactPage').then((m) => ({ default: m.ContactPage })));
@@ -163,6 +164,16 @@ export default function App() {
   >([]);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Public copy edited from the admin console (#site content). Pages keep their
+  // own defaults, so this only ever overrides text the admin actually changed.
+  const [siteContent, setSiteContent] = useState<Record<string, string | boolean>>(() =>
+    getCachedSiteContent()
+  );
+
+  useEffect(() => {
+    loadSiteContent().then(setSiteContent);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -608,10 +619,12 @@ export default function App() {
           </div>
         }
       >
-        {route === 'landing' && <LandingPage onNavigate={navigate} />}
+        {route === 'landing' && (
+          <LandingPage onNavigate={navigate} siteContent={siteContent} />
+        )}
 
       {route === 'contact' && (
-        <ContactPage onNavigate={navigate} onToast={showToast} />
+        <ContactPage onNavigate={navigate} onToast={showToast} siteContent={siteContent} />
       )}
 
       {route === 'login' && (
@@ -633,6 +646,7 @@ export default function App() {
           onSignOut={handleSignOut}
           onUpgradePlan={handleUpgradePlan}
           onToast={showToast}
+          siteContent={siteContent}
         />
       )}
 

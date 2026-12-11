@@ -3,8 +3,9 @@ import { LeadPulseWordmark } from '../components/LeadPulseWordmark';
 import { RealisticSnowfall } from '../components/RealisticSnowfall';
 import { AppRoute } from '../types';
 import { apiFetch, extractApiError, readJson } from '../utils/api';
+import { copy, copyImage, type SiteContentProps } from '../utils/siteContent';
 
-interface ContactPageProps {
+interface ContactPageProps extends SiteContentProps {
   onNavigate: (
     route: AppRoute,
     options?: { section?: string; authMode?: 'login' | 'signup' }
@@ -12,7 +13,8 @@ interface ContactPageProps {
   onToast: (msg: string) => void;
 }
 
-export const ContactPage: React.FC<ContactPageProps> = ({ onNavigate, onToast }) => {
+export const ContactPage: React.FC<ContactPageProps> = ({ onNavigate, onToast, siteContent = {} }) => {
+  const t = (key: string, fallback: string) => copy(siteContent, key, fallback);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [topic, setTopic] = useState('Agency Inquiry');
@@ -188,12 +190,13 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onNavigate, onToast })
               Contact Us &amp; About LeadPulse
             </p>
             <h1 className="font-serif text-hero-serif text-[#241F18] font-medium text-balance">
-              Built for agencies that pitch with real proof.
+              {t('contact_hero_title', 'Built for agencies that pitch with real proof.')}
             </h1>
             <p className="font-sans text-body-lg text-[#4A4235] text-pretty">
-              LeadPulse helps web agencies, local SEO specialists, and B2B consultants discover
-              qualified local businesses directly from live Google Maps signals, enrich public
-              contact details, and generate client-ready white-label SEO audit reports in minutes.
+              {t(
+                'contact_hero_body',
+                'LeadPulse helps web agencies, local SEO specialists, and B2B consultants discover qualified local businesses directly from live Google Maps signals, enrich public contact details, and generate client-ready white-label SEO audit reports in minutes.'
+              )}
             </p>
           </section>
 
@@ -254,10 +257,10 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onNavigate, onToast })
                           Email
                         </p>
                         <a
-                          href="mailto:info@empwr3d.io"
+                          href={`mailto:${t('contact_info_email', 'info@empwr3d.io')}`}
                           className="font-sans text-body-md font-medium text-[#241F18] hover:underline truncate block"
                         >
-                          info@empwr3d.io
+                          {t('contact_info_email', 'info@empwr3d.io')}
                         </a>
                       </div>
                     </div>
@@ -432,7 +435,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({ onNavigate, onToast })
               >
                 {/* Realistic snowy alpine forest backdrop */}
                 <img
-                  src="/src/assets/images/snowy_alpine_mountain_1796616427163.jpg"
+                  src={copyImage(siteContent, 'contact_hero_image_url', '/src/assets/images/snowy_alpine_mountain_1796616427163.jpg')}
                   alt=""
                   aria-hidden="true"
                   loading="lazy"

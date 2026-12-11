@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { RealisticSnowfall } from './RealisticSnowfall';
+import { copy, copyImage, type SiteContentProps } from '../utils/siteContent';
 
 interface HowStepConfig {
   title: string;
@@ -73,7 +74,15 @@ function renderWordSpans(text: string, startDelay: number) {
   ));
 }
 
-export const HowLeadPulseWorks: React.FC = () => {
+export const HowLeadPulseWorks: React.FC<SiteContentProps> = ({ siteContent = {} }) => {
+  // Admin console (#content) can rewrite the section headline and the 3 steps;
+  // images and layout stay shipped as-is.
+  const steps = HOW_STEPS.map((step, idx) => ({
+    ...step,
+    title: copy(siteContent, `how_step_${idx + 1}_title`, step.title),
+    paragraph: copy(siteContent, `how_step_${idx + 1}_body`, step.paragraph),
+    imageSrc: copyImage(siteContent, `how_step_${idx + 1}_image_url`, step.imageSrc),
+  }));
   const sectionRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const stepRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -212,11 +221,11 @@ export const HowLeadPulseWorks: React.FC = () => {
         <div className="how-inner">
           <div className="how-head">
             <p className="eyebrow">How it works</p>
-            <h2 className="headline">How LeadPulse works.</h2>
+            <h2 className="headline">{copy(siteContent, 'how_title', 'How LeadPulse works.')}</h2>
           </div>
 
           <div ref={stageRef} className="how-stage">
-            {HOW_STEPS.map((step, i) => {
+            {steps.map((step, i) => {
               const titleWords = step.title.trim().split(/\s+/);
               const paraWords = step.paragraph.trim().split(/\s+/);
               const afterTitle = 20 + titleWords.length * WORD_STAGGER;

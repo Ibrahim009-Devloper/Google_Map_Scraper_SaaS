@@ -4,8 +4,9 @@ import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { WordmarkFooter } from '../components/WordmarkFooter';
 import { PaymentRequestModal, PLAN_PRICE, PLAN_PERIOD, PLAN_CREDITS } from '../components/PaymentRequestModal';
 import type { UpgradePlan, SubscriptionPlan } from '../components/PaymentRequestModal';
+import { copy, copyList, type SiteContentProps } from '../utils/siteContent';
 
-interface PricingPageProps {
+interface PricingPageProps extends SiteContentProps {
   onNavigate: (route: AppRoute, options?: { section?: string; authMode?: 'login' | 'signup' }) => void;
   session: UserSession | null;
   credits: number;
@@ -14,10 +15,14 @@ interface PricingPageProps {
   onSignOut: () => void;
   onUpgradePlan: (plan: SubscriptionPlan, bonusCredits: number) => void;
   onToast: (message: string) => void;
+  siteContent: Record<string, string | boolean>;
 }
 
 interface PlanDefinition {
   id: UpgradePlan;
+  name?: string;
+  price?: string;
+  period?: string;
   tagline: string;
   creditsLabel: string;
   features: string[];
@@ -83,7 +88,26 @@ export const PricingPage: React.FC<PricingPageProps> = ({
   onSignOut,
   onUpgradePlan,
   onToast,
+  siteContent,
 }) => {
+  const t = (key: string, fallback: string) => copy(siteContent, key, fallback);
+  // Plan names/features stay editable from the admin console; ids and the
+  // credit numbers used for billing always come from the shipped defaults.
+  const plans: PlanDefinition[] = PLANS.map((plan, idx) => {
+    const slug = ['starter', 'pro', 'premium'][idx];
+    return {
+      ...plan,
+      id: plan.id,
+      name: t(`plan_${slug}_name`, plan.id),
+      tagline: t(`plan_${slug}_tagline`, plan.tagline),
+      creditsLabel: t(`plan_${slug}_credits`, plan.creditsLabel),
+      price: t(`plan_${slug}_price`, PLAN_PRICE[plan.id]),
+      period: t(`plan_${slug}_period`, PLAN_PERIOD[plan.id]),
+      cta: t(`plan_${slug}_cta`, plan.cta),
+      badge: plan.badge ? t(`plan_${slug}_badge`, plan.badge) : plan.badge,
+      features: copyList(siteContent, `plan_${slug}_features`, plan.features),
+    };
+  });
   const [checkoutPlan, setCheckoutPlan] = useState<UpgradePlan | null>(null);
   const closeCheckout = useCallback(() => setCheckoutPlan(null), []);
 
@@ -106,18 +130,19 @@ export const PricingPage: React.FC<PricingPageProps> = ({
             PRICING
           </span>
           <h1 className="font-headline text-h2-serif text-ink text-balance max-w-3xl">
-            Simple monthly pricing. Scale as you grow.
+            {t('pricing_title', 'Simple monthly pricing. Scale as you grow.')}
           </h1>
           <p className="font-body text-body-lg text-muted max-w-2xl">
-            Pick a plan that fits your pipeline. Every plan is measured in credits — 1 credit =
-            1 lead. We email your invoice right away; your workspace activates within 1–2 hours of
-            payment.
+            {t(
+              'pricing_intro',
+              'Pick a plan that fits your pipeline. Every plan is measured in credits — 1 credit = 1 lead. We email your invoice right away; your workspace activates within 1–2 hours of payment.'
+            )}
           </p>
         </header>
 
         {/* Three monthly plans */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
-          {PLANS.map((plan) => {
+          {plans.map((plan) => {
             const featured = Boolean(plan.highlight);
             return (
               <article
@@ -133,7 +158,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                     <h3
                       className={`font-headline text-card-title ${featured ? 'text-pro-ink' : 'text-ink'}`}
                     >
-                      {plan.id}
+                      {plan.name || plan.id}
                     </h3>
                     {plan.badge && (
                       <span className="px-2.5 py-1 rounded-full bg-brand-green text-[#08121C] font-mono text-label-xs font-semibold uppercase whitespace-nowrap shadow-[0_2px_10px_rgba(11,176,123,0.35)]">
@@ -146,12 +171,12 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                     <span
                       className={`font-mono text-stat tabular-nums ${featured ? 'text-pro-ink' : 'text-ink'}`}
                     >
-                      {PLAN_PRICE[plan.id]}
+                      {plan.price || PLAN_PRICE[plan.id]}
                     </span>
                     <span
                       className={`font-body text-body-sm ${featured ? 'text-pro-muted' : 'text-muted'}`}
                     >
-                      {PLAN_PERIOD[plan.id]}
+                      {plan.period || PLAN_PERIOD[plan.id]}
                     </span>
                   </div>
 
@@ -235,14 +260,16 @@ export const PricingPage: React.FC<PricingPageProps> = ({
               <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
                 workspace_premium
               </span>
-              ONE-TIME ACCESS
+              {t('onetime_badge', 'ONE-TIME ACCESS')}
             </span>
             <h2 className="font-headline text-h2 text-ink">
-              Prefer to pay once? Own it for good.
+              {t('onetime_title', 'Prefer to pay once? Own it for good.')}
             </h2>
             <p className="font-body text-body-sm text-muted max-w-xl text-pretty">
-              A single payment of $300 unlocks every Premium feature and includes 12 months of
-              updates — no monthly billing, and no renewal until you decide to.
+              {t(
+                'onetime_body',
+                'A single payment of $300 unlocks every Premium feature and includes 12 months of updates — no monthly billing, and no renewal until you decide to.'
+              )}
             </p>
             <ul className="flex flex-wrap gap-x-5 gap-y-1.5 pt-1">
               {['All Premium features', '12 months of updates', 'No monthly billing'].map((item) => (
@@ -264,7 +291,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
 
           <div className="flex flex-col gap-3 md:items-end shrink-0">
             <div className="flex items-baseline gap-1.5">
-              <span className="font-mono text-stat text-ink tabular-nums">$300</span>
+              <span className="font-mono text-stat text-ink tabular-nums">{t('onetime_price', '$300')}</span>
               <span className="font-body text-body-sm text-muted">one-time</span>
             </div>
             <button
@@ -272,7 +299,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
               onClick={() => setCheckoutPlan('OneTime')}
               className="px-7 py-3 rounded-full bg-olive-btn text-cream-light font-body text-body-sm font-semibold cursor-pointer transition-opacity hover:opacity-92"
             >
-              Buy once — $300
+              {t('onetime_cta', 'Buy once — $300')}
             </button>
           </div>
         </div>
@@ -307,7 +334,9 @@ export const PricingPage: React.FC<PricingPageProps> = ({
 
       <footer className="border-t border-hairline bg-card">
         <div className="max-w-[1180px] mx-auto px-6 py-6 flex flex-wrap items-center justify-between gap-4">
-          <p className="font-body text-body-sm text-muted">LeadPulse — Google Maps lead generation, website scans and SEO audits.</p>
+          <p className="font-body text-body-sm text-muted">
+            {t('brand_name', 'LeadPulse')} — {t('site_tagline', 'Google Maps lead generation, website scans and SEO audits.')}
+          </p>
           <nav aria-label="Pricing footer" className="flex items-center gap-6">
             <button
               type="button"

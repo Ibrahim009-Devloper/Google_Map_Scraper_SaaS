@@ -1,0 +1,189 @@
+"""
+Tests for the Admin Per-Page Content Studio, Image Asset Uploads,
+and the Separate-Password Sensitive Controls Vault.
+"""
+
+from __future__ import annotations
+
+import os
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.main import app, UPLOADS_DIR
+from backend import security, temp_store
+
+
+@pytest.fixture
+def client(monkeypatch):
+    # Ensure a clean sensitive-vault state per test without touching real DB defaults permanently
+    orig_tool = temp_store.get_tool_settings_sync()
+    orig_site = temp_store.get_site_content_sync()
+    orig_pw_hash = temp_store.get_sensitive_password_hash_sync()
+    orig_secrets = temp_store.get_secret_overrides_sync()
+
+    # Clear env sensitive password during test so setup/unlock/change flow is deterministic
+    monkeypatch.delenv("ADMIN_SENSITIVE_PASSWORD", raising=False)
+    with temp_store._sync_db_lock:
+        with temp_store.get_sync_connection() as conn:
+            conn.execute("DELETE FROM app_settings WHERE key = 'sensitive_password_hash'")
+            conn.commit()
+    with security._sensitive_sessions_lock:
+        security._sensitive_sessions.clear()
+    with security._sensitive_attempts_lock:
+        security._sensitive_attempts.clear()
+
+    admin_token = security.issue_admin_token()
+    tc = TestClient(app)
+    tc.headers.update({"Authorization": f"Bearer {admin_token}"})
+
+    yield tc
+
+    # Restore original settings cleanly
+    temp_store.set_tool_settings_sync(orig_tool)
+    temp_store.set_site_content_sync(orig_site)
+    if orig_pw_hash:
+        temp_store.set_sensitive_password_hash_sync(orig_pw_hash)
+    else:
+        with temp_store._sync_db_lock:
+            with temp_store.get_sync_connection() as conn:
+                conn.execute("DELETE FROM app_settings WHERE key = 'sensitive_password_hash'")
+                conn.commit()
+    with temp_store._sync_db_lock:
+        with temp_store.get_sync_connection() as conn:
+            conn.execute("DELETE FROM app_settings WHERE key = 'secret_overrides'")
+            conn.commit()
+    if orig_secrets:
+        temp_store.set_secret_overrides_sync(orig_secrets)
+
+
+def test_site_content_and_image_upload(client: TestClient):
+    # 1. Public site content includes new image & feature description keys
+    res = client.get("/api/site-content")
+    assert res.status_code == 200
+    data = res.json()
+    assert "feature_step_1_body" in data
+    assert "feature_step_1_bullets" in data
+    assert "cta_image_url" in data
+    assert "signup_bonus_credits" in data
+
+    # 2. Reject dangerous file types (e.g. .svg)
+    bad = client.post(
+        "/api/admin/upload-asset",
+        files={"file": ("evil.svg", b"<svg></svg>", "image/svg+xml")},
+    )
+    assert bad.status_code == 400
+
+    # 3. Upload valid PNG and verify it is served publicly
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+    up = client.post(
+        "/api/admin/upload-asset",
+        files={"file": ("banner.png", png_bytes, "image/png")},
+    )
+    assert up.status_code == 200
+    asset_url = up.json()["url"]
+    filename = up.json()["filename"]
+    assert asset_url.startswith("/api/assets/cms_")
+
+    try:
+        served = client.get(asset_url)
+        assert served.status_code == 200
+        assert served.content == png_bytes
+
+        # 4. Save image URL & custom text via Admin Content Studio
+        upd = client.put(
+            "/api/admin/site-content",
+            json={"cta_image_url": asset_url, "hero_headline": "Custom Live Headline"},
+        )
+        assert upd.status_code == 200
+        pub = client.get("/api/site-content").json()
+        assert pub["cta_image_url"] == asset_url
+        assert pub["hero_headline"] == "Custom Live Headline"
+    finally:
+        target = UPLOADS_DIR / filename
+        if target.exists():
+            target.unlink()
+
+
+def test_sensitive_vault_double_lock_and_live_controls(client: TestClient):
+    # 1. Status starts unconfigured & locked
+    st = client.get("/api/admin/sensitive/status")
+    assert st.status_code == 200
+    assert st.json() == {"configured": False, "unlocked": False}
+
+    # 2. Even with valid Admin token, sensitive settings are BLOCKED (403) without vault token
+    blocked = client.get("/api/admin/sensitive/settings")
+    assert blocked.status_code == 403
+
+    # 3. Weak password rejected on setup
+    weak = client.post("/api/admin/sensitive/setup", json={"password": "123"})
+    assert weak.status_code == 400
+
+    # 4. Set strong separate vault password
+    setup = client.post("/api/admin/sensitive/setup", json={"password": "Vault#SuperSecret99"})
+    assert setup.status_code == 200
+    sv_token = setup.json()["sensitive_token"]
+    assert sv_token.startswith("svt_")
+
+    # 5. Wrong password on unlock returns 401
+    wrong = client.post("/api/admin/sensitive/unlock", json={"password": "WrongPassword99!"})
+    assert wrong.status_code == 401
+
+    # 6. Access settings with valid Admin + Sensitive token
+    headers = {"X-Sensitive-Token": sv_token}
+    got = client.get("/api/admin/sensitive/settings", headers=headers)
+    assert got.status_code == 200
+    assert got.json()["settings"]["signup_bonus_credits"] == 100
+
+    # 7. Update live controls + secret override (verify secret is masked, never echoed raw)
+    upd = client.put(
+        "/api/admin/sensitive/settings",
+        headers=headers,
+        json={
+            "settings": {
+                "maintenance_mode": True,
+                "anonymous_lead_limit": 15,
+                "signup_bonus_credits": 150,
+            },
+            "secret_overrides": {
+                "OPEN_PAGERANK_API_KEY": "opr_test_secret_9876",
+            },
+        },
+    )
+    assert upd.status_code == 200
+    body = upd.json()
+    assert body["settings"]["maintenance_mode"] is True
+    assert body["settings"]["anonymous_lead_limit"] == 15
+    assert body["settings"]["signup_bonus_credits"] == 150
+    opr_entry = next(s for s in body["secrets"] if s["key"] == "OPEN_PAGERANK_API_KEY")
+    assert opr_entry["configured"] is True
+    assert opr_entry["masked"] == "••••9876"
+    assert "opr_test_secret_9876" not in str(body)
+
+    # 8. Live runtime effect on /health
+    health = client.get("/health").json()
+    assert health["status"] == "maintenance"
+    assert health["maintenance_mode"] is True
+    assert health["anonymous_lead_limit"] == 15
+
+    # 9. Rotate vault password & verify old token is revoked
+    rot = client.post(
+        "/api/admin/sensitive/change-password",
+        headers=headers,
+        json={
+            "current_password": "Vault#SuperSecret99",
+            "new_password": "Vault#RotatedPass88",
+        },
+    )
+    assert rot.status_code == 200
+    new_token = rot.json()["sensitive_token"]
+    assert new_token != sv_token
+
+    # Old token is now rejected
+    assert client.get("/api/admin/sensitive/settings", headers=headers).status_code == 403
+    # New token works
+    assert client.get("/api/admin/sensitive/settings", headers={"X-Sensitive-Token": new_token}).status_code == 200
+
+    # 10. Lock vault immediately revokes new token
+    lk = client.post("/api/admin/sensitive/lock", headers={"X-Sensitive-Token": new_token})
+    assert lk.status_code == 200
+    assert client.get("/api/admin/sensitive/settings", headers={"X-Sensitive-Token": new_token}).status_code == 403

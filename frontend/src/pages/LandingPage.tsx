@@ -6,8 +6,9 @@ import { LeadPulseWordmark } from '../components/LeadPulseWordmark';
 import { ProofGrid } from '../components/ProofGrid';
 import { RealisticSnowfall } from '../components/RealisticSnowfall';
 import { AppRoute } from '../types';
+import { copy, copyImage, copyList, type SiteContentProps } from '../utils/siteContent';
 
-interface LandingPageProps {
+interface LandingPageProps extends SiteContentProps {
   onNavigate: (route: AppRoute, options?: { section?: string; authMode?: 'login' | 'signup' }) => void;
 }
 
@@ -26,7 +27,9 @@ const NICHES = [
   'Restaurants',
 ];
 
-export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
+export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, siteContent }) => {
+  const t = (key: string, fallback: string) => copy(siteContent, key, fallback);
+  const niches = copyList(siteContent, 'industries', NICHES);
   const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | null>(null);
   // Hold the page back while the hero wordmark spells itself out letter by letter.
   const [pageReady, setPageReady] = useState(false);
@@ -112,7 +115,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 </svg>
               </span>
               <span className="font-serif text-2xl font-medium text-ink tracking-tight whitespace-nowrap">
-                LeadPulse
+                {t('brand_name', 'LeadPulse')}
               </span>
             </a>
 
@@ -121,27 +124,27 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 href="#how-it-works"
                 className="font-sans text-body-sm text-muted hover:text-ink transition-colors whitespace-nowrap shrink-0"
               >
-                How it works
+                {t('nav_how_it_works', 'How it works')}
               </a>
               <a
                 href="#features"
                 className="font-sans text-body-sm text-muted hover:text-ink transition-colors whitespace-nowrap shrink-0"
               >
-                Features
+                {t('nav_features', 'Features')}
               </a>
               <button
                 type="button"
                 onClick={() => onNavigate('pricing')}
                 className="font-sans text-body-sm text-muted hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Pricing
+                {t('nav_pricing', 'Pricing')}
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('seo-audit')}
                 className="font-sans text-body-sm text-muted hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Free SEO check
+                {t('nav_seo_check', 'Free SEO check')}
               </button>
             </nav>
 
@@ -151,14 +154,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 onClick={() => onNavigate('login', { authMode: 'login' })}
                 className="h-11 px-5 rounded-full bg-cream-light border border-hairline text-ink font-sans text-body-sm inline-flex items-center justify-center btn-light-pill whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Log in
+                {t('nav_login', 'Log in')}
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('login', { authMode: 'signup' })}
                 className="h-11 px-5 rounded-full bg-olive-btn text-cream-light font-sans text-body-sm inline-flex items-center justify-center btn-dark-pill whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Create account
+                {t('nav_signup', 'Create account')}
               </button>
             </div>
           </div>
@@ -172,12 +175,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
 
           <div className="hero-copy">
             <h1 className="font-serif text-[clamp(1.7rem,3.4vw,2.6rem)] leading-[1.1] tracking-[-0.015em] text-ink text-balance max-w-[24ch]">
-              Find local businesses worth pitching
+              {t('hero_headline', 'Find local businesses worth pitching')}
             </h1>
             <p className="font-sans text-body-md sm:text-body-lg text-muted max-w-[34rem] text-pretty">
-              LeadPulse scans local businesses, drops the ones that already have everything, and
-              shows you exactly who to contact — with verified emails, missing websites and
-              websites that need work.
+              {t(
+                'hero_subhead',
+                'LeadPulse scans local businesses, drops the ones that already have everything, and shows you exactly who to contact — with verified emails, missing websites and websites that need work.'
+              )}
             </p>
             <div className="hero-actions">
               <button
@@ -185,7 +189,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 onClick={() => onNavigate('dashboard')}
                 className="h-12 px-7 rounded-full bg-olive-btn text-cream-light font-sans text-body-sm font-semibold inline-flex items-center justify-center btn-dark-pill whitespace-nowrap cursor-pointer"
               >
-                Get started
+                {t('hero_cta_primary', 'Get started')}
               </button>
               <a
                 href="#how-it-works"
@@ -199,15 +203,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 }}
                 className="h-12 px-7 rounded-full bg-cream-light border border-hairline text-ink font-sans text-body-sm font-semibold inline-flex items-center justify-center btn-light-pill whitespace-nowrap cursor-pointer"
               >
-                How it works
+                {t('hero_cta_secondary', 'How it works')}
               </a>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-sans text-body-sm text-muted">
-              <span className="font-semibold text-ink">25 free leads</span>
+              <span className="font-semibold text-ink">{t('hero_free_leads', '25 free leads')}</span>
               <span aria-hidden="true" className="text-taupe/70">·</span>
-              <span>No account needed</span>
+              <span>{t('hero_note_1', 'No account needed')}</span>
               <span aria-hidden="true" className="text-taupe/70">·</span>
-              <span>No card</span>
+              <span>{t('hero_note_2', 'No card')}</span>
               <span aria-hidden="true" className="text-taupe/70">·</span>
               <a
                 href="/#pricing"
@@ -217,7 +221,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 }}
                 className="font-semibold text-ink underline underline-offset-4 hover:text-olive-btn transition-colors cursor-pointer"
               >
-                See pricing
+                {t('hero_pricing_link', 'See pricing')}
               </a>
             </div>
           </div>
@@ -248,12 +252,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
               >
                 <span className="font-sans text-label-xs text-muted uppercase">Sample run</span>
                 <div className="flex items-baseline gap-2">
-                  <span className="font-serif text-[30px] leading-none text-ink tabular-nums">1,248</span>
+                  <span className="font-serif text-[30px] leading-none text-ink tabular-nums">{t('sample_leads_total', '1,248')}</span>
                   <span className="font-sans text-label-sm text-ink">Total Leads Found</span>
                 </div>
                 <div className="w-full pt-1.5 border-t border-hairline flex items-center justify-between gap-2 font-sans text-label-xs text-muted">
-                  <span>386 No Website</span>
-                  <span>642 Emails Found</span>
+                  <span>{t('sample_no_website', '386')} No Website</span>
+                  <span>{t('sample_emails_found', '642')} Emails Found</span>
                 </div>
               </button>
 
@@ -268,12 +272,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
           {/* TRUST STRIP + SCROLLING NICHE MARQUEE */}
           <section aria-label="Supported industries" className="flex flex-col items-center gap-6">
             <p className="font-sans text-body-sm text-[#3F382C] font-semibold text-center">
-              Built for agencies finding local clients
+              {t('trust_strip', 'Built for agencies finding local clients')}
             </p>
 
             <div className="w-full overflow-hidden py-3.5 border-y border-taupe/35 bg-cream-light/70 rounded-card-sm">
               <div className="marquee-track items-center gap-12 font-serif text-2xl text-[#4A4235]">
-                {[...NICHES, ...NICHES].map((niche, idx) => (
+                {[...niches, ...niches].map((niche, idx) => (
                   <span key={`${niche}-${idx}`} className="whitespace-nowrap">
                     {niche}
                   </span>
@@ -284,7 +288,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
         </main>
 
         {/* HOW LEADPULSE WORKS — KALEO PINNED 3-STEP SCROLL SEQUENCE */}
-        <HowLeadPulseWorks />
+<HowLeadPulseWorks siteContent={siteContent} />
 
         {/* SEPARATOR — cream barrier so the two pinned dark sections read apart */}
         <div
@@ -293,16 +297,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
         />
 
         {/* FEATURES — PINNED 5-STEP SCROLL SEQUENCE */}
-        <FeaturesPinnedSection />
+<FeaturesPinnedSection siteContent={siteContent} />
 
-        <ProofGrid />
+<ProofGrid siteContent={siteContent} />
 
         {/* LOWER SECTIONS */}
         <div className="relative z-10 flex-1 w-full max-w-[1160px] mx-auto px-6 sm:px-10 pt-24 pb-20 flex flex-col gap-28">
           {/* PROBLEM SECTION */}
           <section className="flex flex-col gap-12">
             <h2 className="font-serif text-h2-serif text-[#241F18] font-medium text-center">
-              Manual lead hunting stopped working
+              {t('problem_title', 'Manual lead hunting stopped working')}
             </h2>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
@@ -311,9 +315,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 style={{ transitionDelay: '0ms' }}
                 className="lp-article-card h-full bg-cream-light border border-hairline rounded-card p-7 flex flex-col gap-3 shadow-[0_6px_22px_rgba(43,38,30,0.06)]"
               >
-                <h3 className="font-serif text-card-serif text-[#241F18]">Maps digging eats your day</h3>
+                <h3 className="font-serif text-card-serif text-[#241F18]">{t('problem_card_1_title', 'Maps digging eats your day')}</h3>
                 <p className="font-sans text-body-md text-[#4A4235] text-pretty">
-                  Opening business after business on Google Maps, checking for a website, hunting for an email — hours gone for a handful of leads.
+                  {t(
+                    'problem_card_1_body',
+                    'Opening business after business on Google Maps, checking for a website, hunting for an email — hours gone for a handful of leads.'
+                  )}
                 </p>
               </article>
 
@@ -322,9 +329,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 style={{ transitionDelay: '110ms' }}
                 className="lp-article-card h-full bg-cream-light border border-hairline rounded-card p-7 flex flex-col gap-3 shadow-[0_6px_22px_rgba(43,38,30,0.06)]"
               >
-                <h3 className="font-serif text-card-serif text-[#241F18]">Most lists are stale</h3>
+                <h3 className="font-serif text-card-serif text-[#241F18]">{t('problem_card_2_title', 'Most lists are stale')}</h3>
                 <p className="font-sans text-body-md text-[#4A4235] text-pretty">
-                  Bought lead lists go out of date fast. Numbers change, businesses close, websites appear — and you pitch the wrong door.
+                  {t(
+                    'problem_card_2_body',
+                    'Bought lead lists go out of date fast. Numbers change, businesses close, websites appear — and you pitch the wrong door.'
+                  )}
                 </p>
               </article>
 
@@ -333,9 +343,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 style={{ transitionDelay: '220ms' }}
                 className="lp-article-card h-full bg-cream-light border border-hairline rounded-card p-7 flex flex-col gap-3 shadow-[0_6px_22px_rgba(43,38,30,0.06)]"
               >
-                <h3 className="font-serif text-card-serif text-[#241F18]">No proof to pitch with</h3>
+                <h3 className="font-serif text-card-serif text-[#241F18]">{t('problem_card_3_title', 'No proof to pitch with')}</h3>
                 <p className="font-sans text-body-md text-[#4A4235] text-pretty">
-                  Without a real score and a real report, your outreach is just another cold email asking for trust.
+                  {t(
+                    'problem_card_3_body',
+                    'Without a real score and a real report, your outreach is just another cold email asking for trust.'
+                  )}
                 </p>
               </article>
             </div>
@@ -347,32 +360,32 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
             className="py-8 px-6 bg-cream-light/85 border border-hairline rounded-card grid grid-cols-2 lg:grid-cols-4 gap-8 text-center shadow-[0_4px_18px_rgba(43,38,30,0.05)]"
           >
             <div className="flex flex-col gap-1.5">
-              <span className="font-serif text-stat-serif text-[#241F18] tabular-nums">1,248</span>
+              <span className="font-serif text-stat-serif text-[#241F18] tabular-nums">{t('sample_leads_total', '1,248')}</span>
               <span className="font-sans text-body-sm text-[#4A4235] font-medium">Total Leads Found</span>
             </div>
             <div className="flex flex-col gap-1.5">
-              <span className="font-serif text-stat-serif text-[#241F18] tabular-nums">386</span>
+              <span className="font-serif text-stat-serif text-[#241F18] tabular-nums">{t('sample_no_website', '386')}</span>
               <span className="font-sans text-body-sm text-[#4A4235] font-medium">No Website</span>
             </div>
             <div className="flex flex-col gap-1.5">
-              <span className="font-serif text-stat-serif text-[#241F18] tabular-nums">642</span>
+              <span className="font-serif text-stat-serif text-[#241F18] tabular-nums">{t('sample_emails_found', '642')}</span>
               <span className="font-sans text-body-sm text-[#4A4235] font-medium">Emails Found</span>
             </div>
             <div className="flex flex-col gap-1.5">
-              <span className="font-serif text-stat-serif text-[#241F18] tabular-nums">88%</span>
+              <span className="font-serif text-stat-serif text-[#241F18] tabular-nums">{t('sample_accuracy', '88%')}</span>
               <span className="font-sans text-body-sm text-[#4A4235] font-medium">
-                No-website accuracy (410 of 464)
+                {t('sample_accuracy_note', 'No-website accuracy (410 of 464)')}
               </span>
             </div>
             <p className="col-span-2 lg:col-span-4 pt-2 border-t border-hairline font-sans text-label-xs text-muted">
-              Sample run — 1,248 leads from a single search. Your results depend on your market.
+              {t('sample_caption', 'Sample run — 1,248 leads from a single search. Your results depend on your market.')}
             </p>
           </section>
 
           {/* CLOSING CTA — REALISTIC SNOWY ALPINE MOUNTAIN + LIVE FALLING SNOW */}
           <section className="relative overflow-hidden rounded-sheet bg-[#1E232B] px-8 py-20 sm:py-24 text-center flex flex-col items-center justify-center gap-7 shadow-[0_14px_38px_rgba(24,28,36,0.18)]">
             <img
-              src="/src/assets/images/snowy_alpine_mountain_1796616427163.jpg"
+              src={copyImage(siteContent, 'cta_image_url', '/src/assets/images/snowy_alpine_mountain_1796616427163.jpg')}
               alt="Snow-covered alpine mountain peaks at twilight"
               referrerPolicy="no-referrer"
               loading="lazy"
@@ -388,17 +401,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
             <RealisticSnowfall />
 
             <h2 className="relative z-10 font-serif text-h2-serif text-cream-light max-w-lg text-balance [text-shadow:0_2px_18px_rgba(0,0,0,0.45)]">
-              Start harvesting leads today
+              {t('cta_title', 'Start harvesting leads today')}
             </h2>
             <p className="relative z-10 font-sans text-body-md text-cream-light/90 max-w-md text-pretty [text-shadow:0_1px_12px_rgba(0,0,0,0.45)]">
-              Create a free account and get 100 credits (100 leads). 1 credit = 1 lead. No card required.
+              {t(
+                'cta_body',
+                'Create a free account and get 100 credits (100 leads). 1 credit = 1 lead. No card required.'
+              )}
             </p>
             <button
               type="button"
               onClick={() => onNavigate('login', { authMode: 'signup' })}
               className="relative z-10 h-12 px-8 rounded-full bg-cream-light text-[#241F18] font-sans text-body-sm font-semibold inline-flex items-center justify-center btn-light-pill shadow-[0_8px_24px_rgba(0,0,0,0.28)] cursor-pointer"
             >
-              Create free account
+              {t('cta_button', 'Create free account')}
             </button>
           </section>
         </div>
@@ -408,34 +424,34 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
           <LeadPulseWordmark />
 
           <div className="max-w-[1160px] w-full mx-auto px-6 sm:px-10 pb-8 flex flex-wrap items-center justify-between gap-4">
-            <span className="font-sans text-body-sm text-[#433B2F] font-medium">© 2026 LeadPulse</span>
+            <span className="font-sans text-body-sm text-[#433B2F] font-medium">{t('footer_copyright', '© 2026 LeadPulse')}</span>
             <nav aria-label="Footer" className="flex flex-wrap items-center gap-6">
               <a
                 href="mailto:support@leadpulse.app"
                 className="font-sans text-body-sm text-[#433B2F] font-medium hover:text-[#241F18] transition-colors"
               >
-                support@leadpulse.app
+                {t('contact_email', 'support@leadpulse.app')}
               </a>
               <button
                 type="button"
                 onClick={() => onNavigate('contact')}
                 className="font-sans text-body-sm text-[#433B2F] font-medium hover:text-[#241F18] transition-colors cursor-pointer"
               >
-                Contact Us
+                {t('footer_contact_label', 'Contact Us')}
               </button>
               <button
                 type="button"
                 onClick={() => setLegalModal('terms')}
                 className="font-sans text-body-sm text-[#433B2F] font-medium hover:text-[#241F18] transition-colors cursor-pointer"
               >
-                Terms of Service
+                {t('footer_terms_label', 'Terms of Service')}
               </button>
               <button
                 type="button"
                 onClick={() => setLegalModal('privacy')}
                 className="font-sans text-body-sm text-[#433B2F] font-medium hover:text-[#241F18] transition-colors cursor-pointer"
               >
-                Privacy Policy
+                {t('footer_privacy_label', 'Privacy Policy')}
               </button>
             </nav>
           </div>
@@ -454,7 +470,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
           >
             <div className="flex items-center justify-between">
               <h3 className="font-serif text-card-serif text-ink">
-                {legalModal === 'terms' ? 'Terms of Service' : 'Privacy Policy'}
+                {legalModal === 'terms'
+                  ? t('footer_terms_label', 'Terms of Service')
+                  : t('footer_privacy_label', 'Privacy Policy')}
               </h3>
               <button
                 type="button"
@@ -467,8 +485,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
             </div>
             <p className="font-sans text-body-md text-muted">
               {legalModal === 'terms'
-                ? 'LeadPulse provides business discovery, publicly listed contact enrichment, and technical website SEO auditing tools for agencies and B2B consultants. Users agree to comply with applicable local outreach and data protection regulations.'
-                : 'LeadPulse processes public business directory signals and publicly accessible HTML metadata on demand. Account details and saved workspace runs remain private to your workspace.'}
+                ? t(
+                    'terms_body',
+                    'LeadPulse provides business discovery, publicly listed contact enrichment, and technical website SEO auditing tools for agencies and B2B consultants. Users agree to comply with applicable local outreach and data protection regulations.'
+                  )
+                : t(
+                    'privacy_body',
+                    'LeadPulse processes public business directory signals and publicly accessible HTML metadata on demand. Account details and saved workspace runs remain private to your workspace.'
+                  )}
             </p>
             <div className="flex justify-end">
               <button

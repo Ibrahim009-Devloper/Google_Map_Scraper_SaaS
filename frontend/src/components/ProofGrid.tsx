@@ -7,6 +7,7 @@ import {
   ShoppingBag,
   Zap,
 } from 'lucide-react';
+import { copy, type SiteContentProps } from '../utils/siteContent';
 
 interface ProofItem {
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
@@ -47,7 +48,7 @@ const PROOF_ITEMS: ProofItem[] = [
   },
 ];
 
-export const ProofGrid: React.FC = () => {
+export const ProofGrid: React.FC<SiteContentProps> = ({ siteContent = {} }) => {
   return (
     <section
       id="proof-grid"
@@ -64,18 +65,23 @@ export const ProofGrid: React.FC = () => {
       </div>
 
       <div className="mt-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-        {PROOF_ITEMS.map(({ icon: Icon, label, line }) => (
-          <article
-            key={label}
-            className="bg-cream-light border border-hairline rounded-card p-6 flex flex-col gap-3 shadow-[0_6px_22px_rgba(43,38,30,0.05)]"
-          >
-            <span className="w-9 h-9 rounded-full bg-cream border border-hairline text-ink flex items-center justify-center shrink-0">
-              <Icon className="w-[18px] h-[18px]" strokeWidth={1.7} />
-            </span>
-            <h3 className="font-sans text-card-title text-ink">{label}</h3>
-            <p className="font-sans text-body-sm text-[#4A4235] text-pretty">{line}</p>
-          </article>
-        ))}
+        {PROOF_ITEMS.map(({ icon: Icon, label, line }, idx) => {
+          // Headline stays fixed; each card's label + line can be edited in admin.
+          const cardLabel = copy(siteContent, `proof_${idx + 1}_label`, label);
+          const cardLine = copy(siteContent, `proof_${idx + 1}_line`, line);
+          return (
+            <article
+              key={label}
+              className="bg-cream-light border border-hairline rounded-card p-6 flex flex-col gap-3 shadow-[0_6px_22px_rgba(43,38,30,0.05)]"
+            >
+              <span className="w-9 h-9 rounded-full bg-cream border border-hairline text-ink flex items-center justify-center shrink-0">
+                <Icon className="w-[18px] h-[18px]" strokeWidth={1.7} />
+              </span>
+              <h3 className="font-sans text-card-title text-ink">{cardLabel}</h3>
+              <p className="font-sans text-body-sm text-[#4A4235] text-pretty">{cardLine}</p>
+            </article>
+          );
+        })}
       </div>
     </section>
   );

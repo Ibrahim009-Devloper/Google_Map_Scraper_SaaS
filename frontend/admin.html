@@ -3,413 +3,1360 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LeadPulse Admin Console</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: { primary: "#2563EB", background: "#F8FAFC", card: "#FFFFFF", border: "#E2E8F0" },
-          fontFamily: { headline: ["Plus Jakarta Sans", "ui-sans-serif", "system-ui", "sans-serif"], body: ["Plus Jakarta Sans", "ui-sans-serif", "system-ui", "sans-serif"], mono: ["Fira Code", "monospace"] }
-        }
-      }
-    };
-  </script>
-  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <meta name="robots" content="noindex, nofollow" />
+  <title>LeadPulse &mdash; Admin Console</title>
+  <meta name="description" content="LeadPulse admin console: approvals, scraping jobs, proxy pool health, system logs and site content." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=JetBrains+Mono:wght@400;500;600&family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,400,0,0&display=swap" rel="stylesheet" />
+  <!-- /admin.css is compiled by `npm run build:admin` (Tailwind v4, committed at frontend/admin.css).
+       Run it after editing admin.html or js/admin.js &mdash; it also refreshes dist/admin.css. -->
+  <link rel="stylesheet" href="/admin.css" onerror="this.onerror=null;var s=document.createElement('script');s.src='https://cdn.tailwindcss.com';document.head.appendChild(s);" />
   <style>
-    body { font-family: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif; background: radial-gradient(circle at top, #eef2ff 0%, #f8fafc 100%); }
+    html { scroll-behavior: smooth; color-scheme: light; }
+    [hidden] { display: none !important; }
+    body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+    ::selection { background: #3F382C; color: #FDF9F0; }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    /* Section routing: only the active view is visible */
+    .view { display: none; }
+    .view.is-active { display: block; animation: viewIn .28s cubic-bezier(.16,1,.3,1); }
+    @keyframes viewIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+    .admin-nav.is-active { background: #3F382C; color: #FDF9F0; }
+    .admin-nav.is-active .nav-icon { color: #FBDCD0; }
+    .admin-nav.is-active .nav-count { background: rgba(253,249,240,.14); color: #FDF9F0; border-color: transparent; }
+    .admin-nav:not(.is-active) .nav-count { background: #FFFFFF; color: #6B6354; border-color: #E5DDD0; }
+
     @keyframes spin { to { transform: rotate(360deg); } }
-    .spinner { animation: spin 0.8s linear infinite; }
+    .spinner { animation: spin .8s linear infinite; }
+
+    /* Toasts */
+    #toastHost { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: min(420px, calc(100vw - 32px)); }
+    .toast { animation: toastIn .3s cubic-bezier(.16,1,.3,1); }
+    @keyframes toastIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      .view.is-active, .toast { animation: none; }
+      html { scroll-behavior: auto; }
+    }
+
+    /* Slim, quiet scrollbars for log + table panes */
+    .admin-scroll { scrollbar-width: thin; scrollbar-color: #DDD4C3 transparent; }
+    .admin-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+    .admin-scroll::-webkit-scrollbar-thumb { background: #DDD4C3; border-radius: 999px; }
+
+    /* Content studio tabs */
+    .content-tab {
+      cursor: pointer;
+      border-radius: 999px;
+      border: 1px solid #E5DDD0;
+      background: #FFFFFF;
+      padding: 6px 12px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #6B6354;
+      transition: background .16s ease, color .16s ease, border-color .16s ease;
+      white-space: nowrap;
+    }
+    .content-tab:hover { border-color: #C9BFAB; color: #3F382C; }
+    .content-tab.is-active { background: #3F382C; border-color: #3F382C; color: #FDF9F0; }
+    .content-tab:focus-visible { outline: 2px solid #3F382C; outline-offset: 2px; }
+    [data-site-key] { transition: border-color .15s ease, box-shadow .15s ease; }
+    #view-content input[type="text"], #view-content input[type="email"], #view-content textarea { color: #3F382C; }
+    #view-content input[type="text"]::placeholder, #view-content textarea::placeholder { color: #B4A995; }
   </style>
 </head>
-<body class="min-h-screen text-slate-800">
-  <header class="bg-white/80 backdrop-blur border-b border-blue-100 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
-    <h1 class="font-headline text-xl font-bold text-blue-900">LeadPulse Admin Console</h1>
-    <div class="flex items-center gap-3">
-      <span id="storageBadge" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-slate-200">Checking database...</span>
-      <span id="adminStatus" class="text-xs text-slate-500">Not logged in</span>
-      <button id="adminLogoutBtn" type="button" class="hidden px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:text-rose-600 hover:border-rose-200 transition cursor-pointer">Sign Out</button>
-    </div>
-  </header>
+<body class="bg-page font-sans text-ink">
 
-  <main class="w-full px-6 py-6 space-y-6">
-    <!-- Admin Login / Initial Setup -->
-    <section id="adminLoginCard" class="max-w-md mx-auto glass rounded-3xl border border-slate-200 bg-white p-6 shadow-xl">
-      <h2 id="adminAuthTitle" class="font-headline text-lg font-bold text-slate-900">Admin sign in</h2>
-      <p id="adminAuthSubtitle" class="text-xs text-slate-500 mt-1 mb-4">Restricted area. Approvals and limits are applied instantly.</p>
+<!-- ======================================================================
+     ADMIN SIGN IN
+     ====================================================================== -->
+<div id="adminLoginCard" class="relative hidden min-h-screen items-center justify-center overflow-hidden px-4 py-12 flex">
+  <div class="pointer-events-none absolute -top-40 -right-40 h-[520px] w-[520px] rounded-full bg-peach/60 blur-3xl" aria-hidden="true"></div>
+  <div class="pointer-events-none absolute -bottom-48 -left-32 h-[480px] w-[480px] rounded-full bg-frame/70 blur-3xl" aria-hidden="true"></div>
+
+  <div class="relative grid w-full max-w-4xl overflow-hidden rounded-[28px] border border-hairline bg-card shadow-[0_30px_80px_-40px_rgba(63,56,44,.45)] lg:grid-cols-[1.05fr_1fr]">
+    <!-- Brand side -->
+    <div class="hidden flex-col justify-between bg-ink p-9 text-cream-light lg:flex">
+      <div>
+        <a href="/" class="inline-flex items-center gap-2.5 text-cream-light">
+          <span class="grid h-9 w-9 place-items-center rounded-xl bg-cream-light/10 ring-1 ring-cream-light/15">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+          </span>
+          <span class="font-serif text-xl tracking-tight">LeadPulse</span>
+        </a>
+        <p class="mt-3 text-xs font-medium uppercase tracking-[0.18em] text-cream-light/50">Admin Console</p>
+      </div>
+      <div>
+        <p class="font-serif text-[28px] leading-tight text-cream-light">Run the harvester from one calm desk.</p>
+        <ul class="mt-6 space-y-3 text-sm text-cream-light/70">
+          <li class="flex items-start gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-green"></span>Approve new accounts and tune daily lead limits.</li>
+          <li class="flex items-start gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-peach"></span>Watch jobs, proxy health and lead audits live.</li>
+          <li class="flex items-start gap-2.5"><span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-sky"></span>Edit public copy for About, Contact and the footer.</li>
+        </ul>
+      </div>
+      <p class="text-[11px] text-cream-light/40">Restricted area &middot; changes apply instantly.</p>
+    </div>
+
+    <!-- Form side -->
+    <div class="p-7 sm:p-10">
+      <div class="mb-7 flex items-center gap-2.5 lg:hidden">
+        <span class="grid h-9 w-9 place-items-center rounded-xl bg-ink text-cream-light">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+        </span>
+        <span class="font-serif text-xl">LeadPulse <span class="text-taupe">Admin</span></span>
+      </div>
+      <span id="adminAuthBadge" class="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-cream px-2.5 py-1 text-[11px] font-semibold text-muted">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+        Secure sign-in
+      </span>
+      <h1 id="adminAuthTitle" class="mt-4 font-serif text-[30px] leading-tight text-ink">Admin sign in</h1>
+      <p id="adminAuthSubtitle" class="mt-1.5 mb-6 text-sm text-muted">Restricted area. Approvals, proxy pools, and limits are applied instantly.</p>
+
       <form id="adminLoginForm" class="space-y-4" novalidate>
         <div id="adminUserField">
-          <label for="adminUser" class="block text-xs font-semibold text-slate-700 mb-1.5">Admin email</label>
+          <label for="adminUser" class="mb-1.5 block text-xs font-semibold text-ink">Admin email</label>
           <input id="adminUser" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="admin@example.com" required
-                 class="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-500 transition" />
+                 class="w-full rounded-xl border border-hairline bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-taupe/70 transition outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
         </div>
         <div>
-          <label id="adminPassLabel" for="adminPass" class="block text-xs font-semibold text-slate-700 mb-1.5">Password</label>
-          <input id="adminPass" type="password" autocomplete="current-password" placeholder="Admin password" required
-                 class="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-500 transition" />
+          <label id="adminPassLabel" for="adminPass" class="mb-1.5 block text-xs font-semibold text-ink">Password</label>
+          <div class="relative">
+            <input id="adminPass" type="password" autocomplete="current-password" placeholder="Admin password" required
+                   class="w-full rounded-xl border border-hairline bg-white py-2.5 pl-3.5 pr-11 text-sm text-ink placeholder:text-taupe/70 transition outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
+            <button id="adminPassToggle" type="button" aria-label="Show password" aria-pressed="false"
+                    class="absolute inset-y-0 right-1.5 my-auto grid h-8 w-8 place-items-center rounded-lg text-taupe transition hover:bg-cream hover:text-ink cursor-pointer">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
         </div>
-        <button id="adminLoginBtn" type="submit" class="w-full rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-bold py-3 transition cursor-pointer flex items-center justify-center gap-2">
+        <button id="adminLoginBtn" type="submit" class="mt-2 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-charcoal-cta py-3 text-sm font-semibold text-cream-light transition hover:bg-olive-btn focus-visible:ring-4 focus-visible:ring-ink/20 disabled:cursor-not-allowed disabled:opacity-60">
           <svg id="adminLoginSpinner" class="hidden spinner" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.56"/></svg>
           <span id="adminLoginLabel">Sign In</span>
+          <svg id="adminLoginArrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </button>
-        <p id="adminLoginMsg" class="hidden rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-medium text-rose-700" role="alert"></p>
+        <p id="adminLoginMsg" class="hidden rounded-xl border border-accent-red-bg bg-accent-red-bg px-3.5 py-2.5 text-xs font-medium text-accent-red" role="alert"></p>
       </form>
-    </section>
+      <p class="mt-6 text-center text-[11px] text-taupe">Protected by your ADMIN_PASSWORD secret. <a href="/" class="font-semibold text-ink underline-offset-2 hover:underline">Back to app</a></p>
+    </div>
+  </div>
+</div>
 
-    <!-- Admin Dashboard -->
-    <section id="adminDashboard" class="hidden space-y-6">
-      <div id="adminActionBanner" class="hidden rounded-xl border px-4 py-2.5 text-xs font-semibold"></div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        <div class="rounded-2xl border border-blue-100 bg-white p-4">
-          <p class="text-xs uppercase text-slate-500">Users</p>
-          <p id="userCount" class="font-headline text-2xl font-bold text-blue-900 mt-1">0</p>
-        </div>
-        <div class="rounded-2xl border border-blue-100 bg-white p-4">
-          <p class="text-xs uppercase text-slate-500">Approved</p>
-          <p id="approvedCount" class="font-headline text-2xl font-bold text-emerald-700 mt-1">0</p>
-        </div>
-        <div class="rounded-2xl border border-blue-100 bg-white p-4">
-          <p class="text-xs uppercase text-slate-500">Pending</p>
-          <p id="pendingCount" class="font-headline text-2xl font-bold text-amber-600 mt-1">0</p>
-        </div>
-        <div class="rounded-2xl border border-blue-100 bg-white p-4">
-          <p class="text-xs uppercase text-slate-500">Jobs</p>
-          <p id="jobCount" class="font-headline text-2xl font-bold text-blue-900 mt-1">0</p>
-        </div>
-        <div class="rounded-2xl border border-blue-100 bg-white p-4">
-          <p class="text-xs uppercase text-slate-500">Leads</p>
-          <p id="leadCount" class="font-headline text-2xl font-bold text-blue-900 mt-1">0</p>
+<!-- ======================================================================
+     ADMIN WORKSPACE
+     ====================================================================== -->
+<div id="adminDashboard" class="hidden min-h-screen lg:grid lg:grid-cols-[264px_minmax(0,1fr)]">
+
+  <!-- Mobile top bar -->
+  <div class="sticky top-0 z-30 flex items-center justify-between border-b border-hairline bg-page/90 px-4 py-3 backdrop-blur lg:hidden">
+    <div class="flex items-center gap-2">
+      <button id="mobileNavBtn" type="button" aria-label="Open navigation" aria-controls="adminSidebar" aria-expanded="false" class="grid h-9 w-9 cursor-pointer place-items-center rounded-xl border border-hairline bg-card text-ink">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <span class="font-serif text-lg">LeadPulse <span class="text-taupe">Admin</span></span>
+    </div>
+    <span id="storageBadge" class="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-card px-2.5 py-1 text-[11px] font-semibold text-muted">
+      <span class="h-1.5 w-1.5 rounded-full bg-taupe"></span>Checking database&hellip;
+    </span>
+  </div>
+
+  <!-- Sidebar -->
+  <div id="adminNavOverlay" class="fixed inset-0 z-40 hidden bg-ink/30 backdrop-blur-[2px] lg:hidden" aria-hidden="true"></div>
+  <aside id="adminSidebar" class="fixed inset-y-0 left-0 z-50 flex w-[272px] -translate-x-full flex-col border-r border-hairline bg-card transition-transform duration-300 lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:w-auto lg:translate-x-0">
+    <div class="flex items-center justify-between px-5 pt-5 pb-4">
+      <a href="/" class="flex items-center gap-2.5 text-ink">
+        <span class="grid h-9 w-9 place-items-center rounded-xl bg-ink text-cream-light">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+        </span>
+        <span class="leading-tight">
+          <span class="block font-serif text-lg">LeadPulse</span>
+          <span class="block text-[10px] font-semibold uppercase tracking-[0.18em] text-taupe">Admin Console</span>
+        </span>
+      </a>
+      <button id="mobileNavClose" type="button" aria-label="Close navigation" class="grid h-8 w-8 cursor-pointer place-items-center rounded-lg text-taupe hover:bg-cream hover:text-ink lg:hidden">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+
+    <nav id="adminSidebarNav" class="admin-scroll flex-1 overflow-y-auto px-3 pb-4" aria-label="Admin sections">
+      <p class="px-2.5 pt-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-taupe">Overview</p>
+      <a href="#dashboard" data-view="dashboard" class="admin-nav mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium text-muted transition hover:bg-cream hover:text-ink">
+        <svg class="nav-icon h-4 w-4 shrink-0 text-taupe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+        Dashboard
+      </a>
+
+      <p class="px-2.5 pt-4 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-taupe">Customers</p>
+      <a href="#approvals" data-view="approvals" class="admin-nav mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium text-muted transition hover:bg-cream hover:text-ink">
+        <svg class="nav-icon h-4 w-4 shrink-0 text-taupe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m17 11 2 2 4-4"/></svg>
+        Approvals
+        <span id="navPendingCount" class="nav-count ml-auto rounded-full border px-1.5 py-0.5 text-[10px] font-bold tabular">0</span>
+      </a>
+      <a href="#users" data-view="users" class="admin-nav mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium text-muted transition hover:bg-cream hover:text-ink">
+        <svg class="nav-icon h-4 w-4 shrink-0 text-taupe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2"/><path d="M19 8v6M22 11h-6"/></svg>
+        Users
+        <span id="navUserCount" class="nav-count ml-auto rounded-full border px-1.5 py-0.5 text-[10px] font-bold tabular">0</span>
+      </a>
+
+      <p class="px-2.5 pt-4 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-taupe">Scraping</p>
+      <a href="#jobs" data-view="jobs" class="admin-nav mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium text-muted transition hover:bg-cream hover:text-ink">
+        <svg class="nav-icon h-4 w-4 shrink-0 text-taupe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        Jobs &amp; Leads
+        <span id="navJobCount" class="nav-count ml-auto rounded-full border px-1.5 py-0.5 text-[10px] font-bold tabular">0</span>
+      </a>
+      <a href="#proxies" data-view="proxies" class="admin-nav mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium text-muted transition hover:bg-cream hover:text-ink">
+        <svg class="nav-icon h-4 w-4 shrink-0 text-taupe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 10V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v6M6 17.5h.01M10 17.5h.01"/></svg>
+        Proxy Pool
+        <span id="navProxyCount" class="nav-count ml-auto rounded-full border px-1.5 py-0.5 text-[10px] font-bold tabular">0</span>
+      </a>
+      <a href="#quality" data-view="quality" class="admin-nav mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium text-muted transition hover:bg-cream hover:text-ink">
+        <svg class="nav-icon h-4 w-4 shrink-0 text-taupe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11.5l2 2 4-4.5"/><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6L12 3Z"/></svg>
+        Lead Audit
+      </a>
+
+      <p class="px-2.5 pt-4 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-taupe">System</p>
+      <a href="#logs" data-view="logs" class="admin-nav mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium text-muted transition hover:bg-cream hover:text-ink">
+        <svg class="nav-icon h-4 w-4 shrink-0 text-taupe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg>
+        System Logs
+      </a>
+      <a href="#diagnostics" data-view="diagnostics" class="admin-nav mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium text-muted transition hover:bg-cream hover:text-ink">
+        <svg class="nav-icon h-4 w-4 shrink-0 text-taupe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg>
+        Diagnostics
+      </a>
+      <a href="#content" data-view="content" class="admin-nav mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium text-muted transition hover:bg-cream hover:text-ink">
+        <svg class="nav-icon h-4 w-4 shrink-0 text-taupe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        Site Content
+      </a>
+      <a href="#sensitive" data-view="sensitive" class="admin-nav mb-0.5 flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm font-medium text-muted transition hover:bg-cream hover:text-ink">
+        <svg class="nav-icon h-4 w-4 shrink-0 text-taupe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+        Sensitive Controls
+        <span id="navSensitiveBadge" class="nav-count ml-auto rounded-full border px-1.5 py-0.5 text-[10px] font-bold">Locked</span>
+      </a>
+    </nav>
+
+    <div class="border-t border-hairline px-3 py-3">
+      <div class="flex items-center gap-2.5 rounded-xl px-2 py-1.5">
+        <span id="adminAvatar" class="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ink text-xs font-bold text-cream-light">A</span>
+        <div class="min-w-0 leading-tight">
+          <p id="adminIdentity" class="truncate text-xs font-semibold text-ink">Admin</p>
+          <p id="adminStatus" class="truncate text-[11px] text-taupe">Not logged in</p>
         </div>
       </div>
-
-      <div class="rounded-2xl border border-blue-100 bg-white p-4">
-        <h3 class="font-headline text-sm font-bold text-blue-900 mb-3">Pending Approvals</h3>
-        <div id="pendingUsers" class="space-y-2 text-sm"></div>
+      <div class="mt-2 flex items-center gap-2">
+        <a href="/" class="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-hairline bg-white px-2 py-1.5 text-[11px] font-semibold text-muted transition hover:text-ink">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>
+          View app
+        </a>
+        <button id="adminLogoutBtn" type="button" class="hidden flex-1 cursor-pointer rounded-lg border border-hairline bg-white px-2 py-1.5 text-[11px] font-semibold text-muted transition hover:border-rose-200 hover:text-rose-600">Sign out</button>
       </div>
+    </div>
+  </aside>
 
-      <div class="rounded-2xl border border-blue-100 bg-white p-4">
-        <h3 class="font-headline text-sm font-bold text-blue-900 mb-3">Users</h3>
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead class="bg-blue-50 text-slate-600">
-              <tr>
-                <th class="text-left px-3 py-2">ID</th>
-                <th class="text-left px-3 py-2">Name</th>
-                <th class="text-left px-3 py-2">Email</th>
-                <th class="text-left px-3 py-2">Status</th>
-                <th class="text-left px-3 py-2">Daily Limit</th>
-                <th class="text-left px-3 py-2">Action</th>
-              </tr>
-            </thead>
-            <tbody id="usersTable" class="divide-y divide-blue-50"></tbody>
-          </table>
+  <!-- Main -->
+  <main class="min-w-0">
+    <!-- Section header + global actions -->
+    <header class="sticky top-0 z-20 border-b border-hairline bg-page/85 backdrop-blur-md">
+      <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+        <div class="min-w-0">
+          <h1 id="adminViewTitle" class="font-serif text-xl leading-tight text-ink sm:text-2xl">Dashboard</h1>
+          <p id="adminViewSubtitle" class="hidden truncate text-xs text-muted sm:block">Live snapshot of accounts, scraping jobs and leads.</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="storageBadgeDesktop" class="hidden items-center gap-1.5 rounded-full border border-hairline bg-card px-3 py-1.5 text-[11px] font-semibold text-muted lg:inline-flex">
+            <span class="h-1.5 w-1.5 rounded-full bg-taupe"></span>Checking database&hellip;
+          </span>
+          <span id="lastRefresh" class="hidden text-[11px] text-taupe xl:inline">Not refreshed yet</span>
+          <button id="refreshAllBtn" type="button" class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-hairline bg-card px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-ink/30">
+            <svg id="refreshAllIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+            Refresh
+          </button>
         </div>
       </div>
+    </header>
 
-      <div class="rounded-2xl border border-blue-100 bg-white p-4">
-        <h3 class="font-headline text-sm font-bold text-blue-900 mb-3">Jobs / Searches</h3>
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead class="bg-blue-50 text-slate-600">
-              <tr>
-                <th class="text-left px-3 py-2">User</th>
-                <th class="text-left px-3 py-2">Job ID</th>
-                <th class="text-left px-3 py-2">Prompt</th>
-                <th class="text-left px-3 py-2">Status</th>
-                <th class="text-left px-3 py-2">Leads</th>
-                <th class="text-left px-3 py-2">Proxies (Used / Blocked)</th>
-                <th class="text-left px-3 py-2">Action</th>
-              </tr>
-            </thead>
-            <tbody id="jobsTable" class="divide-y divide-blue-50"></tbody>
-          </table>
-        </div>
-      </div>
+    <div class="px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
+      <div id="adminActionBanner" class="mb-5 hidden rounded-xl border px-4 py-2.5 text-xs font-semibold" role="status" aria-live="polite"></div>
 
-      <div class="rounded-2xl border border-blue-100 bg-white p-4">
-        <div class="flex items-center justify-between mb-3">
-          <h3 class="font-headline text-sm font-bold text-blue-900">Storage Diagnostics</h3>
-          <button id="diagRefreshBtn" type="button" class="px-3 py-1.5 rounded-lg border border-blue-200 text-xs font-semibold text-blue-700 hover:bg-blue-50 cursor-pointer">Refresh</button>
-        </div>
-        <div id="storageDiagnostics" class="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs"></div>
-        <pre id="cloudTableCounts" class="mt-3 rounded-xl bg-slate-900 text-slate-200 p-3 text-[11px] overflow-x-auto hidden"></pre>
-        <p id="diagnosticsNote" class="mt-2 text-[11px] text-slate-500"></p>
-      </div>
-
-      <div class="rounded-2xl border border-blue-100 bg-white p-4">
-        <div class="flex items-center justify-between mb-3">
-          <h3 class="font-headline text-sm font-bold text-blue-900">Lead Audit — did the scraper really generate leads?</h3>
-          <span id="leadAuditSummary" class="text-xs font-semibold text-slate-500"></span>
-        </div>
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead class="bg-blue-50 text-slate-600">
-              <tr>
-                <th class="text-left px-3 py-2">Job ID</th>
-                <th class="text-left px-3 py-2">Status</th>
-                <th class="text-left px-3 py-2">Reported</th>
-                <th class="text-left px-3 py-2">Stored</th>
-                <th class="text-left px-3 py-2">Verified</th>
-              </tr>
-            </thead>
-            <tbody id="leadAuditTable" class="divide-y divide-blue-50"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="rounded-2xl border border-blue-100 bg-white p-4">
-        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
-          <div>
-            <h3 class="font-headline text-sm font-bold text-blue-900">System Logs</h3>
-            <p class="text-[11px] text-slate-500">Backend actions, storage errors, auth events and live scraper events.</p>
+      <!-- ================= DASHBOARD ================= -->
+      <section id="view-dashboard" class="view space-y-5" data-view-panel="dashboard">
+        <div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+          <div class="rounded-2xl border border-hairline bg-card p-4">
+            <div class="flex items-center justify-between">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Users</p>
+              <span class="grid h-7 w-7 place-items-center rounded-lg bg-cream text-muted"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span>
+            </div>
+            <p id="userCount" class="tabular mt-3 font-serif text-[32px] leading-none text-ink">0</p>
           </div>
-          <div class="flex items-center gap-2">
-            <input id="logSearch" type="search" placeholder="Search logs…" class="w-44 rounded-lg border border-blue-100 px-2.5 py-1.5 text-xs" />
-            <label class="text-[11px] text-slate-600 flex items-center gap-1">
-              <input id="logAutoRefresh" type="checkbox" class="accent-blue-600" /> Auto
+          <div class="rounded-2xl border border-hairline bg-card p-4">
+            <div class="flex items-center justify-between">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Approved</p>
+              <span class="grid h-7 w-7 place-items-center rounded-lg bg-accent-green-bg text-accent-green"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
+            </div>
+            <p id="approvedCount" class="tabular mt-3 font-serif text-[32px] leading-none text-accent-green">0</p>
+          </div>
+          <div class="rounded-2xl border border-hairline bg-card p-4">
+            <div class="flex items-center justify-between">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Pending</p>
+              <span class="grid h-7 w-7 place-items-center rounded-lg bg-accent-amber-bg text-accent-amber"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+            </div>
+            <p id="pendingCount" class="tabular mt-3 font-serif text-[32px] leading-none text-accent-amber">0</p>
+          </div>
+          <div class="rounded-2xl border border-hairline bg-card p-4">
+            <div class="flex items-center justify-between">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Jobs</p>
+              <span class="grid h-7 w-7 place-items-center rounded-lg bg-cream text-muted"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></span>
+            </div>
+            <p id="jobCount" class="tabular mt-3 font-serif text-[32px] leading-none text-ink">0</p>
+          </div>
+          <div class="col-span-2 rounded-2xl border border-hairline bg-card p-4 md:col-span-1">
+            <div class="flex items-center justify-between">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Leads</p>
+              <span class="grid h-7 w-7 place-items-center rounded-lg bg-accent-blue-bg text-accent-blue"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></span>
+            </div>
+            <p id="leadCount" class="tabular mt-3 font-serif text-[32px] leading-none text-ink">0</p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          <div class="rounded-2xl border border-hairline bg-card">
+            <div class="flex items-center justify-between border-b border-hairline px-5 py-3.5">
+              <div class="flex items-center gap-2">
+                <h2 class="text-sm font-semibold text-ink">Pending approvals</h2>
+                <span id="pendingUsersBadge" class="rounded-full bg-accent-amber-bg px-2 py-0.5 text-[10px] font-bold text-accent-amber tabular">0</span>
+              </div>
+              <a href="#approvals" data-view="approvals" class="text-[11px] font-semibold text-muted hover:text-ink">Open approvals &rarr;</a>
+            </div>
+            <div id="pendingUsers" class="space-y-1.5 px-3 py-3 text-sm"></div>
+          </div>
+
+          <div class="rounded-2xl border border-hairline bg-card">
+            <div class="flex items-center justify-between border-b border-hairline px-5 py-3.5">
+              <h2 class="text-sm font-semibold text-ink">Latest activity</h2>
+              <a href="#logs" data-view="logs" class="text-[11px] font-semibold text-muted hover:text-ink">All logs &rarr;</a>
+            </div>
+            <div id="recentActivity" class="admin-scroll max-h-[260px] space-y-1 overflow-y-auto px-3 py-3 text-[11px]"></div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
+          <a href="#proxies" data-view="proxies" class="group rounded-2xl border border-hairline bg-card p-5 transition hover:border-ink/25">
+            <div class="flex items-center justify-between">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Proxy pool</p>
+              <span id="proxyModeMini" class="rounded-full bg-cream px-2 py-0.5 text-[10px] font-semibold text-muted">Checking&hellip;</span>
+            </div>
+            <div class="mt-4 flex items-end gap-4">
+              <div><p id="miniProxyHealthy" class="tabular font-serif text-3xl leading-none text-accent-green">0</p><p class="mt-1 text-[11px] text-taupe">Healthy</p></div>
+              <div><p id="miniProxyCooldown" class="tabular font-serif text-3xl leading-none text-accent-amber">0</p><p class="mt-1 text-[11px] text-taupe">Cooldown</p></div>
+              <div><p id="miniProxyDown" class="tabular font-serif text-3xl leading-none text-accent-red">0</p><p class="mt-1 text-[11px] text-taupe">Down</p></div>
+            </div>
+            <p class="mt-4 text-[11px] font-semibold text-muted group-hover:text-ink">Manage pool &rarr;</p>
+          </a>
+          <a href="#quality" data-view="quality" class="group rounded-2xl border border-hairline bg-card p-5 transition hover:border-ink/25">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Lead audit</p>
+            <div class="mt-4 flex items-end gap-4">
+              <div><p id="miniAuditWithLeads" class="tabular font-serif text-3xl leading-none text-ink">0</p><p class="mt-1 text-[11px] text-taupe">Jobs with leads</p></div>
+              <div><p id="miniAuditMismatch" class="tabular font-serif text-3xl leading-none text-accent-red">0</p><p class="mt-1 text-[11px] text-taupe">Mismatches</p></div>
+            </div>
+            <p class="mt-4 text-[11px] font-semibold text-muted group-hover:text-ink">Review audit &rarr;</p>
+          </a>
+          <a href="#diagnostics" data-view="diagnostics" class="group rounded-2xl border border-hairline bg-card p-5 transition hover:border-ink/25">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Storage</p>
+            <p id="miniStorage" class="mt-4 font-serif text-2xl leading-tight text-ink">&mdash;</p>
+            <p id="miniStorageNote" class="mt-1 line-clamp-2 text-[11px] text-taupe">Checking runtime store&hellip;</p>
+            <p class="mt-4 text-[11px] font-semibold text-muted group-hover:text-ink">Diagnostics &rarr;</p>
+          </a>
+        </div>
+      </section>
+
+      <!-- ================= APPROVALS ================= -->
+      <section id="view-approvals" class="view space-y-4" data-view-panel="approvals">
+        <div class="rounded-2xl border border-hairline bg-card">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
+            <div>
+              <h2 class="text-sm font-semibold text-ink">New accounts waiting for access</h2>
+              <p class="mt-0.5 text-[11px] text-taupe">Approving grants access immediately &mdash; no email needed.</p>
+            </div>
+            <span id="approvalsCount" class="rounded-full bg-accent-amber-bg px-2.5 py-1 text-[11px] font-bold text-accent-amber tabular">0 pending</span>
+          </div>
+          <div id="approvalsList" class="grid grid-cols-1 gap-3 p-4 md:grid-cols-2 2xl:grid-cols-3"></div>
+        </div>
+      </section>
+
+      <!-- ================= USERS ================= -->
+      <section id="view-users" class="view" data-view-panel="users">
+        <div class="rounded-2xl border border-hairline bg-card">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
+            <div>
+              <h2 class="text-sm font-semibold text-ink">User accounts</h2>
+              <p class="mt-0.5 text-[11px] text-taupe">Set daily lead limits (leads per day). Saving a limit also approves the account.</p>
+            </div>
+            <label class="relative">
+              <svg class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-taupe" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="userSearch" type="search" placeholder="Search name or email&hellip;" aria-label="Search users" class="w-56 rounded-lg border border-hairline bg-white py-1.5 pl-8 pr-2.5 text-xs outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
             </label>
-            <button id="logRefreshBtn" type="button" class="px-3 py-1.5 rounded-lg border border-blue-200 text-xs font-semibold text-blue-700 hover:bg-blue-50 cursor-pointer">Refresh</button>
           </div>
+          <div class="admin-scroll max-h-[calc(100vh-260px)] overflow-auto">
+            <table class="w-full min-w-[860px] text-sm">
+              <thead class="sticky top-0 z-10 border-b border-hairline bg-cream text-left">
+                <tr class="text-[10px] font-semibold uppercase tracking-wider text-taupe">
+                  <th scope="col" class="px-5 py-2.5 font-semibold">User</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold">Email</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold">Status</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold">Daily lead limit</th>
+                  <th scope="col" class="px-5 py-2.5 text-right font-semibold">Action</th>
+                </tr>
+              </thead>
+              <tbody id="usersTable" class="divide-y divide-hairline/70"></tbody>
+            </table>
+          </div>
+          <p id="usersFooter" class="border-t border-hairline px-5 py-2.5 text-[11px] text-taupe"></p>
         </div>
-        <div id="logTabs" class="flex flex-wrap gap-2 mb-3">
-          <button data-log-level="ALL" type="button" class="log-tab px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white cursor-pointer">All <span data-count="ALL" class="opacity-80">0</span></button>
-          <button data-log-level="ERROR" type="button" class="log-tab px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-50 text-rose-700 cursor-pointer">Errors <span data-count="ERROR" class="opacity-80">0</span></button>
-          <button data-log-level="WARN" type="button" class="log-tab px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-50 text-amber-700 cursor-pointer">Warn <span data-count="WARN" class="opacity-80">0</span></button>
-          <button data-log-level="SUCCESS" type="button" class="log-tab px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 cursor-pointer">Success <span data-count="SUCCESS" class="opacity-80">0</span></button>
-          <button data-log-level="SCRAPER" type="button" class="log-tab px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-50 text-indigo-700 cursor-pointer">Leads / Scraper <span data-count="SCRAPER" class="opacity-80">0</span></button>
-        </div>
-        <div id="systemLogs" class="space-y-1 max-h-[420px] overflow-y-auto font-mono text-[11px]"></div>
-        <p id="logFooter" class="mt-2 text-[11px] text-slate-500"></p>
-      </div>
+      </section>
 
-      <!-- Per-Job Run Proxy Audit -->
-      <div id="jobProxyCard" class="rounded-2xl border border-blue-100 bg-white p-4 space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 class="font-headline text-sm font-bold text-blue-900">Run Proxy Audit (Per-Job Used &amp; Blocked Proxies)</h3>
-            <p class="text-[11px] text-slate-500 mt-0.5">Click "Proxies" on any job above to inspect exact proxies used and blocked reasons.</p>
+      <!-- ================= JOBS & LEADS ================= -->
+      <section id="view-jobs" class="view space-y-4" data-view-panel="jobs">
+        <div class="rounded-2xl border border-hairline bg-card">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
+            <div>
+              <h2 class="text-sm font-semibold text-ink">Scraping jobs</h2>
+              <p class="mt-0.5 text-[11px] text-taupe">Latest 100 runs. Click a job to inspect its leads and the exact proxies it used.</p>
+            </div>
+            <label class="relative">
+              <svg class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-taupe" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+              <input id="jobSearch" type="search" placeholder="Search user, job ID or prompt&hellip;" aria-label="Search jobs" class="w-64 rounded-lg border border-hairline bg-white py-1.5 pl-8 pr-2.5 text-xs outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
+            </label>
           </div>
-          <span id="jobProxySummary" class="text-xs font-mono text-blue-700 bg-blue-50 px-3 py-1 rounded-lg border border-blue-100">No job selected</span>
-        </div>
-        <div class="overflow-x-auto max-h-[300px] overflow-y-auto border border-blue-100 rounded-xl">
-          <table class="w-full text-xs">
-            <thead class="bg-blue-50 text-slate-600 sticky top-0 border-b border-blue-100">
-              <tr>
-                <th class="text-left px-3.5 py-2.5">Proxy / IP</th>
-                <th class="text-left px-3.5 py-2.5">Mode</th>
-                <th class="text-left px-3.5 py-2.5">Requests</th>
-                <th class="text-left px-3.5 py-2.5">OK / Fail</th>
-                <th class="text-left px-3.5 py-2.5">Run Status</th>
-                <th class="text-left px-3.5 py-2.5">Block Reason</th>
-                <th class="text-left px-3.5 py-2.5">Last Used</th>
-              </tr>
-            </thead>
-            <tbody id="jobProxiesTable" class="divide-y divide-blue-50">
-              <tr><td colspan="7" class="px-4 py-6 text-center text-slate-500">Select a job above to view proxy usage &amp; block details.</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="rounded-2xl border border-blue-100 bg-white p-4">
-        <div class="flex items-center justify-between mb-3">
-          <h3 class="font-headline text-sm font-bold text-blue-900">Job Leads</h3>
-          <span id="jobLeadCount" class="text-xs font-semibold text-slate-500"></span>
-        </div>
-        <div id="jobLeads" class="text-xs text-slate-600">Select a job to view leads.</div>
-      </div>
-
-      <!-- Smart Webshare Proxy Pool Manager -->
-      <div class="rounded-2xl border border-blue-100 bg-white p-4 space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 class="font-headline text-sm font-bold text-blue-900">Smart Webshare Proxy Pool</h3>
-            <p class="text-[11px] text-slate-500 mt-0.5">Auto-rotating proxy pool with live health checks and automatic cooldown failover.</p>
+          <div class="admin-scroll max-h-[calc(100vh-340px)] min-h-[280px] overflow-auto">
+            <table class="w-full min-w-[980px] text-sm">
+              <thead class="sticky top-0 z-10 border-b border-hairline bg-cream text-left">
+                <tr class="text-[10px] font-semibold uppercase tracking-wider text-taupe">
+                  <th scope="col" class="px-5 py-2.5 font-semibold">User</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold">Job ID</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold">Prompt</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold">Status</th>
+                  <th scope="col" class="px-3 py-2.5 text-right font-semibold">Leads</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold">Proxies</th>
+                  <th scope="col" class="px-5 py-2.5 text-right font-semibold">Inspect</th>
+                </tr>
+              </thead>
+              <tbody id="jobsTable" class="divide-y divide-hairline/70"></tbody>
+            </table>
           </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <span id="proxyModeBadge" class="px-3 py-1 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200">Checking pool...</span>
-            <button id="proxyCheckAllBtn" type="button" class="px-3 py-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 text-xs font-semibold transition cursor-pointer">Test All</button>
-            <button id="proxyReviveBtn" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 text-xs font-semibold transition cursor-pointer">Revive All</button>
-            <button id="proxyClearBtn" type="button" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 text-xs font-semibold transition cursor-pointer">Clear Custom</button>
-          </div>
+          <p id="jobsFooter" class="border-t border-hairline px-5 py-2.5 text-[11px] text-taupe"></p>
         </div>
 
-        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
-          <div class="rounded-xl border border-blue-100 bg-slate-50 p-3">
-            <p class="text-[10px] uppercase tracking-wider text-slate-500">Total</p>
-            <p id="proxyTotalCount" class="font-headline text-xl font-bold text-slate-900 mt-0.5 tabular-nums">0</p>
+        <!-- Per-Job Run Proxy Audit -->
+        <div class="grid grid-cols-1 gap-4 2xl:grid-cols-2">
+          <div id="jobProxyCard" class="rounded-2xl border border-hairline bg-card">
+            <div class="flex flex-wrap items-start justify-between gap-2 border-b border-hairline px-5 py-3.5">
+              <div class="min-w-0">
+                <h3 class="text-sm font-semibold text-ink">Run proxy audit</h3>
+                <p class="mt-0.5 truncate text-[11px] text-taupe">Every proxy this run used or got blocked on.</p>
+              </div>
+              <span id="jobProxySummary" class="rounded-lg border border-hairline bg-cream px-2.5 py-1 font-mono text-[10px] text-muted">No job selected</span>
+            </div>
+            <div class="admin-scroll max-h-[360px] overflow-auto">
+              <table class="w-full min-w-[640px] text-xs">
+                <thead class="sticky top-0 z-10 border-b border-hairline bg-cream text-left text-[10px] uppercase tracking-wider text-taupe">
+                  <tr>
+                    <th scope="col" class="px-4 py-2 font-semibold">Proxy / IP</th>
+                    <th scope="col" class="px-3 py-2 font-semibold">Mode</th>
+                    <th scope="col" class="px-3 py-2 text-right font-semibold">Reqs</th>
+                    <th scope="col" class="px-3 py-2 font-semibold">OK / Fail</th>
+                    <th scope="col" class="px-3 py-2 font-semibold">Run</th>
+                    <th scope="col" class="px-3 py-2 font-semibold">Block reason</th>
+                    <th scope="col" class="px-4 py-2 font-semibold">Last used</th>
+                  </tr>
+                </thead>
+                <tbody id="jobProxiesTable" class="divide-y divide-hairline/70">
+                  <tr><td colspan="7" class="px-4 py-8 text-center text-taupe">Select a job above to view proxy usage &amp; block details.</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
-          <div class="rounded-xl border border-blue-100 bg-slate-50 p-3">
-            <p class="text-[10px] uppercase tracking-wider text-emerald-700">Healthy</p>
-            <p id="proxyHealthyCount" class="font-headline text-xl font-bold text-emerald-700 mt-0.5 tabular-nums">0</p>
-          </div>
-          <div class="rounded-xl border border-blue-100 bg-slate-50 p-3">
-            <p class="text-[10px] uppercase tracking-wider text-slate-500">Untested</p>
-            <p id="proxyUntestedCount" class="font-headline text-xl font-bold text-slate-700 mt-0.5 tabular-nums">0</p>
-          </div>
-          <div class="rounded-xl border border-blue-100 bg-slate-50 p-3">
-            <p class="text-[10px] uppercase tracking-wider text-amber-700">Cooldown</p>
-            <p id="proxyCooldownCount" class="font-headline text-xl font-bold text-amber-600 mt-0.5 tabular-nums">0</p>
-          </div>
-          <div class="rounded-xl border border-blue-100 bg-slate-50 p-3">
-            <p class="text-[10px] uppercase tracking-wider text-rose-700">Down</p>
-            <p id="proxyDownCount" class="font-headline text-xl font-bold text-rose-600 mt-0.5 tabular-nums">0</p>
+
+          <div class="rounded-2xl border border-hairline bg-card">
+            <div class="flex items-center justify-between border-b border-hairline px-5 py-3.5">
+              <div>
+                <h3 class="text-sm font-semibold text-ink">Job leads</h3>
+                <p class="mt-0.5 text-[11px] text-taupe">Name, phone, address and verified public emails.</p>
+              </div>
+              <span id="jobLeadCount" class="rounded-lg border border-hairline bg-cream px-2.5 py-1 font-mono text-[10px] text-muted">No job selected</span>
+            </div>
+            <div id="jobLeads" class="admin-scroll max-h-[360px] overflow-y-auto px-4 py-3 text-xs text-muted">Select a job to view leads.</div>
           </div>
         </div>
+      </section>
 
-        <div class="space-y-2.5">
-          <textarea id="proxyBulkInput" rows="3" placeholder="Paste Webshare proxies (one per line: ip:port:username:password or http://user:pass@ip:port)" class="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-500"></textarea>
-          <div class="flex flex-wrap items-center justify-between gap-3">
+      <!-- ================= PROXY POOL ================= -->
+      <section id="view-proxies" class="view space-y-4" data-view-panel="proxies">
+        <div class="rounded-2xl border border-hairline bg-card">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
+            <div>
+              <h2 class="text-sm font-semibold text-ink">Smart Webshare proxy pool</h2>
+              <p class="mt-0.5 text-[11px] text-taupe">Auto-rotating pool with live health checks and cooldown failover.</p>
+            </div>
             <div class="flex flex-wrap items-center gap-2">
-              <button id="proxyAddAppendBtn" type="button" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition cursor-pointer">Append Proxies</button>
-              <button id="proxyAddReplaceBtn" type="button" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold transition cursor-pointer">Replace Custom</button>
-              <label class="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer ml-1">
-                <input id="proxyAutoCheckToggle" type="checkbox" checked class="accent-blue-600" />
-                Auto health check
+              <span id="proxyModeBadge" class="rounded-lg border border-hairline bg-cream px-3 py-1 text-xs font-semibold text-muted">Checking pool&hellip;</span>
+              <button id="proxyCheckAllBtn" type="button" class="cursor-pointer rounded-lg border border-hairline bg-white px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-ink/30 disabled:opacity-50">Test all</button>
+              <button id="proxyReviveBtn" type="button" class="cursor-pointer rounded-lg border border-accent-green-bg bg-accent-green-bg px-3 py-1.5 text-xs font-semibold text-accent-green transition hover:brightness-95">Revive all</button>
+              <button id="proxyClearBtn" type="button" class="cursor-pointer rounded-lg border border-accent-red-bg bg-accent-red-bg px-3 py-1.5 text-xs font-semibold text-accent-red transition hover:brightness-95">Clear custom</button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3 p-4 sm:grid-cols-5">
+            <div class="rounded-xl border border-hairline bg-cream/60 p-3">
+              <p class="text-[10px] font-semibold uppercase tracking-wider text-taupe">Total</p>
+              <p id="proxyTotalCount" class="tabular mt-1 font-serif text-2xl leading-none text-ink">0</p>
+            </div>
+            <div class="rounded-xl border border-hairline bg-cream/60 p-3">
+              <p class="text-[10px] font-semibold uppercase tracking-wider text-accent-green">Healthy</p>
+              <p id="proxyHealthyCount" class="tabular mt-1 font-serif text-2xl leading-none text-accent-green">0</p>
+            </div>
+            <div class="rounded-xl border border-hairline bg-cream/60 p-3">
+              <p class="text-[10px] font-semibold uppercase tracking-wider text-taupe">Untested</p>
+              <p id="proxyUntestedCount" class="tabular mt-1 font-serif text-2xl leading-none text-ink">0</p>
+            </div>
+            <div class="rounded-xl border border-hairline bg-cream/60 p-3">
+              <p class="text-[10px] font-semibold uppercase tracking-wider text-accent-amber">Cooldown</p>
+              <p id="proxyCooldownCount" class="tabular mt-1 font-serif text-2xl leading-none text-accent-amber">0</p>
+            </div>
+            <div class="rounded-xl border border-hairline bg-cream/60 p-3">
+              <p class="text-[10px] font-semibold uppercase tracking-wider text-accent-red">Down</p>
+              <p id="proxyDownCount" class="tabular mt-1 font-serif text-2xl leading-none text-accent-red">0</p>
+            </div>
+          </div>
+
+          <div class="space-y-2.5 border-t border-hairline px-4 py-4">
+            <label for="proxyBulkInput" class="block text-xs font-semibold text-ink">Add proxies</label>
+            <textarea id="proxyBulkInput" rows="3" placeholder="Paste Webshare proxies, one per line &mdash; ip:port:username:password or http://user:pass@ip:port" class="w-full rounded-xl border border-hairline bg-white px-3.5 py-2.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-taupe/80 outline-none focus:border-ink focus:ring-4 focus:ring-ink/10"></textarea>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex flex-wrap items-center gap-2">
+                <button id="proxyAddAppendBtn" type="button" class="cursor-pointer rounded-xl bg-charcoal-cta px-3.5 py-2 text-xs font-semibold text-cream-light transition hover:bg-olive-btn disabled:opacity-50">Append proxies</button>
+                <button id="proxyAddReplaceBtn" type="button" class="cursor-pointer rounded-xl border border-hairline bg-white px-3.5 py-2 text-xs font-semibold text-ink transition hover:border-ink/30 disabled:opacity-50">Replace custom</button>
+                <label class="ml-1 inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted">
+                  <input id="proxyAutoCheckToggle" type="checkbox" checked class="h-3.5 w-3.5 accent-ink" />
+                  Auto health check
+                </label>
+              </div>
+              <div class="flex items-center gap-2">
+                <select id="proxyStatusFilter" aria-label="Filter by status" class="rounded-lg border border-hairline bg-white px-2.5 py-1.5 text-xs text-ink outline-none focus:border-ink">
+                  <option value="all">All status</option>
+                  <option value="healthy">Healthy</option>
+                  <option value="untested">Untested</option>
+                  <option value="cooldown">Cooldown</option>
+                  <option value="down">Down</option>
+                </select>
+                <input id="proxySearchInput" type="search" placeholder="Filter IP or error&hellip;" aria-label="Search proxies" class="rounded-lg border border-hairline bg-white px-2.5 py-1.5 text-xs text-ink placeholder:text-taupe/80 outline-none focus:border-ink" />
+              </div>
+            </div>
+            <div id="proxyStatusMsg" class="hidden"></div>
+          </div>
+
+          <div class="admin-scroll max-h-[420px] overflow-auto border-t border-hairline">
+            <table class="w-full min-w-[880px] text-xs">
+              <thead class="sticky top-0 z-10 border-b border-hairline bg-cream text-left text-[10px] uppercase tracking-wider text-taupe">
+                <tr>
+                  <th scope="col" class="px-5 py-2.5 font-semibold">Proxy / IP</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold">Source</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold">Auth</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold">Status</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold">Latency</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold">OK / Fail</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold">Last error</th>
+                  <th scope="col" class="px-5 py-2.5 text-right font-semibold">Action</th>
+                </tr>
+              </thead>
+              <tbody id="proxiesTable" class="divide-y divide-hairline/70"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= LEAD AUDIT ================= -->
+      <section id="view-quality" class="view space-y-4" data-view-panel="quality">
+        <div class="rounded-2xl border border-hairline bg-card">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
+            <div>
+              <h2 class="text-sm font-semibold text-ink">Lead audit &mdash; did the scraper really generate leads?</h2>
+              <p class="mt-0.5 text-[11px] text-taupe">Compares each job's reported lead count against what is actually stored in the database.</p>
+            </div>
+            <span id="leadAuditSummary" class="rounded-full bg-cream px-2.5 py-1 text-[11px] font-semibold text-muted">&mdash;</span>
+          </div>
+          <div class="admin-scroll max-h-[calc(100vh-240px)] overflow-auto">
+            <table class="w-full min-w-[760px] text-sm">
+              <thead class="sticky top-0 z-10 border-b border-hairline bg-cream text-left text-[10px] uppercase tracking-wider text-taupe">
+                <tr>
+                  <th scope="col" class="px-5 py-2.5 font-semibold">Job ID</th>
+                  <th scope="col" class="px-3 py-2.5 font-semibold">Status</th>
+                  <th scope="col" class="px-3 py-2.5 text-right font-semibold">Reported</th>
+                  <th scope="col" class="px-3 py-2.5 text-right font-semibold">Stored</th>
+                  <th scope="col" class="px-5 py-2.5 font-semibold">Verified</th>
+                </tr>
+              </thead>
+              <tbody id="leadAuditTable" class="divide-y divide-hairline/70"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= SYSTEM LOGS ================= -->
+      <section id="view-logs" class="view" data-view-panel="logs">
+        <div class="rounded-2xl border border-hairline bg-card">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
+            <div>
+              <h2 class="text-sm font-semibold text-ink">System logs</h2>
+              <p class="mt-0.5 text-[11px] text-taupe">Backend actions, storage errors, auth events and live scraper events.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <input id="logSearch" type="search" placeholder="Search logs&hellip;" aria-label="Search logs" class="w-44 rounded-lg border border-hairline bg-white px-2.5 py-1.5 text-xs outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
+              <label class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-hairline bg-white px-2.5 py-1.5 text-[11px] font-medium text-muted">
+                <input id="logAutoRefresh" type="checkbox" class="h-3.5 w-3.5 accent-ink" /> Auto-refresh
               </label>
-            </div>
-            <div class="flex items-center gap-2">
-              <select id="proxyStatusFilter" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700">
-                <option value="all">All Status</option>
-                <option value="healthy">Healthy</option>
-                <option value="untested">Untested</option>
-                <option value="cooldown">Cooldown</option>
-                <option value="down">Down</option>
-              </select>
-              <input id="proxySearchInput" type="search" placeholder="Filter IP or error..." class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 placeholder-slate-400" />
-            </div>
-          </div>
-          <div id="proxyStatusMsg" class="hidden"></div>
-        </div>
-
-        <div class="overflow-x-auto max-h-[300px] overflow-y-auto border border-blue-100 rounded-xl">
-          <table class="w-full text-xs">
-            <thead class="bg-blue-50 text-slate-600 sticky top-0 border-b border-blue-100">
-              <tr>
-                <th class="text-left px-3 py-2.5">Proxy / IP</th>
-                <th class="text-left px-3 py-2.5">Source</th>
-                <th class="text-left px-3 py-2.5">Auth</th>
-                <th class="text-left px-3 py-2.5">Status</th>
-                <th class="text-left px-3 py-2.5">Latency</th>
-                <th class="text-left px-3 py-2.5">OK / Fail</th>
-                <th class="text-left px-3 py-2.5">Last Error</th>
-                <th class="text-left px-3 py-2.5">Action</th>
-              </tr>
-            </thead>
-            <tbody id="proxiesTable" class="divide-y divide-blue-50"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- Site Content & Pages Editor (About This Tool, About Page, Contact Us, Footer) -->
-      <div class="glass rounded-2xl border border-blue-100 p-5 shadow-card space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 class="font-headline text-lg font-bold text-blue-900">Site Content &amp; Pages (About / Contact / Footer)</h2>
-            <p class="text-xs text-slate-500">Edit plain-English copy, examples, contact info, or hide/show any section on the public dashboard.</p>
-          </div>
-          <div class="flex items-center gap-2">
-            <button id="resetSiteContentBtn" type="button" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold cursor-pointer">Reset Defaults</button>
-            <button id="saveSiteContentBtn" type="button" class="px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm cursor-pointer">Save &amp; Apply</button>
-          </div>
-        </div>
-
-        <div id="siteContentMsg" class="hidden rounded-xl px-3.5 py-2.5 text-xs font-semibold"></div>
-
-        <!-- Visibility Toggles -->
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs font-semibold text-slate-700">
-          <label class="inline-flex items-center gap-2 cursor-pointer">
-            <input id="scShowAboutSection" type="checkbox" class="accent-blue-600 w-4 h-4" checked />
-            Show "About This Tool"
-          </label>
-          <label class="inline-flex items-center gap-2 cursor-pointer">
-            <input id="scShowFooter" type="checkbox" class="accent-blue-600 w-4 h-4" checked />
-            Show Footer
-          </label>
-          <label class="inline-flex items-center gap-2 cursor-pointer">
-            <input id="scShowAboutPage" type="checkbox" class="accent-blue-600 w-4 h-4" checked />
-            Show "About" Link
-          </label>
-          <label class="inline-flex items-center gap-2 cursor-pointer">
-            <input id="scShowContactPage" type="checkbox" class="accent-blue-600 w-4 h-4" checked />
-            Show "Contact Us" Link
-          </label>
-        </div>
-
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-          <!-- About This Tool -->
-          <div class="space-y-3 rounded-xl border border-blue-100 bg-white/80 p-4">
-            <h3 class="font-headline text-sm font-bold text-blue-900">About This Tool Section</h3>
-            <div>
-              <label class="block font-semibold text-slate-700 mb-1">Section Title</label>
-              <input id="scAboutToolTitle" type="text" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
-            </div>
-            <div>
-              <label class="block font-semibold text-slate-700 mb-1">Plain-English Summary (2-3 sentences)</label>
-              <textarea id="scAboutToolSummary" rows="3" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"></textarea>
-            </div>
-            <div>
-              <label class="block font-semibold text-slate-700 mb-1">Where Data Comes From</label>
-              <textarea id="scAboutToolSources" rows="2" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"></textarea>
-            </div>
-            <div>
-              <label class="block font-semibold text-slate-700 mb-1">Key Features (1 per line)</label>
-              <textarea id="scAboutToolFeatures" rows="4" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"></textarea>
-            </div>
-            <div>
-              <label class="block font-semibold text-slate-700 mb-1">Example Prompts (1 per line)</label>
-              <textarea id="scAboutToolExamples" rows="3" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"></textarea>
+              <button id="logRefreshBtn" type="button" class="cursor-pointer rounded-lg border border-hairline bg-white px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-ink/30">Refresh</button>
             </div>
           </div>
 
-          <!-- Footer, About Page & Contact Us -->
-          <div class="space-y-3 rounded-xl border border-blue-100 bg-white/80 p-4">
-            <h3 class="font-headline text-sm font-bold text-blue-900">About Page, Contact Us &amp; Footer</h3>
+          <div id="logTabs" class="flex flex-wrap items-center gap-1.5 border-b border-hairline px-4 py-2.5">
+            <button data-log-level="ALL" type="button" class="log-tab cursor-pointer rounded-lg border border-transparent px-2.5 py-1 text-[11px] font-semibold text-muted transition hover:text-ink">All <span data-count="ALL" class="tabular opacity-70">0</span></button>
+            <button data-log-level="ERROR" type="button" class="log-tab cursor-pointer rounded-lg border border-transparent px-2.5 py-1 text-[11px] font-semibold text-accent-red transition hover:bg-accent-red-bg">Errors <span data-count="ERROR" class="tabular opacity-70">0</span></button>
+            <button data-log-level="WARN" type="button" class="log-tab cursor-pointer rounded-lg border border-transparent px-2.5 py-1 text-[11px] font-semibold text-accent-amber transition hover:bg-accent-amber-bg">Warn <span data-count="WARN" class="tabular opacity-70">0</span></button>
+            <button data-log-level="SUCCESS" type="button" class="log-tab cursor-pointer rounded-lg border border-transparent px-2.5 py-1 text-[11px] font-semibold text-accent-green transition hover:bg-accent-green-bg">Success <span data-count="SUCCESS" class="tabular opacity-70">0</span></button>
+            <button data-log-level="SCRAPER" type="button" class="log-tab cursor-pointer rounded-lg border border-transparent px-2.5 py-1 text-[11px] font-semibold text-accent-blue transition hover:bg-accent-blue-bg">Leads / Scraper <span data-count="SCRAPER" class="tabular opacity-70">0</span></button>
+            <span id="logLiveDot" class="ml-auto inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-taupe">
+              <span class="h-1.5 w-1.5 rounded-full bg-brand-green"></span> Live
+            </span>
+          </div>
+
+          <div id="systemLogs" class="admin-scroll max-h-[calc(100vh-330px)] min-h-[320px] space-y-1 overflow-y-auto bg-cream/40 px-3 py-3 font-mono text-[11px]"></div>
+          <p id="logFooter" class="border-t border-hairline px-5 py-2.5 text-[11px] text-taupe"></p>
+        </div>
+      </section>
+
+      <!-- ================= DIAGNOSTICS ================= -->
+      <section id="view-diagnostics" class="view space-y-4" data-view-panel="diagnostics">
+        <div class="rounded-2xl border border-hairline bg-card">
+          <div class="flex items-center justify-between border-b border-hairline px-5 py-3.5">
             <div>
-              <label class="block font-semibold text-slate-700 mb-1">About Page Title</label>
-              <input id="scAboutPageTitle" type="text" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+              <h2 class="text-sm font-semibold text-ink">Storage &amp; environment</h2>
+              <p class="mt-0.5 text-[11px] text-taupe">Where your data lives and which secrets are present.</p>
             </div>
-            <div>
-              <label class="block font-semibold text-slate-700 mb-1">About Page Content</label>
-              <textarea id="scAboutPageBody" rows="3" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs"></textarea>
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <label class="block font-semibold text-slate-700 mb-1">Contact Title</label>
-                <input id="scContactTitle" type="text" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+            <button id="diagRefreshBtn" type="button" class="cursor-pointer rounded-lg border border-hairline bg-white px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-ink/30">Refresh</button>
+          </div>
+          <div id="storageDiagnostics" class="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3"></div>
+          <div class="px-4 pb-4">
+            <div class="overflow-hidden rounded-xl border border-hairline">
+              <div class="flex items-center justify-between border-b border-hairline bg-cream px-3.5 py-2">
+                <p class="text-[11px] font-semibold text-muted">Supabase table row counts</p>
               </div>
-              <div>
-                <label class="block font-semibold text-slate-700 mb-1">Contact Email</label>
-                <input id="scContactEmail" type="email" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+              <pre id="cloudTableCounts" class="hidden max-h-56 overflow-auto bg-ink p-3.5 text-[11px] leading-relaxed text-cream-light/80"></pre>
+            </div>
+            <p id="diagnosticsNote" class="mt-3 text-[11px] leading-relaxed text-taupe"></p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= SITE CONTENT (PER-PAGE STUDIO) ================= -->
+      <section id="view-content" class="view space-y-4" data-view-panel="content">
+        <!-- Level 1: Page Directory -->
+        <div id="contentPageDirectory" class="rounded-2xl border border-hairline bg-card">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-4">
+            <div>
+              <h2 class="text-sm font-semibold text-ink">Pages &amp; Site Content</h2>
+              <p class="mt-0.5 text-[11px] text-taupe">Choose a page below to edit its headlines, descriptions, buttons, and images. Changes apply live immediately.</p>
+            </div>
+            <a href="/" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-white px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-ink/30">
+              <span class="material-symbols-outlined text-[15px]" aria-hidden="true">open_in_new</span>
+              Open live site
+            </a>
+          </div>
+          <div class="grid grid-cols-1 gap-3.5 p-5 sm:grid-cols-2 xl:grid-cols-3">
+            <button type="button" data-open-page="landing" class="group cursor-pointer rounded-2xl border border-hairline bg-white p-4 text-left transition hover:border-ink/40 hover:shadow-sm">
+              <div class="flex items-start justify-between gap-2">
+                <span class="grid h-10 w-10 place-items-center rounded-xl bg-cream text-ink"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">home</span></span>
+                <span class="rounded-full border border-hairline bg-cream px-2 py-0.5 font-mono text-[10px] font-semibold text-muted">/</span>
               </div>
-              <div>
-                <label class="block font-semibold text-slate-700 mb-1">Phone (optional)</label>
-                <input id="scContactPhone" type="text" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+              <h3 class="mt-3 text-sm font-semibold text-ink">Landing Page</h3>
+              <p class="mt-1 text-[11px] leading-relaxed text-taupe">Hero headline &amp; buttons, sample run numbers, problem cards, closing CTA &amp; CTA backdrop image.</p>
+              <span class="mt-3 inline-flex items-center gap-1 text-[11px] font-semibold text-ink group-hover:underline">Edit page &rarr;</span>
+            </button>
+
+            <button type="button" data-open-page="how" class="group cursor-pointer rounded-2xl border border-hairline bg-white p-4 text-left transition hover:border-ink/40 hover:shadow-sm">
+              <div class="flex items-start justify-between gap-2">
+                <span class="grid h-10 w-10 place-items-center rounded-xl bg-cream text-ink"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">route</span></span>
+                <span class="rounded-full border border-hairline bg-cream px-2 py-0.5 font-mono text-[10px] font-semibold text-muted">/#how</span>
               </div>
+              <h3 class="mt-3 text-sm font-semibold text-ink">How It Works</h3>
+              <p class="mt-1 text-[11px] leading-relaxed text-taupe">Section heading, 3 walkthrough steps, step copy, and custom card images.</p>
+              <span class="mt-3 inline-flex items-center gap-1 text-[11px] font-semibold text-ink group-hover:underline">Edit page &rarr;</span>
+            </button>
+
+            <button type="button" data-open-page="features" class="group cursor-pointer rounded-2xl border border-hairline bg-white p-4 text-left transition hover:border-ink/40 hover:shadow-sm">
+              <div class="flex items-start justify-between gap-2">
+                <span class="grid h-10 w-10 place-items-center rounded-xl bg-cream text-ink"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">auto_awesome</span></span>
+                <span class="rounded-full border border-hairline bg-cream px-2 py-0.5 font-mono text-[10px] font-semibold text-muted">/#features</span>
+              </div>
+              <h3 class="mt-3 text-sm font-semibold text-ink">Features Section</h3>
+              <p class="mt-1 text-[11px] leading-relaxed text-taupe">All 5 pinned feature cards: titles, plain-English descriptions, bullet points &amp; images.</p>
+              <span class="mt-3 inline-flex items-center gap-1 text-[11px] font-semibold text-ink group-hover:underline">Edit page &rarr;</span>
+            </button>
+
+            <button type="button" data-open-page="pricing" class="group cursor-pointer rounded-2xl border border-hairline bg-white p-4 text-left transition hover:border-ink/40 hover:shadow-sm">
+              <div class="flex items-start justify-between gap-2">
+                <span class="grid h-10 w-10 place-items-center rounded-xl bg-cream text-ink"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">sell</span></span>
+                <span class="rounded-full border border-hairline bg-cream px-2 py-0.5 font-mono text-[10px] font-semibold text-muted">/#pricing</span>
+              </div>
+              <h3 class="mt-3 text-sm font-semibold text-ink">Pricing Page</h3>
+              <p class="mt-1 text-[11px] leading-relaxed text-taupe">Page headline, Starter / Pro / Premium cards, feature bullets &amp; One-Time offer text.</p>
+              <span class="mt-3 inline-flex items-center gap-1 text-[11px] font-semibold text-ink group-hover:underline">Edit page &rarr;</span>
+            </button>
+
+            <button type="button" data-open-page="about" class="group cursor-pointer rounded-2xl border border-hairline bg-white p-4 text-left transition hover:border-ink/40 hover:shadow-sm">
+              <div class="flex items-start justify-between gap-2">
+                <span class="grid h-10 w-10 place-items-center rounded-xl bg-cream text-ink"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">info</span></span>
+                <span class="rounded-full border border-hairline bg-cream px-2 py-0.5 font-mono text-[10px] font-semibold text-muted">/about</span>
+              </div>
+              <h3 class="mt-3 text-sm font-semibold text-ink">About Us &amp; Tool Info</h3>
+              <p class="mt-1 text-[11px] leading-relaxed text-taupe">Dedicated About Us page copy and the About This Tool summary, data sources &amp; examples.</p>
+              <span class="mt-3 inline-flex items-center gap-1 text-[11px] font-semibold text-ink group-hover:underline">Edit page &rarr;</span>
+            </button>
+
+            <button type="button" data-open-page="contact" class="group cursor-pointer rounded-2xl border border-hairline bg-white p-4 text-left transition hover:border-ink/40 hover:shadow-sm">
+              <div class="flex items-start justify-between gap-2">
+                <span class="grid h-10 w-10 place-items-center rounded-xl bg-cream text-ink"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">support_agent</span></span>
+                <span class="rounded-full border border-hairline bg-cream px-2 py-0.5 font-mono text-[10px] font-semibold text-muted">/#contact</span>
+              </div>
+              <h3 class="mt-3 text-sm font-semibold text-ink">Contact Us</h3>
+              <p class="mt-1 text-[11px] leading-relaxed text-taupe">Contact hero headline, backdrop image, support emails, phone, WhatsApp &amp; address.</p>
+              <span class="mt-3 inline-flex items-center gap-1 text-[11px] font-semibold text-ink group-hover:underline">Edit page &rarr;</span>
+            </button>
+
+            <button type="button" data-open-page="brand" class="group cursor-pointer rounded-2xl border border-hairline bg-white p-4 text-left transition hover:border-ink/40 hover:shadow-sm sm:col-span-2 xl:col-span-3">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-3">
+                  <span class="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-cream text-ink"><span class="material-symbols-outlined text-[20px]" aria-hidden="true">palette</span></span>
+                  <div>
+                    <h3 class="text-sm font-semibold text-ink">Brand, Navigation, Footer &amp; Legal</h3>
+                    <p class="text-[11px] text-taupe">Brand name, custom logo image, top navigation links, visibility switches, footer links, Terms of Service &amp; Privacy Policy.</p>
+                  </div>
+                </div>
+                <span class="inline-flex items-center gap-1 rounded-xl border border-hairline bg-cream px-3 py-1.5 text-[11px] font-semibold text-ink group-hover:border-ink/40">Edit global settings &rarr;</span>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Level 2: Focused Page Editor -->
+        <div id="contentPageEditor" class="hidden rounded-2xl border border-hairline bg-card">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
+            <div class="flex items-center gap-3">
+              <button id="backToPagesBtn" type="button" class="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-hairline bg-white px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:border-ink/30">
+                &larr; All pages
+              </button>
               <div>
-                <label class="block font-semibold text-slate-700 mb-1">WhatsApp (optional)</label>
-                <input id="scContactWhatsapp" type="text" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+                <div class="flex items-center gap-2">
+                  <h2 id="contentEditorTitle" class="text-sm font-semibold text-ink">Landing Page</h2>
+                  <span id="contentEditorRoute" class="rounded-full border border-hairline bg-cream px-2 py-0.5 font-mono text-[10px] font-semibold text-muted">/</span>
+                </div>
+                <p id="contentEditorSubtitle" class="mt-0.5 text-[11px] text-taupe">Edit text and images for this page.</p>
               </div>
             </div>
-            <div>
-              <label class="block font-semibold text-slate-700 mb-1">Contact Intro</label>
-              <input id="scContactIntro" type="text" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+            <div class="flex flex-wrap items-center gap-2">
+              <a id="contentPreviewLink" href="/" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 rounded-xl border border-hairline bg-white px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-ink/30">
+                <span class="material-symbols-outlined text-[14px]" aria-hidden="true">open_in_new</span>
+                Preview
+              </a>
+              <button id="resetSiteContentBtn" type="button" class="cursor-pointer rounded-xl border border-hairline bg-white px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-ink/30">Reset defaults</button>
+              <button id="saveSiteContentBtn" type="button" class="cursor-pointer rounded-xl bg-charcoal-cta px-4 py-1.5 text-xs font-semibold text-cream-light transition hover:bg-olive-btn">Save &amp; apply</button>
             </div>
-            <div>
-              <label class="block font-semibold text-slate-700 mb-1">Contact Location / Address</label>
-              <input id="scContactAddress" type="text" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+          </div>
+
+          <div class="p-4 sm:p-5">
+            <div id="siteContentMsg" class="mb-4 hidden rounded-xl px-3.5 py-2.5 text-xs font-semibold"></div>
+
+            <!-- LANDING PAGE PANEL -->
+            <div data-content-panel="landing" class="hidden grid grid-cols-1 gap-4 text-xs xl:grid-cols-2">
+              <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4">
+                <div class="flex items-start gap-2">
+                  <span class="material-symbols-outlined text-[18px] text-taupe" aria-hidden="true">rocket_launch</span>
+                  <div>
+                    <h3 class="text-sm font-semibold text-ink">Hero</h3>
+                    <p class="text-[11px] text-taupe">The first thing every visitor reads.</p>
+                  </div>
+                </div>
+                <div>
+                  <label for="scHeroHeadline" class="mb-1 block font-semibold text-muted">Headline</label>
+                  <input id="scHeroHeadline" data-site-key="hero_headline" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
+                </div>
+                <div>
+                  <label for="scHeroSubhead" class="mb-1 block font-semibold text-muted">Sub-headline</label>
+                  <textarea id="scHeroSubhead" data-site-key="hero_subhead" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10"></textarea>
+                </div>
+                <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div><label for="scHeroCta" class="mb-1 block font-semibold text-muted">Primary button</label><input id="scHeroCta" data-site-key="hero_cta_primary" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+                  <div><label for="scHeroCta2" class="mb-1 block font-semibold text-muted">Secondary button</label><input id="scHeroCta2" data-site-key="hero_cta_secondary" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+                  <div><label for="scHeroFree" class="mb-1 block font-semibold text-muted">Free-leads badge</label><input id="scHeroFree" data-site-key="hero_free_leads" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+                  <div><label for="scHeroNote1" class="mb-1 block font-semibold text-muted">Trust note 1</label><input id="scHeroNote1" data-site-key="hero_note_1" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+                  <div><label for="scHeroNote2" class="mb-1 block font-semibold text-muted">Trust note 2</label><input id="scHeroNote2" data-site-key="hero_note_2" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+                  <div><label for="scHeroPricingLink" class="mb-1 block font-semibold text-muted">Pricing link label</label><input id="scHeroPricingLink" data-site-key="hero_pricing_link" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+                </div>
+              </div>
+
+              <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4">
+                <div class="flex items-start gap-2">
+                  <span class="material-symbols-outlined text-[18px] text-taupe" aria-hidden="true">insights</span>
+                  <div>
+                    <h3 class="text-sm font-semibold text-ink">Sample run numbers</h3>
+                    <p class="text-[11px] text-taupe">The floating card on the globe and the metrics strip.</p>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <div><label for="scSampleLeads" class="mb-1 block font-semibold text-muted">Total leads</label><input id="scSampleLeads" data-site-key="sample_leads_total" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+                  <div><label for="scSampleNoSite" class="mb-1 block font-semibold text-muted">No website</label><input id="scSampleNoSite" data-site-key="sample_no_website" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+                  <div><label for="scSampleEmails" class="mb-1 block font-semibold text-muted">Emails found</label><input id="scSampleEmails" data-site-key="sample_emails_found" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+                  <div><label for="scSampleAccuracy" class="mb-1 block font-semibold text-muted">Accuracy</label><input id="scSampleAccuracy" data-site-key="sample_accuracy" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+                </div>
+                <div><label for="scSampleAccuracyNote" class="mb-1 block font-semibold text-muted">Accuracy detail</label><input id="scSampleAccuracyNote" data-site-key="sample_accuracy_note" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+                <div><label for="scSampleCaption" class="mb-1 block font-semibold text-muted">Caption under the metrics</label><textarea id="scSampleCaption" data-site-key="sample_caption" rows="2" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10"></textarea></div>
+                <div><label for="scTrustStrip" class="mb-1 block font-semibold text-muted">Trust strip line</label><input id="scTrustStrip" data-site-key="trust_strip" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+                <div><label for="scIndustries" class="mb-1 block font-semibold text-muted">Scrolling industries <span class="font-normal text-taupe">(one per line)</span></label><textarea id="scIndustries" data-site-key="industries" rows="4" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10"></textarea></div>
+              </div>
+
+              <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4">
+                <div class="flex items-start gap-2">
+                  <span class="material-symbols-outlined text-[18px] text-taupe" aria-hidden="true">report</span>
+                  <div>
+                    <h3 class="text-sm font-semibold text-ink">Problem section</h3>
+                    <p class="text-[11px] text-taupe">Three cards under "Manual lead hunting stopped working".</p>
+                  </div>
+                </div>
+                <div><label for="scProblemTitle" class="mb-1 block font-semibold text-muted">Section title</label><input id="scProblemTitle" data-site-key="problem_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+                <div class="rounded-lg border border-hairline/70 p-3">
+                  <p class="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-taupe">Card 1</p>
+                  <input id="scProblem1Title" data-site-key="problem_card_1_title" type="text" placeholder="Card title" class="mb-2 w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
+                  <textarea id="scProblem1Body" data-site-key="problem_card_1_body" rows="2" placeholder="Card body" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10"></textarea>
+                </div>
+                <div class="rounded-lg border border-hairline/70 p-3">
+                  <p class="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-taupe">Card 2</p>
+                  <input id="scProblem2Title" data-site-key="problem_card_2_title" type="text" placeholder="Card title" class="mb-2 w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
+                  <textarea id="scProblem2Body" data-site-key="problem_card_2_body" rows="2" placeholder="Card body" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10"></textarea>
+                </div>
+                <div class="rounded-lg border border-hairline/70 p-3">
+                  <p class="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-taupe">Card 3</p>
+                  <input id="scProblem3Title" data-site-key="problem_card_3_title" type="text" placeholder="Card title" class="mb-2 w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
+                  <textarea id="scProblem3Body" data-site-key="problem_card_3_body" rows="2" placeholder="Card body" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10"></textarea>
+                </div>
+              </div>
+
+              <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4">
+                <div class="flex items-start gap-2">
+                  <span class="material-symbols-outlined text-[18px] text-taupe" aria-hidden="true">flag</span>
+                  <div>
+                    <h3 class="text-sm font-semibold text-ink">Closing call to action &amp; backdrop image</h3>
+                    <p class="text-[11px] text-taupe">The bottom CTA banner and its background image.</p>
+                  </div>
+                </div>
+                <div><label for="scCtaTitle" class="mb-1 block font-semibold text-muted">Title</label><input id="scCtaTitle" data-site-key="cta_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+                <div><label for="scCtaBody" class="mb-1 block font-semibold text-muted">Body</label><textarea id="scCtaBody" data-site-key="cta_body" rows="2" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10"></textarea></div>
+                <div><label for="scCtaButton" class="mb-1 block font-semibold text-muted">Button label</label><input id="scCtaButton" data-site-key="cta_button" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+                <div class="rounded-xl border border-hairline bg-cream/40 p-3" data-image-field="cta_image_url">
+                  <label for="scCtaImage" class="mb-1.5 block font-semibold text-muted">CTA background image <span class="font-normal text-taupe">(leave empty for default)</span></label>
+                  <div class="flex items-center gap-3">
+                    <img data-image-preview="cta_image_url" alt="CTA preview" class="hidden h-14 w-20 shrink-0 rounded-lg border border-hairline object-cover bg-white" />
+                    <div class="min-w-0 flex-1 space-y-2">
+                      <input id="scCtaImage" data-site-key="cta_image_url" type="text" placeholder="Paste image URL or upload..." class="w-full rounded-xl border border-hairline bg-white px-3 py-1.5 text-xs text-ink outline-none focus:border-ink" />
+                      <div class="flex flex-wrap items-center gap-2">
+                        <button type="button" data-upload-for="cta_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-ink/40">Upload image</button>
+                        <button type="button" data-clear-image="cta_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2.5 py-1 text-[11px] font-semibold text-muted hover:text-ink">Use default</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
-            <div>
-              <label class="block font-semibold text-slate-700 mb-1">Footer Tagline</label>
-              <input id="scFooterTagline" type="text" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs" />
+
+            <!-- HOW IT WORKS PANEL -->
+            <div data-content-panel="how" class="hidden grid grid-cols-1 gap-4 text-xs xl:grid-cols-2">
+              <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4 xl:col-span-2">
+                <div class="flex items-start gap-2">
+                  <span class="material-symbols-outlined text-[18px] text-taupe" aria-hidden="true">route</span>
+                  <div>
+                    <h3 class="text-sm font-semibold text-ink">Section heading</h3>
+                    <p class="text-[11px] text-taupe">Sits above the three pinned walkthrough steps.</p>
+                  </div>
+                </div>
+                <div><label for="scHowTitle" class="mb-1 block font-semibold text-muted">Heading</label><input id="scHowTitle" data-site-key="how_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" /></div>
+              </div>
+              <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4">
+                <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Step 1</p>
+                <div><label for="scHow1Title" class="mb-1 block font-semibold text-muted">Title</label><input id="scHow1Title" data-site-key="how_step_1_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label for="scHow1Body" class="mb-1 block font-semibold text-muted">Paragraph</label><textarea id="scHow1Body" data-site-key="how_step_1_body" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                <div class="rounded-xl border border-hairline bg-cream/40 p-3" data-image-field="how_step_1_image_url">
+                  <label class="mb-1.5 block font-semibold text-muted">Step 1 image</label>
+                  <div class="flex items-center gap-3">
+                    <img data-image-preview="how_step_1_image_url" alt="" class="hidden h-12 w-16 shrink-0 rounded-lg border border-hairline object-cover bg-white" />
+                    <div class="min-w-0 flex-1 space-y-1.5">
+                      <input data-site-key="how_step_1_image_url" type="text" placeholder="Image URL or upload..." class="w-full rounded-lg border border-hairline bg-white px-2.5 py-1.5 text-xs text-ink outline-none focus:border-ink" />
+                      <div class="flex gap-2">
+                        <button type="button" data-upload-for="how_step_1_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2.5 py-1 text-[11px] font-semibold text-ink">Upload</button>
+                        <button type="button" data-clear-image="how_step_1_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2.5 py-1 text-[11px] font-semibold text-muted">Default</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4">
+                <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Step 2</p>
+                <div><label for="scHow2Title" class="mb-1 block font-semibold text-muted">Title</label><input id="scHow2Title" data-site-key="how_step_2_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label for="scHow2Body" class="mb-1 block font-semibold text-muted">Paragraph</label><textarea id="scHow2Body" data-site-key="how_step_2_body" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                <div class="rounded-xl border border-hairline bg-cream/40 p-3" data-image-field="how_step_2_image_url">
+                  <label class="mb-1.5 block font-semibold text-muted">Step 2 image</label>
+                  <div class="flex items-center gap-3">
+                    <img data-image-preview="how_step_2_image_url" alt="" class="hidden h-12 w-16 shrink-0 rounded-lg border border-hairline object-cover bg-white" />
+                    <div class="min-w-0 flex-1 space-y-1.5">
+                      <input data-site-key="how_step_2_image_url" type="text" placeholder="Image URL or upload..." class="w-full rounded-lg border border-hairline bg-white px-2.5 py-1.5 text-xs text-ink outline-none focus:border-ink" />
+                      <div class="flex gap-2">
+                        <button type="button" data-upload-for="how_step_2_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2.5 py-1 text-[11px] font-semibold text-ink">Upload</button>
+                        <button type="button" data-clear-image="how_step_2_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2.5 py-1 text-[11px] font-semibold text-muted">Default</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4 xl:col-span-2">
+                <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Step 3</p>
+                <div class="grid grid-cols-1 gap-3 xl:grid-cols-2">
+                  <div class="space-y-3">
+                    <div><label for="scHow3Title" class="mb-1 block font-semibold text-muted">Title</label><input id="scHow3Title" data-site-key="how_step_3_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                    <div><label for="scHow3Body" class="mb-1 block font-semibold text-muted">Paragraph</label><textarea id="scHow3Body" data-site-key="how_step_3_body" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                  </div>
+                  <div class="rounded-xl border border-hairline bg-cream/40 p-3" data-image-field="how_step_3_image_url">
+                    <label class="mb-1.5 block font-semibold text-muted">Step 3 image</label>
+                    <div class="flex items-center gap-3">
+                      <img data-image-preview="how_step_3_image_url" alt="" class="hidden h-14 w-20 shrink-0 rounded-lg border border-hairline object-cover bg-white" />
+                      <div class="min-w-0 flex-1 space-y-1.5">
+                        <input data-site-key="how_step_3_image_url" type="text" placeholder="Image URL or upload..." class="w-full rounded-lg border border-hairline bg-white px-2.5 py-1.5 text-xs text-ink outline-none focus:border-ink" />
+                        <div class="flex gap-2">
+                          <button type="button" data-upload-for="how_step_3_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2.5 py-1 text-[11px] font-semibold text-ink">Upload</button>
+                          <button type="button" data-clear-image="how_step_3_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2.5 py-1 text-[11px] font-semibold text-muted">Default</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- FEATURES PANEL (ALL 5 CARDS: TITLE + DESCRIPTION + BULLETS + IMAGE) -->
+            <div data-content-panel="features" class="hidden space-y-4 text-xs">
+              <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                <div class="space-y-3 rounded-xl border border-hairline bg-white p-4">
+                  <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Feature Card 1</p>
+                  <div><label class="mb-1 block font-semibold text-muted">Heading</label><input data-site-key="feature_step_1_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Description</label><textarea data-site-key="feature_step_1_body" rows="2" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Bullet points <span class="font-normal text-taupe">(one per line)</span></label><textarea data-site-key="feature_step_1_bullets" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                  <div class="rounded-xl border border-hairline bg-cream/40 p-2.5" data-image-field="feature_step_1_image_url">
+                    <label class="mb-1 block font-semibold text-muted">Card image</label>
+                    <div class="flex items-center gap-2.5">
+                      <img data-image-preview="feature_step_1_image_url" alt="" class="hidden h-12 w-16 shrink-0 rounded-lg border border-hairline object-cover bg-white" />
+                      <div class="min-w-0 flex-1 space-y-1.5">
+                        <input data-site-key="feature_step_1_image_url" type="text" placeholder="Image URL or upload..." class="w-full rounded-lg border border-hairline bg-white px-2.5 py-1 text-xs text-ink outline-none" />
+                        <div class="flex gap-2">
+                          <button type="button" data-upload-for="feature_step_1_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2 py-0.5 text-[11px] font-semibold text-ink">Upload</button>
+                          <button type="button" data-clear-image="feature_step_1_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2 py-0.5 text-[11px] font-semibold text-muted">Default</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="space-y-3 rounded-xl border border-hairline bg-white p-4">
+                  <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Feature Card 2</p>
+                  <div><label class="mb-1 block font-semibold text-muted">Heading</label><input data-site-key="feature_step_2_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Description</label><textarea data-site-key="feature_step_2_body" rows="2" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Bullet points <span class="font-normal text-taupe">(one per line)</span></label><textarea data-site-key="feature_step_2_bullets" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                  <div class="rounded-xl border border-hairline bg-cream/40 p-2.5" data-image-field="feature_step_2_image_url">
+                    <label class="mb-1 block font-semibold text-muted">Card image</label>
+                    <div class="flex items-center gap-2.5">
+                      <img data-image-preview="feature_step_2_image_url" alt="" class="hidden h-12 w-16 shrink-0 rounded-lg border border-hairline object-cover bg-white" />
+                      <div class="min-w-0 flex-1 space-y-1.5">
+                        <input data-site-key="feature_step_2_image_url" type="text" placeholder="Image URL or upload..." class="w-full rounded-lg border border-hairline bg-white px-2.5 py-1 text-xs text-ink outline-none" />
+                        <div class="flex gap-2">
+                          <button type="button" data-upload-for="feature_step_2_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2 py-0.5 text-[11px] font-semibold text-ink">Upload</button>
+                          <button type="button" data-clear-image="feature_step_2_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2 py-0.5 text-[11px] font-semibold text-muted">Default</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="space-y-3 rounded-xl border border-hairline bg-white p-4">
+                  <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Feature Card 3</p>
+                  <div><label class="mb-1 block font-semibold text-muted">Heading</label><input data-site-key="feature_step_3_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Description</label><textarea data-site-key="feature_step_3_body" rows="2" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Bullet points <span class="font-normal text-taupe">(one per line)</span></label><textarea data-site-key="feature_step_3_bullets" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                  <div class="rounded-xl border border-hairline bg-cream/40 p-2.5" data-image-field="feature_step_3_image_url">
+                    <label class="mb-1 block font-semibold text-muted">Card image</label>
+                    <div class="flex items-center gap-2.5">
+                      <img data-image-preview="feature_step_3_image_url" alt="" class="hidden h-12 w-16 shrink-0 rounded-lg border border-hairline object-cover bg-white" />
+                      <div class="min-w-0 flex-1 space-y-1.5">
+                        <input data-site-key="feature_step_3_image_url" type="text" placeholder="Image URL or upload..." class="w-full rounded-lg border border-hairline bg-white px-2.5 py-1 text-xs text-ink outline-none" />
+                        <div class="flex gap-2">
+                          <button type="button" data-upload-for="feature_step_3_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2 py-0.5 text-[11px] font-semibold text-ink">Upload</button>
+                          <button type="button" data-clear-image="feature_step_3_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2 py-0.5 text-[11px] font-semibold text-muted">Default</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="space-y-3 rounded-xl border border-hairline bg-white p-4">
+                  <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Feature Card 4</p>
+                  <div><label class="mb-1 block font-semibold text-muted">Heading</label><input data-site-key="feature_step_4_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Description</label><textarea data-site-key="feature_step_4_body" rows="2" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Bullet points <span class="font-normal text-taupe">(one per line)</span></label><textarea data-site-key="feature_step_4_bullets" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                  <div class="rounded-xl border border-hairline bg-cream/40 p-2.5" data-image-field="feature_step_4_image_url">
+                    <label class="mb-1 block font-semibold text-muted">Card image</label>
+                    <div class="flex items-center gap-2.5">
+                      <img data-image-preview="feature_step_4_image_url" alt="" class="hidden h-12 w-16 shrink-0 rounded-lg border border-hairline object-cover bg-white" />
+                      <div class="min-w-0 flex-1 space-y-1.5">
+                        <input data-site-key="feature_step_4_image_url" type="text" placeholder="Image URL or upload..." class="w-full rounded-lg border border-hairline bg-white px-2.5 py-1 text-xs text-ink outline-none" />
+                        <div class="flex gap-2">
+                          <button type="button" data-upload-for="feature_step_4_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2 py-0.5 text-[11px] font-semibold text-ink">Upload</button>
+                          <button type="button" data-clear-image="feature_step_4_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2 py-0.5 text-[11px] font-semibold text-muted">Default</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="space-y-3 rounded-xl border border-hairline bg-white p-4 xl:col-span-2">
+                  <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Feature Card 5</p>
+                  <div class="grid grid-cols-1 gap-3 xl:grid-cols-2">
+                    <div class="space-y-3">
+                      <div><label class="mb-1 block font-semibold text-muted">Heading</label><input data-site-key="feature_step_5_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                      <div><label class="mb-1 block font-semibold text-muted">Description</label><textarea data-site-key="feature_step_5_body" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                    </div>
+                    <div class="space-y-3">
+                      <div><label class="mb-1 block font-semibold text-muted">Bullet points <span class="font-normal text-taupe">(one per line)</span></label><textarea data-site-key="feature_step_5_bullets" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                      <div class="rounded-xl border border-hairline bg-cream/40 p-2.5" data-image-field="feature_step_5_image_url">
+                        <label class="mb-1 block font-semibold text-muted">Card image</label>
+                        <div class="flex items-center gap-2.5">
+                          <img data-image-preview="feature_step_5_image_url" alt="" class="hidden h-12 w-16 shrink-0 rounded-lg border border-hairline object-cover bg-white" />
+                          <div class="min-w-0 flex-1 space-y-1.5">
+                            <input data-site-key="feature_step_5_image_url" type="text" placeholder="Image URL or upload..." class="w-full rounded-lg border border-hairline bg-white px-2.5 py-1 text-xs text-ink outline-none" />
+                            <div class="flex gap-2">
+                              <button type="button" data-upload-for="feature_step_5_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2 py-0.5 text-[11px] font-semibold text-ink">Upload</button>
+                              <button type="button" data-clear-image="feature_step_5_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2 py-0.5 text-[11px] font-semibold text-muted">Default</button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- PRICING PANEL -->
+            <div data-content-panel="pricing" class="hidden space-y-4 text-xs">
+              <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4">
+                <div><label for="scPricingTitle" class="mb-1 block font-semibold text-muted">Page headline</label><input id="scPricingTitle" data-site-key="pricing_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label for="scPricingIntro" class="mb-1 block font-semibold text-muted">Intro paragraph</label><textarea id="scPricingIntro" data-site-key="pricing_intro" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+              </div>
+              <div class="grid grid-cols-1 gap-4 xl:grid-cols-3">
+                <div class="space-y-2.5 rounded-xl border border-hairline bg-white p-4">
+                  <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Starter</p>
+                  <div><label class="mb-1 block font-semibold text-muted">Name</label><input data-site-key="plan_starter_name" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Tagline</label><input data-site-key="plan_starter_tagline" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  <div class="grid grid-cols-2 gap-2.5">
+                    <div><label class="mb-1 block font-semibold text-muted">Price</label><input data-site-key="plan_starter_price" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                    <div><label class="mb-1 block font-semibold text-muted">Period</label><input data-site-key="plan_starter_period" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  </div>
+                  <div><label class="mb-1 block font-semibold text-muted">Credits badge</label><input data-site-key="plan_starter_credits" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Features <span class="font-normal text-taupe">(one per line)</span></label><textarea data-site-key="plan_starter_features" rows="7" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none"></textarea></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Button label</label><input data-site-key="plan_starter_cta" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                </div>
+                <div class="space-y-2.5 rounded-xl border border-hairline bg-white p-4">
+                  <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Pro (featured)</p>
+                  <div><label class="mb-1 block font-semibold text-muted">Name</label><input data-site-key="plan_pro_name" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Tagline</label><input data-site-key="plan_pro_tagline" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Badge</label><input data-site-key="plan_pro_badge" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  <div class="grid grid-cols-2 gap-2.5">
+                    <div><label class="mb-1 block font-semibold text-muted">Price</label><input data-site-key="plan_pro_price" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                    <div><label class="mb-1 block font-semibold text-muted">Period</label><input data-site-key="plan_pro_period" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  </div>
+                  <div><label class="mb-1 block font-semibold text-muted">Credits badge</label><input data-site-key="plan_pro_credits" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Features <span class="font-normal text-taupe">(one per line)</span></label><textarea data-site-key="plan_pro_features" rows="7" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none"></textarea></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Button label</label><input data-site-key="plan_pro_cta" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                </div>
+                <div class="space-y-2.5 rounded-xl border border-hairline bg-white p-4">
+                  <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Premium</p>
+                  <div><label class="mb-1 block font-semibold text-muted">Name</label><input data-site-key="plan_premium_name" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Tagline</label><input data-site-key="plan_premium_tagline" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  <div class="grid grid-cols-2 gap-2.5">
+                    <div><label class="mb-1 block font-semibold text-muted">Price</label><input data-site-key="plan_premium_price" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                    <div><label class="mb-1 block font-semibold text-muted">Period</label><input data-site-key="plan_premium_period" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  </div>
+                  <div><label class="mb-1 block font-semibold text-muted">Credits badge</label><input data-site-key="plan_premium_credits" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Features <span class="font-normal text-taupe">(one per line)</span></label><textarea data-site-key="plan_premium_features" rows="7" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none"></textarea></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Button label</label><input data-site-key="plan_premium_cta" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                </div>
+              </div>
+              <div class="grid grid-cols-1 gap-4 rounded-xl border border-hairline bg-white p-4 xl:grid-cols-2">
+                <div class="space-y-2.5">
+                  <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">One-time access</p>
+                  <div><label class="mb-1 block font-semibold text-muted">Title</label><input data-site-key="onetime_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Body</label><textarea data-site-key="onetime_body" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none"></textarea></div>
+                </div>
+                <div class="space-y-2.5">
+                  <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Labels</p>
+                  <div><label class="mb-1 block font-semibold text-muted">Badge</label><input data-site-key="onetime_badge" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Price label</label><input data-site-key="onetime_price" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Button label</label><input data-site-key="onetime_cta" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- ABOUT US & ABOUT TOOL PANEL (DEDICATED PAGE) -->
+            <div data-content-panel="about" class="hidden grid grid-cols-1 gap-4 text-xs xl:grid-cols-2">
+              <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4">
+                <h3 class="text-sm font-semibold text-ink">About Us page <span class="font-normal text-taupe">(/about)</span></h3>
+                <div><label class="mb-1 block font-semibold text-muted">Page title</label><input data-site-key="about_page_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label class="mb-1 block font-semibold text-muted">Page content</label><textarea data-site-key="about_page_body" rows="6" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                <div><label class="mb-1 block font-semibold text-muted">Footer tagline <span class="font-normal text-taupe">(About page)</span></label><input data-site-key="footer_tagline" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+              </div>
+              <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4">
+                <h3 class="text-sm font-semibold text-ink">About This Tool section</h3>
+                <div><label class="mb-1 block font-semibold text-muted">Section title</label><input data-site-key="about_tool_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label class="mb-1 block font-semibold text-muted">Plain-English summary</label><textarea data-site-key="about_tool_summary" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                <div><label class="mb-1 block font-semibold text-muted">Where the data comes from</label><textarea data-site-key="about_tool_sources" rows="2" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                <div><label class="mb-1 block font-semibold text-muted">Key features <span class="font-normal text-taupe">(one per line)</span></label><textarea data-site-key="about_tool_features" rows="4" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                <div><label class="mb-1 block font-semibold text-muted">Example prompts <span class="font-normal text-taupe">(one per line)</span></label><textarea data-site-key="about_tool_examples" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+              </div>
+            </div>
+
+            <!-- CONTACT US PANEL -->
+            <div data-content-panel="contact" class="hidden space-y-4 text-xs">
+              <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4">
+                <div class="flex items-start gap-2">
+                  <span class="material-symbols-outlined text-[18px] text-taupe" aria-hidden="true">support_agent</span>
+                  <div>
+                    <h3 class="text-sm font-semibold text-ink">Contact Us page</h3>
+                    <p class="text-[11px] text-taupe">Hero copy, backdrop image, and direct support channels.</p>
+                  </div>
+                </div>
+                <div><label class="mb-1 block font-semibold text-muted">Hero headline</label><input data-site-key="contact_hero_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label class="mb-1 block font-semibold text-muted">Hero paragraph</label><textarea data-site-key="contact_hero_body" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea></div>
+                <div class="rounded-xl border border-hairline bg-cream/40 p-3" data-image-field="contact_hero_image_url">
+                  <label class="mb-1.5 block font-semibold text-muted">Contact hero backdrop image</label>
+                  <div class="flex items-center gap-3">
+                    <img data-image-preview="contact_hero_image_url" alt="" class="hidden h-14 w-20 shrink-0 rounded-lg border border-hairline object-cover bg-white" />
+                    <div class="min-w-0 flex-1 space-y-2">
+                      <input data-site-key="contact_hero_image_url" type="text" placeholder="Image URL or upload..." class="w-full rounded-xl border border-hairline bg-white px-3 py-1.5 text-xs text-ink outline-none focus:border-ink" />
+                      <div class="flex gap-2">
+                        <button type="button" data-upload-for="contact_hero_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2.5 py-1 text-[11px] font-semibold text-ink">Upload image</button>
+                        <button type="button" data-clear-image="contact_hero_image_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2.5 py-1 text-[11px] font-semibold text-muted">Use default</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div><label class="mb-1 block font-semibold text-muted">Support email</label><input data-site-key="contact_email" type="email" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Info email</label><input data-site-key="contact_info_email" type="email" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Phone <span class="font-normal text-taupe">(optional)</span></label><input data-site-key="contact_phone" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">WhatsApp <span class="font-normal text-taupe">(optional)</span></label><input data-site-key="contact_whatsapp" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Location / address</label><input data-site-key="contact_address" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Page title</label><input data-site-key="contact_page_title" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                </div>
+                <div><label class="mb-1 block font-semibold text-muted">Intro line</label><input data-site-key="contact_page_intro" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+              </div>
+            </div>
+
+            <!-- BRAND, NAV, FOOTER & LEGAL PANEL -->
+            <div data-content-panel="brand" class="hidden space-y-4 text-xs">
+              <fieldset class="rounded-xl border border-hairline bg-cream/50 p-3.5">
+                <legend class="px-1 text-[11px] font-semibold uppercase tracking-wider text-taupe">Public visibility toggles</legend>
+                <div class="grid grid-cols-1 gap-x-4 gap-y-2.5 text-xs font-medium text-ink sm:grid-cols-2 xl:grid-cols-4">
+                  <label class="inline-flex cursor-pointer items-center gap-2"><input data-site-key="show_about_section" data-site-bool="1" type="checkbox" class="h-4 w-4 accent-ink" checked /> Show About This Tool section</label>
+                  <label class="inline-flex cursor-pointer items-center gap-2"><input data-site-key="show_footer" data-site-bool="1" type="checkbox" class="h-4 w-4 accent-ink" checked /> Show footer</label>
+                  <label class="inline-flex cursor-pointer items-center gap-2"><input data-site-key="show_about_page" data-site-bool="1" type="checkbox" class="h-4 w-4 accent-ink" checked /> Show About page</label>
+                  <label class="inline-flex cursor-pointer items-center gap-2"><input data-site-key="show_contact_page" data-site-bool="1" type="checkbox" class="h-4 w-4 accent-ink" checked /> Show Contact page</label>
+                </div>
+              </fieldset>
+              <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4">
+                  <h3 class="text-sm font-semibold text-ink">Brand &amp; Logo</h3>
+                  <div><label class="mb-1 block font-semibold text-muted">Brand name</label><input data-site-key="brand_name" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Site tagline</label><input data-site-key="site_tagline" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                  <div class="rounded-xl border border-hairline bg-cream/40 p-3" data-image-field="brand_logo_url">
+                    <label class="mb-1.5 block font-semibold text-muted">Custom logo image <span class="font-normal text-taupe">(optional)</span></label>
+                    <div class="flex items-center gap-3">
+                      <img data-image-preview="brand_logo_url" alt="" class="hidden h-10 w-10 shrink-0 rounded-lg border border-hairline object-contain bg-white p-1" />
+                      <div class="min-w-0 flex-1 space-y-1.5">
+                        <input data-site-key="brand_logo_url" type="text" placeholder="Logo URL or upload..." class="w-full rounded-lg border border-hairline bg-white px-2.5 py-1.5 text-xs text-ink outline-none" />
+                        <div class="flex gap-2">
+                          <button type="button" data-upload-for="brand_logo_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2.5 py-1 text-[11px] font-semibold text-ink">Upload</button>
+                          <button type="button" data-clear-image="brand_logo_url" class="cursor-pointer rounded-lg border border-hairline bg-white px-2.5 py-1 text-[11px] font-semibold text-muted">Default</button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4">
+                  <h3 class="text-sm font-semibold text-ink">Top Navigation</h3>
+                  <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div><label class="mb-1 block font-semibold text-muted">How it works</label><input data-site-key="nav_how_it_works" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                    <div><label class="mb-1 block font-semibold text-muted">Features</label><input data-site-key="nav_features" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                    <div><label class="mb-1 block font-semibold text-muted">Pricing</label><input data-site-key="nav_pricing" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                    <div><label class="mb-1 block font-semibold text-muted">Free SEO check</label><input data-site-key="nav_seo_check" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                    <div><label class="mb-1 block font-semibold text-muted">Log in button</label><input data-site-key="nav_login" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                    <div><label class="mb-1 block font-semibold text-muted">Create account button</label><input data-site-key="nav_signup" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  </div>
+                </div>
+                <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4">
+                  <h3 class="text-sm font-semibold text-ink">Footer</h3>
+                  <div><label class="mb-1 block font-semibold text-muted">Copyright line</label><input data-site-key="footer_copyright" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    <div><label class="mb-1 block font-semibold text-muted">Contact link</label><input data-site-key="footer_contact_label" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                    <div><label class="mb-1 block font-semibold text-muted">Terms link</label><input data-site-key="footer_terms_label" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                    <div><label class="mb-1 block font-semibold text-muted">Privacy link</label><input data-site-key="footer_privacy_label" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none" /></div>
+                  </div>
+                </div>
+                <div class="space-y-3.5 rounded-xl border border-hairline bg-white p-4">
+                  <h3 class="text-sm font-semibold text-ink">Legal modals</h3>
+                  <div><label class="mb-1 block font-semibold text-muted">Terms of Service text</label><textarea data-site-key="terms_body" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none"></textarea></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Privacy Policy text</label><textarea data-site-key="privacy_body" rows="3" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none"></textarea></div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </section>
+        <input id="cmsImageFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" class="hidden" />
+      </section>
+
+      <!-- ================= SENSITIVE CONTROLS VAULT ================= -->
+      <section id="view-sensitive" class="view space-y-4" data-view-panel="sensitive">
+        <!-- Lock Screen (Separate Password Gate) -->
+        <div id="sensitiveVaultLock" class="mx-auto max-w-md rounded-2xl border border-hairline bg-card p-6 text-center shadow-sm">
+          <div class="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-ink text-cream-light">
+            <span class="material-symbols-outlined text-[24px]" aria-hidden="true">shield_lock</span>
+          </div>
+          <h2 id="sensitiveLockTitle" class="mt-4 font-serif text-2xl text-ink">Sensitive Controls Vault</h2>
+          <p id="sensitiveLockSubtitle" class="mt-1.5 text-xs leading-relaxed text-muted">
+            Protected by a separate security password. Unlock to manage live quotas, feature switches, maintenance mode, and API keys.
+          </p>
+          <form id="sensitiveUnlockForm" class="mt-5 space-y-3 text-left" novalidate>
+            <div>
+              <label for="sensitivePasswordInput" class="mb-1 block text-xs font-semibold text-ink">Sensitive password</label>
+              <input id="sensitivePasswordInput" type="password" autocomplete="off" placeholder="Enter separate vault password" required
+                     class="w-full rounded-xl border border-hairline bg-white px-3.5 py-2.5 text-sm text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
+            </div>
+            <div id="sensitiveConfirmWrap" class="hidden">
+              <label for="sensitivePasswordConfirm" class="mb-1 block text-xs font-semibold text-ink">Confirm sensitive password</label>
+              <input id="sensitivePasswordConfirm" type="password" autocomplete="off" placeholder="Re-enter vault password"
+                     class="w-full rounded-xl border border-hairline bg-white px-3.5 py-2.5 text-sm text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
+            </div>
+            <button id="sensitiveUnlockBtn" type="submit" class="w-full cursor-pointer rounded-xl bg-charcoal-cta py-2.5 text-xs font-semibold text-cream-light transition hover:bg-olive-btn">
+              Unlock Vault
+            </button>
+            <p id="sensitiveLockMsg" class="hidden rounded-xl border px-3 py-2 text-xs font-semibold"></p>
+          </form>
+        </div>
+
+        <!-- Unlocked Sensitive Controls Workspace -->
+        <div id="sensitiveVaultBody" class="hidden space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-hairline bg-card px-5 py-3.5">
+            <div class="flex items-center gap-2.5">
+              <span class="inline-flex items-center gap-1.5 rounded-full bg-accent-green-bg px-2.5 py-1 text-[11px] font-semibold text-accent-green">
+                <span class="h-1.5 w-1.5 rounded-full bg-brand-green"></span> Vault Unlocked
+              </span>
+              <p class="text-xs text-muted">Changes apply immediately to the live backend.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="lockSensitiveBtn" type="button" class="cursor-pointer rounded-xl border border-hairline bg-white px-3 py-1.5 text-xs font-semibold text-muted transition hover:border-rose-300 hover:text-rose-600">Lock Vault</button>
+              <button id="resetSensitiveBtn" type="button" class="cursor-pointer rounded-xl border border-hairline bg-white px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-ink/30">Reset defaults</button>
+              <button id="saveSensitiveBtn" type="button" class="cursor-pointer rounded-xl bg-charcoal-cta px-4 py-1.5 text-xs font-semibold text-cream-light transition hover:bg-olive-btn">Save changes</button>
+            </div>
+          </div>
+
+          <div id="sensitiveSaveMsg" class="hidden rounded-xl px-4 py-2.5 text-xs font-semibold"></div>
+
+          <div class="grid grid-cols-1 gap-4 text-xs xl:grid-cols-2">
+            <!-- Access & Feature Switches -->
+            <div class="space-y-3.5 rounded-2xl border border-hairline bg-card p-5">
+              <h3 class="text-sm font-semibold text-ink">System Access &amp; Feature Switches</h3>
+              <div class="space-y-2.5 rounded-xl border border-hairline bg-white p-4">
+                <label class="flex cursor-pointer items-center justify-between gap-3">
+                  <span><strong class="block text-ink">Maintenance Mode</strong><span class="text-[11px] text-taupe">Temporarily pause all new scrape jobs</span></span>
+                  <input data-tool-key="maintenance_mode" data-tool-bool="1" type="checkbox" class="h-4 w-4 accent-ink" />
+                </label>
+                <div>
+                  <label class="mb-1 block text-[11px] font-semibold text-muted">Maintenance message</label>
+                  <input data-tool-key="maintenance_message" type="text" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" />
+                </div>
+              </div>
+              <div class="grid grid-cols-1 gap-2.5 rounded-xl border border-hairline bg-white p-4 sm:grid-cols-2">
+                <label class="inline-flex cursor-pointer items-center gap-2 font-medium text-ink"><input data-tool-key="allow_new_signups" data-tool-bool="1" type="checkbox" class="h-4 w-4 accent-ink" /> Allow new sign-ups</label>
+                <label class="inline-flex cursor-pointer items-center gap-2 font-medium text-ink"><input data-tool-key="allow_guest_scraping" data-tool-bool="1" type="checkbox" class="h-4 w-4 accent-ink" /> Allow guest scraping</label>
+                <label class="inline-flex cursor-pointer items-center gap-2 font-medium text-ink"><input data-tool-key="enable_website_intelligence" data-tool-bool="1" type="checkbox" class="h-4 w-4 accent-ink" /> Enable Website Intelligence</label>
+                <label class="inline-flex cursor-pointer items-center gap-2 font-medium text-ink"><input data-tool-key="enable_seo_audit" data-tool-bool="1" type="checkbox" class="h-4 w-4 accent-ink" /> Enable SEO Audit Engine</label>
+                <label class="inline-flex cursor-pointer items-center gap-2 font-medium text-ink"><input data-tool-key="enable_dodo_checkout" data-tool-bool="1" type="checkbox" class="h-4 w-4 accent-ink" /> Enable Dodo Checkout</label>
+              </div>
+            </div>
+
+            <!-- Quotas, Credits & Scraper Limits -->
+            <div class="space-y-3.5 rounded-2xl border border-hairline bg-card p-5">
+              <h3 class="text-sm font-semibold text-ink">Quotas, Credits &amp; Performance Limits</h3>
+              <div class="grid grid-cols-2 gap-3 rounded-xl border border-hairline bg-white p-4">
+                <div><label class="mb-1 block font-semibold text-muted">Free signup credits</label><input data-tool-key="signup_bonus_credits" data-tool-int="1" type="number" min="0" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label class="mb-1 block font-semibold text-muted">Guest free lead limit</label><input data-tool-key="anonymous_lead_limit" data-tool-int="1" type="number" min="0" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label class="mb-1 block font-semibold text-muted">Max leads per job</label><input data-tool-key="max_leads_per_job" data-tool-int="1" type="number" min="1" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label class="mb-1 block font-semibold text-muted">Custom SEO audit cost</label><input data-tool-key="custom_seo_audit_cost" data-tool-int="1" type="number" min="0" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label class="mb-1 block font-semibold text-muted">Website workers</label><input data-tool-key="website_workers" data-tool-int="1" type="number" min="1" max="30" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label class="mb-1 block font-semibold text-muted">Bulk SEO max pages</label><input data-tool-key="seo_bulk_max_pages" data-tool-int="1" type="number" min="1" max="50" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label class="mb-1 block font-semibold text-muted">Deep SEO max pages</label><input data-tool-key="seo_deep_max_pages" data-tool-int="1" type="number" min="1" max="50" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label class="mb-1 block font-semibold text-muted">Starter plan credits</label><input data-tool-key="plan_starter_credits_num" data-tool-int="1" type="number" min="0" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label class="mb-1 block font-semibold text-muted">Pro plan credits</label><input data-tool-key="plan_pro_credits_num" data-tool-int="1" type="number" min="0" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label class="mb-1 block font-semibold text-muted">Premium / One-Time credits</label><input data-tool-key="plan_premium_credits_num" data-tool-int="1" type="number" min="0" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+              </div>
+            </div>
+
+            <!-- API Keys & Secrets Manager -->
+            <div class="space-y-3.5 rounded-2xl border border-hairline bg-card p-5 xl:col-span-2">
+              <div>
+                <h3 class="text-sm font-semibold text-ink">API Keys &amp; Secrets Manager</h3>
+                <p class="mt-0.5 text-[11px] text-taupe">Existing secret values are never exposed back to the browser. Enter a new value only to update or rotate a key, then click "Save changes".</p>
+              </div>
+              <div id="sensitiveSecretsList" class="grid grid-cols-1 gap-3 md:grid-cols-2"></div>
+            </div>
+
+            <!-- Change Separate Vault Password -->
+            <div class="space-y-3.5 rounded-2xl border border-hairline bg-card p-5 xl:col-span-2">
+              <div>
+                <h3 class="text-sm font-semibold text-ink">Change Sensitive Vault Password</h3>
+                <p class="mt-0.5 text-[11px] text-taupe">Rotating this password locks all other active vault sessions immediately.</p>
+              </div>
+              <form id="changeSensitivePwForm" class="grid grid-cols-1 gap-3 sm:grid-cols-4" novalidate>
+                <input id="curSensitivePw" type="password" placeholder="Current sensitive password" required class="rounded-xl border border-hairline bg-white px-3 py-2 text-xs text-ink outline-none focus:border-ink" />
+                <input id="newSensitivePw" type="password" placeholder="New password (min 8 chars)" required class="rounded-xl border border-hairline bg-white px-3 py-2 text-xs text-ink outline-none focus:border-ink" />
+                <input id="confirmNewSensitivePw" type="password" placeholder="Confirm new password" required class="rounded-xl border border-hairline bg-white px-3 py-2 text-xs text-ink outline-none focus:border-ink" />
+                <button type="submit" class="cursor-pointer rounded-xl bg-charcoal-cta px-4 py-2 text-xs font-semibold text-cream-light transition hover:bg-olive-btn">Update vault password</button>
+              </form>
+              <p id="changeSensitivePwMsg" class="hidden rounded-xl px-3 py-2 text-xs font-semibold"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
   </main>
+</div>
 
-  <script src="./config.js"></script>
-  <script src="./js/admin.js"></script>
+<div id="toastHost" aria-live="polite" aria-atomic="false"></div>
+
+<script src="/config.js"></script>
+<script src="/admin.js"></script>
+  
 </body>
 </html>
