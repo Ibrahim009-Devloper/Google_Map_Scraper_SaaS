@@ -89,6 +89,19 @@ function formatEvidenceForUser(raw: string): string {
   if (/^(?:careers|careers_url):\s*/i.test(s)) {
     return `Careers page: ${s.replace(/^(?:careers|careers_url):\s*/i, '').trim()}`;
   }
+  if (/^form:\s*quote\/estimate$/i.test(s)) {
+    return 'Has quote request form';
+  }
+  if (/^form:\s*/i.test(s)) {
+    const fVal = s.replace(/^form:\s*/i, '').trim();
+    return /quote|estimate/i.test(fVal) ? 'Has quote request form' : 'Has contact form';
+  }
+  if (/^email:\s*/i.test(s)) {
+    return `Email on site: ${s.replace(/^email:\s*/i, '').trim()}`;
+  }
+  if (/^phone:\s*/i.test(s)) {
+    return `Phone on site: ${s.replace(/^phone:\s*/i, '').trim()}`;
+  }
   if (/^gliclass:\s*/i.test(s)) {
     const cleaned = s.replace(/^gliclass:\s*/i, '').replace(/\s*\([0-9.]+\)\s*$/, '').trim();
     return cleaned ? `Matched topic: ${cleaned}` : '';
@@ -1059,10 +1072,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </div>
           </div>
 
-          <p className="font-body text-label-xs text-muted -mt-1">
-            “Matched to prompt” means the condition was confirmed on the website. Bonus leads are
-            extra and are not counted in your limit.
-          </p>
+          {hasWebsiteIntel && (
+            <p className="font-body text-label-xs text-muted -mt-1">
+              “Matched to prompt” means the condition was confirmed on the website.
+              {intelCounts.bonus > 0
+                ? ' Bonus leads are extra and are not counted in your limit.'
+                : ''}
+            </p>
+          )}
 
           {/* Lead Cards List */}
           <div id="lead-cards-list" className="flex flex-col gap-3">
@@ -1144,7 +1161,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                         if (cleanEvidence.length === 0) return null;
                         return (
                           <p
-                            className="font-body text-label-xs text-muted truncate max-w-xl"
+                            className="font-body text-label-xs text-muted line-clamp-2 max-w-2xl"
                             title={cleanEvidence.join(' • ')}
                           >
                             Proof from their website: {cleanEvidence.slice(0, 2).join(' · ')}

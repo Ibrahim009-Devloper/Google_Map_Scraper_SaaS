@@ -30,7 +30,7 @@ const PLANS: PlanDefinition[] = [
   {
     id: 'Starter',
     tagline: 'For solo operators testing the waters.',
-    creditsLabel: '50 credits / month',
+    creditsLabel: '5,000 credits / month',
     features: [
       'Google Maps lead extraction',
       'Emails & phone numbers',
@@ -45,7 +45,7 @@ const PLANS: PlanDefinition[] = [
   {
     id: 'Pro',
     tagline: 'For freelancers who pitch every week.',
-    creditsLabel: '500 credits / month',
+    creditsLabel: '15,000 credits / month',
     highlight: true,
     badge: 'Most popular',
     features: [
@@ -61,7 +61,7 @@ const PLANS: PlanDefinition[] = [
   {
     id: 'Premium',
     tagline: 'For agencies running several clients.',
-    creditsLabel: '1,500 credits / month',
+    creditsLabel: 'Unlimited credits (fair use)',
     features: [
       'Everything in Pro',
       '3 team seats included',
@@ -215,7 +215,7 @@ export const PricingPage: React.FC<PricingPageProps> = ({
                       type="button"
                       onClick={() => {
                         onUpgradePlan('Starter', PLAN_CREDITS.Starter);
-                        onToast('7-day Starter trial active — 50 credits ready in your workspace');
+                        onToast('7-day Starter trial active — 5,000 credits ready in your workspace');
                       }}
                       className="font-body text-label-sm text-muted hover:text-ink underline-offset-4 hover:underline cursor-pointer bg-transparent"
                     >

@@ -427,7 +427,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     setSignupName(e.target.value);
                     if (formError) setFormError(null);
                   }}
-                  placeholder="Imran Siddiqui"
+                  placeholder="Alex Morgan"
                   className="h-11 px-4 rounded-card-sm bg-cream border border-hairline font-sans text-body-md text-ink placeholder:text-muted focus:outline-none focus:border-ink"
                 />
               </div>

@@ -34,10 +34,10 @@ export const PLAN_LABEL: Record<UpgradePlan, string> = {
 
 /** Credits granted when a plan is activated. */
 export const PLAN_CREDITS: Record<UpgradePlan, number> = {
-  Starter: 50,
-  Pro: 500,
-  Premium: 1500,
-  OneTime: 5000,
+  Starter: 5000,
+  Pro: 15000,
+  Premium: 100000,
+  OneTime: 100000,
 };
 
 interface PaymentRequestModalProps {

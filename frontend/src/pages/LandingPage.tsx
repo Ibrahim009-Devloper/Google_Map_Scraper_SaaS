@@ -207,11 +207,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
               <span aria-hidden="true" className="text-taupe/70">·</span>
               <span>No account needed</span>
               <span aria-hidden="true" className="text-taupe/70">·</span>
-              <span>No card required</span>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 font-sans text-label-sm text-muted">
-              <span>25 free leads</span>
-              <span aria-hidden="true" className="text-taupe/70">·</span>
               <span>No card</span>
               <span aria-hidden="true" className="text-taupe/70">·</span>
               <a
