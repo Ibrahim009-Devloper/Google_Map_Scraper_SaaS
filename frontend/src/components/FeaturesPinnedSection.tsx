@@ -4,6 +4,7 @@ import { RealisticSnowfall } from './RealisticSnowfall';
 interface FeatureStepConfig {
   title: string;
   paragraph: string;
+  bullets: string[];
   imageSrc: string;
   imageAlt: string;
   backdropSrc: string;
@@ -11,13 +12,18 @@ interface FeatureStepConfig {
   backdropClassName?: string;
 }
 
-const WORD_STAGGER = 16; // ms per word — crisp & smooth alongside card entrance
+const WORD_STAGGER = 12; // ms per word — crisp & smooth alongside card entrance
 
 const FEATURE_STEPS: FeatureStepConfig[] = [
   {
-    title: 'No-website leads, ready to pitch',
+    title: 'No-website businesses, ready to pitch',
     paragraph:
-      '386 of 1,248 leads in a single run had no website at all — the easiest pitch in local marketing. 88% accuracy on No Website detection, verified across 464 checked rows.',
+      'Find real local businesses that still do not have a website of their own — the easiest prospects to sell a new site to.',
+    bullets: [
+      'Checks whether a listed link is a real business site or just a social page',
+      'Filters out third-party directories so you never waste time on dead leads',
+      'Marks social-only businesses clearly for fast outreach',
+    ],
     imageSrc: '/src/assets/images/feat_storefront_dusk_1796656360337.jpg',
     imageAlt:
       'Warmly lit artisan bakery and workshop storefront along a quiet cobblestone lane at blue hour',
@@ -26,9 +32,14 @@ const FEATURE_STEPS: FeatureStepConfig[] = [
       'Dramatic dark Nordic mountain cliffs and pine ridges reflected in still fjord waters',
   },
   {
-    title: 'Verified public emails',
+    title: 'Verified emails from real websites',
     paragraph:
-      '642 emails found in the same run. Only businesses with a real public email make the list when you switch Must Have Email on. Every email is taken from the business’s own website.',
+      'Collect working business email addresses straight from the company’s own website instead of guessing or buying stale lists.',
+    bullets: [
+      'Visits Contact, About, and team pages automatically to find real emails',
+      'Blocks directory, helpdesk, and spam-trap addresses before export',
+      'When you ask for verified emails, only leads with a confirmed email appear',
+    ],
     imageSrc: '/src/assets/images/feat_email_correspondence_1796656360824.jpg',
     imageAlt:
       'Overhead view of a dark walnut desk with a silver laptop, linen letterhead cards and fountain pen',
@@ -36,9 +47,14 @@ const FEATURE_STEPS: FeatureStepConfig[] = [
     backdropAlt: 'Misty evergreen forest ridge veiled in cool mountain fog',
   },
   {
-    title: 'SEO score on every lead',
+    title: 'Instant 0–100 SEO health score',
     paragraph:
-      'Every website gets a free technical SEO audit with a 0–100 score and a pitch priority — Critical, High, Medium or Low. PageSpeed and PageRank load on demand, one lead at a time.',
+      'Spot weak, slow, or outdated business websites at a glance so you know who needs help most and what to pitch first.',
+    bullets: [
+      'Gives every website a clear 0–100 health score and pitch priority',
+      'Lists missing page titles, broken links, and security issues clearly',
+      'Loads Google PageSpeed and site authority on demand for any lead',
+    ],
     imageSrc: '/src/assets/images/feat_seo_observatory_1796656359878.jpg',
     imageAlt:
       'Modern coastal glass skyline illuminated in warm amber and deep cobalt at twilight',
@@ -46,15 +62,51 @@ const FEATURE_STEPS: FeatureStepConfig[] = [
     backdropAlt: 'Snow-covered alpine mountain peaks at dusk',
   },
   {
-    title: 'Your report, your brand',
+    title: 'White-label reports and exports',
     paragraph:
-      'Open any lead’s full SEO report and download a white-label PDF with your agency’s name, logo and colours. One click, client-ready.',
+      'Turn any audit into a polished client PDF under your agency’s name, or download clean spreadsheets ready for your team.',
+    bullets: [
+      'Add your own agency logo, brand name, and colors to every PDF report',
+      'Export CSV, JSON, or a 3-sheet Excel workbook in a single click',
+      'Every Excel report sorts website fixes from most urgent to minor',
+    ],
     imageSrc: '/src/assets/images/feat_brand_report_1796656361032.jpg',
     imageAlt:
       'Minimalist cream linen-bound brand report open on travertine stone in warm studio light',
     backdropSrc: '/src/assets/images/feat_bg_fjord_1796656360154.jpg',
     backdropAlt: 'Atmospheric dark coastal cliffs and still twilight water',
     backdropClassName: 'how-city-img--nocturne',
+  },
+  {
+    title: 'Ask for any rule in plain English',
+    paragraph:
+      'Search for specific business conditions — like restaurants offering online delivery without table booking, companies hiring a role, or shops selling a specific item.',
+    bullets: [
+      'Reads careers pages, job boards, menus, and online catalogs automatically',
+      'Checks yes-and-no rules together (for example: online order, no table booking)',
+      'Shows the exact website link and quote that proved every match',
+    ],
+    imageSrc: '/src/assets/images/feat_ai_prompts_1796986369261.jpg',
+    imageAlt:
+      'Warm wooden desk lamp glowing over an open notebook, pen and coffee mug on a dark table',
+    backdropSrc: '/src/assets/images/feat_bg_fjord_1796656360154.jpg',
+    backdropAlt:
+      'Dramatic dark Nordic mountain cliffs and pine ridges reflected in still fjord waters',
+  },
+  {
+    title: 'Smart filters at agency speed',
+    paragraph:
+      'Combine exact star ratings, review counts, and multi-neighborhood city searches to build clean lists fast without duplicates.',
+    bullets: [
+      'Filter by exact ratings (like under 4 stars) and review ranges',
+      'Splits big cities into local neighborhoods — 500 leads in ~90 seconds',
+      'Removes duplicate businesses across neighborhoods automatically',
+    ],
+    imageSrc: '/src/assets/images/earth_satellite_map_1796642090941.jpg',
+    imageAlt:
+      'Detailed satellite view of illuminated city neighborhoods and road networks from above',
+    backdropSrc: '/src/assets/images/snowy_alpine_mountain_1796616427163.jpg',
+    backdropAlt: 'Snow-covered alpine mountain peaks at dusk',
   },
 ];
 
@@ -142,7 +194,7 @@ export const FeaturesPinnedSection: React.FC = () => {
         hasEntered = true;
       }
 
-      const activeIndex = p < 0.25 ? 0 : p < 0.5 ? 1 : p < 0.75 ? 2 : 3;
+      const activeIndex = Math.min(FEATURE_STEPS.length - 1, Math.floor(p * FEATURE_STEPS.length));
       const stateKey = hasEntered ? activeIndex : -2;
 
       if (stateKey !== lastStateKey) {
@@ -211,15 +263,17 @@ export const FeaturesPinnedSection: React.FC = () => {
         <div className="how-inner">
           <div className="how-head">
             <p className="eyebrow">Features</p>
-            <h2 className="headline">Built to pitch with proof.</h2>
+            <h2 className="headline">Everything you need to win local clients.</h2>
           </div>
 
           <div ref={stageRef} className="how-stage">
             {FEATURE_STEPS.map((step, i) => {
               const titleWords = step.title.trim().split(/\s+/);
+              const paraWords = step.paragraph.trim().split(/\s+/);
               const afterTitle = 20 + titleWords.length * WORD_STAGGER;
               const ruleDelay = afterTitle + 10;
               const paraStartDelay = afterTitle + 40;
+              let nextDelay = paraStartDelay + paraWords.length * WORD_STAGGER + 30;
 
               return (
                 <div
@@ -249,6 +303,23 @@ export const FeaturesPinnedSection: React.FC = () => {
                       />
                     </svg>
                     <p>{renderWordSpans(step.paragraph, paraStartDelay)}</p>
+                    <ul className="how-bullets">
+                      {step.bullets.map((bullet, bIdx) => {
+                        const bDelay = nextDelay;
+                        const bWords = bullet.trim().split(/\s+/);
+                        nextDelay += bWords.length * WORD_STAGGER + 24;
+                        return (
+                          <li key={bIdx}>
+                            <span
+                              className="how-bullet-dot"
+                              style={{ transitionDelay: `${bDelay}ms` }}
+                              aria-hidden="true"
+                            />
+                            <span>{renderWordSpans(bullet, bDelay)}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </div>
 
                   <figure className="how-card">

@@ -4,19 +4,25 @@ import { RealisticSnowfall } from './RealisticSnowfall';
 interface HowStepConfig {
   title: string;
   paragraph: string;
+  bullets: string[];
   imageSrc: string;
   imageAlt: string;
   cityImageSrc: string;
   cityImageAlt: string;
 }
 
-const WORD_STAGGER = 16; // ms per word — fast & smooth alongside card entrance
+const WORD_STAGGER = 12; // ms per word — crisp & smooth alongside card entrance
 
 const HOW_STEPS: HowStepConfig[] = [
   {
-    title: 'Describe your market',
+    title: 'Describe who you want',
     paragraph:
-      'Type a plain-English prompt like ‘Plumbers in East London with no website’. LeadPulse parses industry, geography and filters automatically.',
+      'Just type a simple sentence in plain English — who you want, where they are, and what matters to you.',
+    bullets: [
+      'Write like you talk — no complex menus or toggle switches needed',
+      'Works for any city, neighborhood, or specific type of business',
+      'Automatically picks the right website and email checks for your search',
+    ],
     imageSrc: '/src/assets/images/kaleo_map_1796622968192.jpg',
     imageAlt:
       'A large location pin standing on a city map, with smaller pins marking businesses around it',
@@ -24,9 +30,14 @@ const HOW_STEPS: HowStepConfig[] = [
     cityImageAlt: 'Snowfall over an East London brick street at winter dusk',
   },
   {
-    title: 'We scan Google Maps',
+    title: 'LeadPulse checks every site',
     paragraph:
-      'LeadPulse harvests business profiles, checks each website, finds verified public emails and scores every lead — 10 parallel workers, about 2–4 minutes a job.',
+      'We collect matching businesses from Google Maps, visit their real websites, and verify every detail before it reaches your list.',
+    bullets: [
+      'Finds businesses with no website, or checks active websites in seconds',
+      'Pulls real public emails directly from Contact and About pages',
+      'Delivers up to 500 clean, duplicate-free leads in about 90 seconds',
+    ],
     imageSrc: '/src/assets/images/kaleo_workspace_1796622970102.jpg',
     imageAlt:
       'A quiet workspace close-up — laptop, open notebook and a cup of coffee on a dark desk',
@@ -34,9 +45,14 @@ const HOW_STEPS: HowStepConfig[] = [
     cityImageAlt: 'Snowy New York City avenue glowing softly at winter twilight',
   },
   {
-    title: 'Export and pitch',
+    title: 'Export and win the client',
     paragraph:
-      'Download CSV, JSON or XLSX, copy all emails in one click, and open any lead’s full SEO report with a white-label PDF for your client.',
+      'Download a clean spreadsheet ready for outreach, or send a branded SEO report showing the business exactly what to fix.',
+    bullets: [
+      'Download CSV, JSON, or a ready-to-use 3-sheet Excel workbook',
+      'Copy verified emails and phone numbers with a single click',
+      'Create a white-label PDF report featuring your own logo and colors',
+    ],
     imageSrc: '/src/assets/images/kaleo_aerial_1796622970334.jpg',
     imageAlt:
       'An aerial view straight down over a city street intersection, crosswalks and tram lines',
@@ -202,9 +218,11 @@ export const HowLeadPulseWorks: React.FC = () => {
           <div ref={stageRef} className="how-stage">
             {HOW_STEPS.map((step, i) => {
               const titleWords = step.title.trim().split(/\s+/);
+              const paraWords = step.paragraph.trim().split(/\s+/);
               const afterTitle = 20 + titleWords.length * WORD_STAGGER;
               const ruleDelay = afterTitle + 10;
               const paraStartDelay = afterTitle + 40;
+              let nextDelay = paraStartDelay + paraWords.length * WORD_STAGGER + 30;
 
               return (
                 <div
@@ -234,6 +252,23 @@ export const HowLeadPulseWorks: React.FC = () => {
                       />
                     </svg>
                     <p>{renderWordSpans(step.paragraph, paraStartDelay)}</p>
+                    <ul className="how-bullets">
+                      {step.bullets.map((bullet, bIdx) => {
+                        const bDelay = nextDelay;
+                        const bWords = bullet.trim().split(/\s+/);
+                        nextDelay += bWords.length * WORD_STAGGER + 24;
+                        return (
+                          <li key={bIdx}>
+                            <span
+                              className="how-bullet-dot"
+                              style={{ transitionDelay: `${bDelay}ms` }}
+                              aria-hidden="true"
+                            />
+                            <span>{renderWordSpans(bullet, bDelay)}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </div>
 
                   <figure className="how-card">
