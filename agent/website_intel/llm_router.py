@@ -19,6 +19,11 @@ import httpx
 from config import (
     CEREBRAS_API_KEY,
     CEREBRAS_MODEL,
+    CLOUDFLARE_ACCOUNT_ID,
+    CLOUDFLARE_API_TOKEN,
+    CLOUDFLARE_MODEL,
+    COHERE_API_KEY,
+    COHERE_MODEL,
     GEMINI_API_KEY,
     GEMINI_API_KEYS,
     GEMINI_MODEL,
@@ -87,6 +92,16 @@ def _default_providers() -> List[Dict[str, str]]:
         provs.append({"name": "groq", "cooldown_key": f"groq_{idx}", "api_key": k, "model": GROQ_MODEL})
     if CEREBRAS_API_KEY:
         provs.append({"name": "cerebras", "cooldown_key": "cerebras", "api_key": CEREBRAS_API_KEY, "model": CEREBRAS_MODEL})
+    if CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID:
+        provs.append({
+            "name": "cloudflare",
+            "cooldown_key": "cloudflare",
+            "api_key": CLOUDFLARE_API_TOKEN,
+            "account_id": CLOUDFLARE_ACCOUNT_ID,
+            "model": CLOUDFLARE_MODEL,
+        })
+    if COHERE_API_KEY:
+        provs.append({"name": "cohere", "cooldown_key": "cohere", "api_key": COHERE_API_KEY, "model": COHERE_MODEL})
     if OPENROUTER_API_KEY:
         provs.append({"name": "openrouter", "cooldown_key": "openrouter", "api_key": OPENROUTER_API_KEY, "model": OPENROUTER_MODEL})
     return provs
@@ -238,7 +253,35 @@ class FreeLLMRouter:
                 return None
             return str(parts[0].get("text") or "")
 
-        url = _OPENAI_COMPAT_URLS.get(name)
+        if name == "cohere":
+            url = "https://api.cohere.com/v2/chat"
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            }
+            body = {
+                "model": model,
+                "temperature": 0.1,
+                "messages": [
+                    {"role": "system", "content": _SYSTEM_PROMPT},
+                    {"role": "user", "content": user_prompt},
+                ],
+            }
+            resp = client.post(url, headers=headers, json=body)
+            if resp.status_code == 429 or resp.status_code >= 500 or resp.status_code != 200:
+                self._mark_cooldown(cd_key)
+                return None
+            data = resp.json()
+            content = (data.get("message") or {}).get("content")
+            if isinstance(content, list) and content:
+                return str(content[0].get("text") or "")
+            return None
+
+        if name == "cloudflare":
+            acc_id = provider.get("account_id") or CLOUDFLARE_ACCOUNT_ID
+            url = f"https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/v1/chat/completions"
+        else:
+            url = _OPENAI_COMPAT_URLS.get(name)
         if not url:
             return None
         headers = {

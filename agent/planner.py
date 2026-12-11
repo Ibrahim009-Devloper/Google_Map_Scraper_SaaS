@@ -36,10 +36,17 @@ def _mark_key_cooldown(key: str, error_msg: str) -> None:
         _PLANNER_KEY_COOLDOWN[key] = time.time() + secs
 
 from config import (
+    CLOUDFLARE_ACCOUNT_ID,
+    CLOUDFLARE_API_TOKEN,
+    CLOUDFLARE_MODEL,
+    COHERE_API_KEY,
+    COHERE_MODEL,
     GEMINI_API_KEY,
     GEMINI_API_KEYS,
     GROQ_API_KEY,
     GROQ_API_KEYS,
+    OPENROUTER_API_KEY,
+    OPENROUTER_MODEL,
     DEFAULT_LLM_PROVIDER,
     GEMINI_MODEL,
     GROQ_MODEL,
@@ -1722,6 +1729,57 @@ def generate_plan(
     if not plan and gemini_pool and chosen_provider != "gemini":
         plan = _try_gemini_pool()
         used_ai = bool(plan)
+
+    # Secondary Free LLM Fallbacks: Cloudflare Workers AI -> Cohere -> OpenRouter
+    if not plan:
+        import httpx
+        secondary_fallbacks = []
+        if CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID:
+            secondary_fallbacks.append((
+                "cloudflare",
+                CLOUDFLARE_API_TOKEN,
+                f"https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1/chat/completions",
+                CLOUDFLARE_MODEL,
+            ))
+        if COHERE_API_KEY:
+            secondary_fallbacks.append(("cohere", COHERE_API_KEY, "https://api.cohere.com/v2/chat", COHERE_MODEL))
+        if OPENROUTER_API_KEY:
+            secondary_fallbacks.append(("openrouter", OPENROUTER_API_KEY, "https://openrouter.ai/api/v1/chat/completions", OPENROUTER_MODEL))
+
+        for prov_name, prov_key, prov_url, prov_model in secondary_fallbacks:
+            if _is_key_cooling_down(prov_key):
+                continue
+            try:
+                hdrs = {"Authorization": f"Bearer {prov_key}", "Content-Type": "application/json"}
+                if prov_name == "openrouter":
+                    hdrs["HTTP-Referer"] = "https://leadpluseharvesterpro.devs.li"
+                    hdrs["X-Title"] = "LeadPulse AI Planner"
+                body = {
+                    "model": prov_model,
+                    "temperature": 0.1,
+                    "messages": [
+                        {"role": "system", "content": PLANNER_SYSTEM_PROMPT},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                }
+                with httpx.Client(timeout=25.0) as client:
+                    resp = client.post(prov_url, headers=hdrs, json=body)
+                if resp.status_code != 200:
+                    raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:160]}")
+                data = resp.json()
+                if prov_name == "cohere":
+                    content = (data.get("message") or {}).get("content") or []
+                    raw_text = str(content[0].get("text") or "") if content else ""
+                else:
+                    choices = data.get("choices") or []
+                    raw_text = str((choices[0].get("message") or {}).get("content") or "") if choices else ""
+                if raw_text:
+                    plan = ActionPlan(**json.loads(clean_json_response(raw_text)))
+                    used_ai = True
+                    break
+            except Exception as e:
+                _mark_key_cooldown(prov_key, str(e))
+                print(f"[Warning] {prov_name} planning failed: {e}. Trying next fallback...")
 
     # If no API key or all providers failed, use intelligent fallback
     if not plan:
