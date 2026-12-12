@@ -2364,6 +2364,58 @@ async def test_welcome_email_endpoint(
     return {"ok": bool(res.get("ok")), "to": target_email, "result": res}
 
 
+@app.get("/api/admin/sensitive/users", tags=["Admin Sensitive"])
+async def list_sensitive_users(
+    authorization: Optional[str] = Header(None),
+    x_sensitive_token: Optional[str] = Header(None, alias="X-Sensitive-Token"),
+):
+    """Double-locked: lists all registered users for sensitive management/deletion."""
+    security.require_sensitive_admin(authorization, x_sensitive_token)
+    users = await asyncio.to_thread(security.list_local_users)
+    return {"users": [_public_user(u) for u in users]}
+
+
+@app.delete("/api/admin/sensitive/users/{user_email:path}", tags=["Admin Sensitive"])
+async def delete_user_and_all_data(
+    user_email: str,
+    authorization: Optional[str] = Header(None),
+    x_sensitive_token: Optional[str] = Header(None, alias="X-Sensitive-Token"),
+):
+    """
+    Double-locked: permanently deletes a user account, revokes sessions, and wipes
+    all their scrape jobs/runs, leads, quotas, payments, and system logs.
+    """
+    security.require_sensitive_admin(authorization, x_sensitive_token)
+    clean_email = (user_email or "").strip().lower()
+    if not clean_email or "@" not in clean_email:
+        raise HTTPException(status_code=400, detail="Valid user email is required.")
+    if clean_email in security.ADMIN_EMAILS:
+        raise HTTPException(
+            status_code=400,
+            detail="Primary admin account cannot be deleted from the console.",
+        )
+
+    user_uid = security.generate_user_uid(clean_email)
+    user_res = await asyncio.to_thread(user_store.delete_user, clean_email)
+    purge_res = await asyncio.to_thread(temp_store.purge_user_data_sync, clean_email, user_uid)
+
+    if not user_res.get("deleted") and purge_res.get("jobs_deleted", 0) == 0:
+        raise HTTPException(status_code=404, detail=f"User '{clean_email}' not found.")
+
+    temp_store.log_event_sync(
+        "WARN",
+        "security",
+        f"Sensitive Vault permanently deleted user '{clean_email}' "
+        f"(jobs={purge_res['jobs_deleted']}, leads={purge_res['leads_deleted']}, logs={purge_res['logs_deleted']}).",
+    )
+    return {
+        "status": "deleted",
+        "email": clean_email,
+        "sessions_revoked": user_res.get("sessions_revoked", 0),
+        **purge_res,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Stripe Payments (Test / Live Mode — Encrypted Keys in Sensitive Vault)
 # ---------------------------------------------------------------------------

@@ -1301,6 +1301,7 @@
             <button type="button" data-sensitive-tab="system" class="content-tab is-active">System &amp; Quotas</button>
             <button type="button" data-sensitive-tab="notifications" class="content-tab">Notifications &amp; Welcome Email</button>
             <button type="button" data-sensitive-tab="stripe" class="content-tab">Payments (Stripe)</button>
+            <button type="button" data-sensitive-tab="users" class="content-tab">Delete Users &amp; Data</button>
             <button type="button" data-sensitive-tab="secrets" class="content-tab">Security, 2FA &amp; API Keys</button>
           </div>
 
@@ -1560,7 +1561,37 @@
             </div>
           </div>
 
-          <!-- SUB-PAGE 4: SECURITY, 2FA & ENCRYPTED API KEYS -->
+          <!-- SUB-PAGE 4: DELETE USERS & ALL DATA (JOBS, LEADS, LOGS) -->
+          <div data-sensitive-panel="users" class="hidden space-y-4 text-xs">
+            <div class="rounded-2xl border border-hairline bg-card p-5 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 class="text-sm font-semibold text-ink">Delete Users &amp; Wipe All Data</h3>
+                  <p class="mt-0.5 text-[11px] text-taupe">Permanently removes a user account along with all their scrape runs, scraped leads, quotas, sessions, and logs from Supabase &amp; SQLite.</p>
+                </div>
+                <div class="flex items-center gap-2">
+                  <input id="sensitiveUserSearch" type="search" placeholder="Filter by email or name..." class="w-52 rounded-xl border border-hairline bg-white px-3 py-1.5 text-xs text-ink outline-none focus:border-ink" />
+                  <button id="refreshSensitiveUsersBtn" type="button" class="cursor-pointer rounded-xl border border-hairline bg-white px-3 py-1.5 text-xs font-semibold text-ink hover:border-ink/40">Refresh</button>
+                </div>
+              </div>
+              <div id="sensitiveUsersMsg" class="hidden rounded-xl border px-3.5 py-2 text-xs font-semibold"></div>
+              <div class="overflow-x-auto rounded-xl border border-hairline bg-white">
+                <table class="w-full text-left text-xs">
+                  <thead class="border-b border-hairline bg-cream/60 text-[10.5px] font-semibold uppercase tracking-wider text-taupe">
+                    <tr>
+                      <th class="px-4 py-2.5">User</th>
+                      <th class="px-4 py-2.5">Status</th>
+                      <th class="px-4 py-2.5">Credits Limit</th>
+                      <th class="px-4 py-2.5 text-right">Danger Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sensitiveUsersTable" class="divide-y divide-hairline"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUB-PAGE 5: SECURITY, 2FA & ENCRYPTED API KEYS -->
           <div data-sensitive-panel="secrets" class="hidden space-y-4 text-xs">
             <!-- 2-Step Verification Settings -->
             <div class="space-y-3.5 rounded-2xl border border-hairline bg-card p-5">

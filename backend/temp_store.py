@@ -2393,6 +2393,120 @@ def get_masked_secrets_status_sync() -> List[Dict[str, Any]]:
     return items
 
 
+def purge_user_data_sync(email: str, user_uid: str) -> Dict[str, int]:
+    """
+    Permanently deletes all scraping jobs/runs, scraped leads, job logs,
+    quotas, payments, and system logs associated with a user across both
+    Supabase and local SQLite.
+    """
+    clean_email = (email or "").strip().lower()
+    clean_uid = (user_uid or "").strip()
+    job_ids: List[str] = []
+    jobs_deleted = 0
+    leads_deleted = 0
+    logs_deleted = 0
+
+    client = _cloud_client()
+    if client:
+        try:
+            if clean_uid:
+                jresp = (
+                    client.table("app_jobs")
+                    .select("job_id")
+                    .eq("session_owner", clean_uid)
+                    .limit(2000)
+                    .execute()
+                )
+                for r in (jresp.data or []):
+                    jid = str(r.get("job_id") or "").strip()
+                    if jid and jid not in job_ids:
+                        job_ids.append(jid)
+            # Delete leads & job_logs for those jobs in Supabase
+            for jid in job_ids:
+                try:
+                    lresp = client.table("app_leads").delete().eq("job_id", jid).execute()
+                    leads_deleted += len(lresp.data or [])
+                except Exception:
+                    pass
+                try:
+                    jlresp = client.table("job_logs").delete().eq("job_id", jid).execute()
+                    logs_deleted += len(jlresp.data or [])
+                except Exception:
+                    pass
+            if clean_uid:
+                try:
+                    dresp = client.table("app_jobs").delete().eq("session_owner", clean_uid).execute()
+                    jobs_deleted += len(dresp.data or [])
+                except Exception:
+                    pass
+            # Delete system_logs referencing email or user_uid in Supabase
+            for needle in [clean_email, clean_uid]:
+                if not needle:
+                    continue
+                try:
+                    slresp = client.table("system_logs").delete().ilike("message", f"%{needle}%").execute()
+                    logs_deleted += len(slresp.data or [])
+                except Exception:
+                    pass
+                try:
+                    client.table("payments").delete().eq("user_id", needle).execute()
+                except Exception:
+                    pass
+        except Exception as exc:
+            _cloud_error("user data purge", exc)
+
+    # Local SQLite purge
+    init_db_sync()
+    with _sync_db_lock:
+        with get_sync_connection() as conn:
+            cur = conn.cursor()
+            rows = cur.execute(
+                "SELECT job_id FROM active_jobs WHERE session_owner IN (?, ?)",
+                (clean_uid, clean_email),
+            ).fetchall()
+            for r in rows:
+                jid = str(r["job_id"] if isinstance(r, dict) else r[0]).strip()
+                if jid and jid not in job_ids:
+                    job_ids.append(jid)
+
+            if job_ids:
+                placeholders = ",".join("?" for _ in job_ids)
+                cur_l = cur.execute(f"DELETE FROM temp_leads WHERE job_id IN ({placeholders})", job_ids)
+                leads_deleted = max(leads_deleted, cur_l.rowcount or 0)
+                cur_jl = cur.execute(f"DELETE FROM job_logs WHERE job_id IN ({placeholders})", job_ids)
+                logs_deleted += cur_jl.rowcount or 0
+                cur.execute(f"DELETE FROM job_proxy_stats WHERE job_id IN ({placeholders})", job_ids)
+
+            cur_j = cur.execute(
+                "DELETE FROM active_jobs WHERE session_owner IN (?, ?)",
+                (clean_uid, clean_email),
+            )
+            jobs_deleted = max(jobs_deleted, cur_j.rowcount or 0)
+            cur.execute(
+                "DELETE FROM owner_daily_quotas WHERE session_owner IN (?, ?)",
+                (clean_uid, clean_email),
+            )
+            if clean_email:
+                cur_sl1 = cur.execute(
+                    "DELETE FROM system_logs WHERE LOWER(message) LIKE ?",
+                    (f"%{clean_email}%",),
+                )
+                logs_deleted += cur_sl1.rowcount or 0
+            if clean_uid:
+                cur_sl2 = cur.execute(
+                    "DELETE FROM system_logs WHERE message LIKE ?",
+                    (f"%{clean_uid}%",),
+                )
+                logs_deleted += cur_sl2.rowcount or 0
+            conn.commit()
+
+    return {
+        "jobs_deleted": int(jobs_deleted),
+        "leads_deleted": int(leads_deleted),
+        "logs_deleted": int(logs_deleted),
+    }
+
+
 # Ensure tables and migrations exist on load
 try:
     init_db_sync()

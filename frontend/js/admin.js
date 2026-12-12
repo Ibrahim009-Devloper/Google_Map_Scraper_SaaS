@@ -1660,6 +1660,98 @@ async function handleTestNotification() {
   }
 }
 
+let sensitiveUsersCache = [];
+
+function renderSensitiveUsersTable() {
+  const tbody = document.getElementById("sensitiveUsersTable");
+  if (!tbody) return;
+  const q = (document.getElementById("sensitiveUserSearch")?.value || "").trim().toLowerCase();
+  const rows = sensitiveUsersCache.filter(u => {
+    if (!q) return true;
+    return String(u.email || "").toLowerCase().includes(q) || String(u.name || "").toLowerCase().includes(q);
+  });
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="4" class="px-4 py-6 text-center text-xs text-taupe">No matching users found.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows.map(u => {
+    const email = String(u.email || "");
+    const name = String(u.name || email.split("@")[0]);
+    const statusBadge = u.approved
+      ? `<span class="rounded-full bg-accent-green-bg px-2 py-0.5 text-[10px] font-semibold text-accent-green">Approved</span>`
+      : `<span class="rounded-full bg-accent-amber-bg px-2 py-0.5 text-[10px] font-semibold text-accent-amber">Pending</span>`;
+    return `
+      <tr class="hover:bg-cream/30">
+        <td class="px-4 py-3">
+          <div class="font-semibold text-ink">${esc(name)}</div>
+          <div class="font-mono text-[11px] text-muted">${esc(email)}</div>
+        </td>
+        <td class="px-4 py-3">${statusBadge}</td>
+        <td class="px-4 py-3 font-mono tabular text-ink">${Number(u.daily_limit || 0).toLocaleString()}</td>
+        <td class="px-4 py-3 text-right">
+          <button type="button" data-delete-user="${esc(email)}"
+                  class="cursor-pointer rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-semibold text-rose-700 transition hover:bg-rose-600 hover:text-white">
+            Delete user &amp; all data
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join("");
+
+  tbody.querySelectorAll("[data-delete-user]").forEach(btn => {
+    btn.addEventListener("click", () => handleDeleteSensitiveUser(btn.dataset.deleteUser, btn));
+  });
+}
+
+async function loadSensitiveUsers() {
+  const res = await fetch(apiUrl("/api/admin/sensitive/users"), { headers: sensitiveHeaders() });
+  if (!res.ok) return;
+  const data = await res.json().catch(() => ({}));
+  sensitiveUsersCache = Array.isArray(data.users) ? data.users : [];
+  renderSensitiveUsersTable();
+}
+
+async function handleDeleteSensitiveUser(email, btn) {
+  if (!email) return;
+  const confirmed = window.confirm(
+    `PERMANENT DELETE WARNING\n\nDelete "${email}" and ALL their scrape runs, scraped leads, quotas, sessions, and system logs?\n\nThis cannot be undone.`
+  );
+  if (!confirmed) return;
+
+  const msgEl = document.getElementById("sensitiveUsersMsg");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Deleting...";
+  }
+  try {
+    const res = await fetch(apiUrl(`/api/admin/sensitive/users/${encodeURIComponent(email)}`), {
+      method: "DELETE",
+      headers: sensitiveHeaders(),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "Could not delete user.");
+    const summary = `Deleted ${email} (runs: ${data.jobs_deleted || 0}, leads: ${data.leads_deleted || 0}, logs: ${data.logs_deleted || 0}).`;
+    if (msgEl) {
+      msgEl.className = "rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-700";
+      msgEl.textContent = summary;
+      msgEl.classList.remove("hidden");
+    }
+    pushToast(summary, "success");
+    await Promise.allSettled([loadSensitiveUsers(), loadUsers(), loadJobs(), loadSystemLogs(), loadOverview()]);
+  } catch (err) {
+    if (msgEl) {
+      msgEl.className = "rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700";
+      msgEl.textContent = err.message || "Delete failed.";
+      msgEl.classList.remove("hidden");
+    }
+    pushToast(err.message || "Delete failed.", "error");
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Delete user & all data";
+    }
+  }
+}
+
 async function loadSensitiveSettings() {
   const res = await fetch(apiUrl("/api/admin/sensitive/settings"), { headers: sensitiveHeaders() });
   if (res.status === 403) {
@@ -1672,6 +1764,7 @@ async function loadSensitiveSettings() {
   const data = await res.json();
   writeToolSettingsForm(data.settings || {});
   renderSensitiveSecrets(data.secrets || []);
+  await loadSensitiveUsers();
 }
 
 async function loadSensitiveVaultStatus() {
@@ -1944,6 +2037,10 @@ function wireSensitiveVault() {
   if (admin2faCancel) admin2faCancel.addEventListener("click", resetAdmin2faUI);
   const sens2faCancel = document.getElementById("sensitive2faCancelBtn");
   if (sens2faCancel) sens2faCancel.addEventListener("click", resetSensitive2faUI);
+  const sensUserSearch = document.getElementById("sensitiveUserSearch");
+  if (sensUserSearch) sensUserSearch.addEventListener("input", renderSensitiveUsersTable);
+  const refreshSensUsers = document.getElementById("refreshSensitiveUsersBtn");
+  if (refreshSensUsers) refreshSensUsers.addEventListener("click", () => loadSensitiveUsers().catch(() => {}));
   setSensitiveTab("system");
 }
 

@@ -309,3 +309,30 @@ def test_2fa_otp_purpose_isolation_and_stripe_hmac_webhook(client: TestClient):
     assert good_wh.json() == {"received": True}
 
 
+def test_sensitive_delete_user_wipes_user_jobs_and_logs(client: TestClient):
+    from backend import user_store
+
+    test_email = "delete_me_vault_test@example.com"
+    test_uid = security.generate_user_uid(test_email)
+    user_store.create_user("Delete Me", test_email, "StrongPass#999")
+    temp_store.log_event_sync("INFO", "auth", f"Synthetic event for {test_email}")
+
+    # Blocked without sensitive vault token
+    assert client.delete(f"/api/admin/sensitive/users/{test_email}").status_code == 403
+
+    setup = client.post("/api/admin/sensitive/setup", json={"password": "Vault#DelUser99"})
+    sv_token = setup.json()["sensitive_token"]
+    headers = {"X-Sensitive-Token": sv_token}
+
+    # Primary admin cannot be deleted
+    from config import PRIMARY_ADMIN_EMAIL
+    assert client.delete(f"/api/admin/sensitive/users/{PRIMARY_ADMIN_EMAIL}", headers=headers).status_code == 400
+
+    # Delete test user + all data
+    resp = client.delete(f"/api/admin/sensitive/users/{test_email}", headers=headers)
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "deleted"
+    assert user_store.get_user(test_email) is None
+
+
+

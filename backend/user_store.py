@@ -770,4 +770,38 @@ def set_admin_password_hash_once(password_hash: str) -> bool:
         return cursor.rowcount > 0
 
 
+def delete_user(email: str) -> Dict[str, Any]:
+    """
+    Permanently deletes a user account and revokes all active sessions
+    from BOTH Supabase (app_users) and local SQLite (app_users + sessions).
+    """
+    clean_email = (email or "").strip().lower()
+    if not clean_email:
+        return {"deleted": False, "sessions_revoked": 0}
+
+    init_db()
+    cloud_deleted = False
+    if cloud_available():
+        try:
+            client = _get_cloud_client()
+            resp = client.table("app_users").delete().eq("email", clean_email).execute()
+            cloud_deleted = bool(resp.data)
+        except Exception as exc:
+            print(f"[UserStore] Supabase user delete failed for {clean_email}: {exc}", flush=True)
+
+    with _db_lock, _conn() as c:
+        cur_u = c.execute("DELETE FROM app_users WHERE email = ?", (clean_email,))
+        cur_s = c.execute("DELETE FROM sessions WHERE subject = ?", (clean_email,))
+        c.commit()
+        local_deleted = cur_u.rowcount > 0
+        sessions_revoked = cur_s.rowcount
+
+    return {
+        "deleted": bool(cloud_deleted or local_deleted),
+        "cloud_deleted": cloud_deleted,
+        "local_deleted": local_deleted,
+        "sessions_revoked": int(sessions_revoked or 0),
+    }
+
+
 init_db()
