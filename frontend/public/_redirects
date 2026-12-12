@@ -1,3 +1,8 @@
-/admin /admin.html 200
-/about /about.html 200
-/* /index.html 200
+/login /index.html 200
+/signup /index.html 200
+/create-account /index.html 200
+/dashboard /index.html 200
+/pricing /index.html 200
+/contact /index.html 200
+/seo-audit /index.html 200
+/seo-report /index.html 200
