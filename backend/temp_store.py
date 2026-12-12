@@ -2073,7 +2073,7 @@ DEFAULT_SITE_CONTENT: Dict[str, Any] = {
     "onetime_cta": "Buy once — $300",
 
     # ---- Contact page -------------------------------------------------------
-    "contact_email": "support@leadpulse.app",
+    "contact_email": "",
     "contact_info_email": "info@empwr3d.io",
     "contact_hero_title": "Built for agencies that pitch with real proof.",
     "contact_hero_body": "LeadPulse helps web agencies, local SEO specialists, and B2B consultants discover qualified local businesses directly from live Google Maps signals, enrich public contact details, and generate client-ready white-label SEO audit reports in minutes.",

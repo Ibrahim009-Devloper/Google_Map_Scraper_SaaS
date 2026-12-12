@@ -526,12 +526,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, siteConten
           <div className="max-w-[1160px] w-full mx-auto px-6 sm:px-10 pb-8 flex flex-wrap items-center justify-between gap-4">
             <span className="font-sans text-body-sm text-[#433B2F] font-medium">{t('footer_copyright', '© 2026 LeadPulse')}</span>
             <nav aria-label="Footer" className="flex flex-wrap items-center gap-6">
-              <a
-                href="mailto:support@leadpulse.app"
-                className="font-sans text-body-sm text-[#433B2F] font-medium hover:text-[#241F18] transition-colors"
-              >
-                {t('contact_email', 'support@leadpulse.app')}
-              </a>
+              {typeof siteContent.contact_email === 'string' && siteContent.contact_email.trim() && (
+                <a
+                  href={`mailto:${siteContent.contact_email.trim()}`}
+                  className="font-sans text-body-sm text-[#433B2F] font-medium hover:text-[#241F18] transition-colors"
+                >
+                  {siteContent.contact_email.trim()}
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => onNavigate('contact')}
