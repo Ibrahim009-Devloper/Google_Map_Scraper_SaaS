@@ -475,16 +475,31 @@ def get_owner_total_usage_sync(identifier: str) -> Dict[str, int]:
         cursor = conn.cursor()
         cursor.execute(
             """
-            SELECT COALESCE(SUM(leads_scraped), 0), COUNT(*)
-            FROM scrape_jobs
+            SELECT COALESCE(SUM(leads_count), 0) AS leads,
+                   COALESCE(SUM(jobs_count), 0) AS jobs
+            FROM owner_daily_quotas
+            WHERE session_owner = ?
+            """,
+            (identifier,),
+        )
+        qrow = cursor.fetchone()
+        cursor.execute(
+            """
+            SELECT COALESCE(SUM(leads_count), 0) AS leads,
+                   COUNT(*) AS jobs
+            FROM active_jobs
             WHERE session_owner = ?
             """,
             (identifier,),
         )
         row = cursor.fetchone()
+        q_leads = int(qrow["leads"] or 0) if qrow else 0
+        q_jobs = int(qrow["jobs"] or 0) if qrow else 0
+        j_leads = int(row["leads"] or 0) if row else 0
+        j_jobs = int(row["jobs"] or 0) if row else 0
         return {
-            "total_leads_scraped": int(row[0]) if row and row[0] else 0,
-            "jobs_count": int(row[1]) if row and row[1] else 0,
+            "total_leads_scraped": max(q_leads, j_leads),
+            "jobs_count": max(q_jobs, j_jobs),
         }
 
 
