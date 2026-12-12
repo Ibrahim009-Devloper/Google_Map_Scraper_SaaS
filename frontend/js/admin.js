@@ -422,7 +422,45 @@ async function adminFetch(path, options = {}) {
   return res;
 }
 
+let admin2faChallengeId = null;
+
+function resetAdmin2faUI() {
+  admin2faChallengeId = null;
+  const userField = document.getElementById("adminUserField");
+  const passField = document.getElementById("adminPassField");
+  const wrap = document.getElementById("admin2faWrap");
+  const codeEl = document.getElementById("admin2faCode");
+  if (userField) userField.classList.remove("hidden");
+  if (passField) passField.classList.remove("hidden");
+  if (wrap) wrap.classList.add("hidden");
+  if (codeEl) codeEl.value = "";
+  if (els.loginLabel) els.loginLabel.textContent = needsAdminSetup ? "Set Admin Password" : "Sign In";
+}
+
 async function adminLogin() {
+  if (admin2faChallengeId) {
+    const codeEl = document.getElementById("admin2faCode");
+    const code = (codeEl?.value || "").trim();
+    if (!/^\d{6}$/.test(code)) throw new Error("Enter the 6-digit verification code from your email.");
+    const res = await fetch(apiUrl("/api/admin/login/verify-2fa"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challenge_id: admin2faChallengeId, code }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "Verification failed");
+    resetAdmin2faUI();
+    adminToken = data.access_token;
+    localStorage.setItem("adminToken", adminToken);
+    els.pass.value = "";
+    els.status.textContent = "Logged in";
+    els.loginCard.classList.add("hidden");
+    els.dashboard.classList.remove("hidden");
+    if (els.logoutBtn) els.logoutBtn.classList.remove("hidden");
+    await loadAll();
+    return;
+  }
+
   const endpoint = needsAdminSetup ? "/api/admin/bootstrap" : "/api/admin/login";
   const payload = needsAdminSetup
     ? { password: els.pass.value }
@@ -435,6 +473,23 @@ async function adminLogin() {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || (needsAdminSetup ? "Setup failed" : "Login failed"));
+
+  if (data.status === "2fa_required" && data.challenge_id) {
+    admin2faChallengeId = data.challenge_id;
+    const userField = document.getElementById("adminUserField");
+    const passField = document.getElementById("adminPassField");
+    const wrap = document.getElementById("admin2faWrap");
+    const hint = document.getElementById("admin2faHint");
+    const codeEl = document.getElementById("admin2faCode");
+    if (userField) userField.classList.add("hidden");
+    if (passField) passField.classList.add("hidden");
+    if (wrap) wrap.classList.remove("hidden");
+    if (hint) hint.textContent = `We sent a 6-digit verification code to ${data.masked_email || "your email"}.`;
+    if (els.loginLabel) els.loginLabel.textContent = "Verify Code";
+    if (codeEl) codeEl.focus();
+    return;
+  }
+
   needsAdminSetup = false;
   adminToken = data.access_token;
   localStorage.setItem("adminToken", adminToken);
@@ -1498,6 +1553,8 @@ function renderSensitiveSecrets(secretsList) {
   const host = document.getElementById("sensitiveSecretsList");
   const tgBadge = document.getElementById("tgTokenStatusBadge");
   const resendBadge = document.getElementById("resendKeyStatusBadge");
+  const stripeSecretBadge = document.getElementById("stripeSecretBadge");
+  const stripeWebhookBadge = document.getElementById("stripeWebhookBadge");
 
   const applyBadge = (el, item) => {
     if (!el || !item) return;
@@ -1512,10 +1569,13 @@ function renderSensitiveSecrets(secretsList) {
 
   if (!host) return;
   host.innerHTML = "";
+  const dedicatedKeys = new Set(["TELEGRAM_BOT_TOKEN", "RESEND_API_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"]);
   (secretsList || []).forEach(item => {
     if (item.key === "TELEGRAM_BOT_TOKEN") applyBadge(tgBadge, item);
     if (item.key === "RESEND_API_KEY") applyBadge(resendBadge, item);
-    if (item.key === "TELEGRAM_BOT_TOKEN" || item.key === "RESEND_API_KEY") return;
+    if (item.key === "STRIPE_SECRET_KEY") applyBadge(stripeSecretBadge, item);
+    if (item.key === "STRIPE_WEBHOOK_SECRET") applyBadge(stripeWebhookBadge, item);
+    if (dedicatedKeys.has(item.key)) return;
 
     const card = document.createElement("div");
     card.className = "rounded-xl border border-hairline bg-white p-3.5 space-y-2";
@@ -1626,18 +1686,61 @@ async function loadSensitiveVaultStatus() {
   }
 }
 
+let sensitive2faChallengeId = null;
+
+function resetSensitive2faUI() {
+  sensitive2faChallengeId = null;
+  const pwWrap = document.getElementById("sensitivePwWrap");
+  const tfaWrap = document.getElementById("sensitive2faWrap");
+  const codeEl = document.getElementById("sensitive2faCode");
+  const btn = document.getElementById("sensitiveUnlockBtn");
+  if (pwWrap) pwWrap.classList.remove("hidden");
+  if (tfaWrap) tfaWrap.classList.add("hidden");
+  if (codeEl) codeEl.value = "";
+  if (btn) btn.textContent = sensitiveVaultConfigured ? "Unlock Vault" : "Create Password & Unlock";
+}
+
 async function handleSensitiveUnlockSubmit(event) {
   event.preventDefault();
   const pwInput = document.getElementById("sensitivePasswordInput");
   const confirmInput = document.getElementById("sensitivePasswordConfirm");
   const msgEl = document.getElementById("sensitiveLockMsg");
-  const pw = (pwInput?.value || "").trim();
   const showLockErr = (text) => {
     if (!msgEl) return;
     msgEl.textContent = text;
     msgEl.className = "rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700";
     msgEl.classList.remove("hidden");
   };
+
+  // Step 2: verify 6-digit email OTP
+  if (sensitive2faChallengeId) {
+    const codeEl = document.getElementById("sensitive2faCode");
+    const code = (codeEl?.value || "").trim();
+    if (!/^\d{6}$/.test(code)) {
+      showLockErr("Please enter the 6-digit verification code.");
+      return;
+    }
+    try {
+      const res = await fetch(apiUrl("/api/admin/sensitive/verify-2fa"), {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ challenge_id: sensitive2faChallengeId, code }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Verification failed.");
+      resetSensitive2faUI();
+      sensitiveToken = data.sensitive_token || null;
+      if (sensitiveToken) sessionStorage.setItem("adminSensitiveToken", sensitiveToken);
+      showSensitiveWorkspace();
+      await loadSensitiveSettings();
+      pushToast("Sensitive Vault unlocked (2FA verified).", "success");
+    } catch (err) {
+      showLockErr(err.message || "2FA verification failed.");
+    }
+    return;
+  }
+
+  const pw = (pwInput?.value || "").trim();
   if (!pw) {
     showLockErr("Please enter the sensitive vault password.");
     return;
@@ -1662,10 +1765,27 @@ async function handleSensitiveUnlockSubmit(event) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || "Could not unlock vault.");
-    sensitiveToken = data.sensitive_token || null;
-    if (sensitiveToken) sessionStorage.setItem("adminSensitiveToken", sensitiveToken);
     if (pwInput) pwInput.value = "";
     if (confirmInput) confirmInput.value = "";
+
+    if (data.status === "2fa_required" && data.challenge_id) {
+      sensitive2faChallengeId = data.challenge_id;
+      const pwWrap = document.getElementById("sensitivePwWrap");
+      const tfaWrap = document.getElementById("sensitive2faWrap");
+      const hint = document.getElementById("sensitive2faHint");
+      const codeEl = document.getElementById("sensitive2faCode");
+      const btn = document.getElementById("sensitiveUnlockBtn");
+      if (pwWrap) pwWrap.classList.add("hidden");
+      if (tfaWrap) tfaWrap.classList.remove("hidden");
+      if (hint) hint.textContent = `We sent a 6-digit verification code to ${data.masked_email || "your email"}.`;
+      if (btn) btn.textContent = "Verify Code & Unlock";
+      if (msgEl) msgEl.classList.add("hidden");
+      if (codeEl) codeEl.focus();
+      return;
+    }
+
+    sensitiveToken = data.sensitive_token || null;
+    if (sensitiveToken) sessionStorage.setItem("adminSensitiveToken", sensitiveToken);
     showSensitiveWorkspace();
     await loadSensitiveSettings();
     pushToast("Sensitive Vault unlocked.", "success");
@@ -1797,6 +1917,31 @@ function wireSensitiveVault() {
   });
   const testNotifBtn = document.getElementById("testNotificationBtn");
   if (testNotifBtn) testNotifBtn.addEventListener("click", handleTestNotification);
+  const testWelcomeBtn = document.getElementById("testWelcomeEmailBtn");
+  if (testWelcomeBtn) {
+    testWelcomeBtn.addEventListener("click", async () => {
+      testWelcomeBtn.disabled = true;
+      pushToast("Sending sample Welcome Email...", "info");
+      try {
+        const res = await fetch(apiUrl("/api/admin/sensitive/test-welcome-email"), {
+          method: "POST",
+          headers: sensitiveHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({}),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) throw new Error(data.detail || data?.result?.error || "Could not send welcome email.");
+        pushToast(`Sample Welcome Email sent to ${data.to}`, "success");
+      } catch (err) {
+        pushToast(err.message || "Welcome email failed.", "error");
+      } finally {
+        testWelcomeBtn.disabled = false;
+      }
+    });
+  }
+  const admin2faCancel = document.getElementById("admin2faCancelBtn");
+  if (admin2faCancel) admin2faCancel.addEventListener("click", resetAdmin2faUI);
+  const sens2faCancel = document.getElementById("sensitive2faCancelBtn");
+  if (sens2faCancel) sens2faCancel.addEventListener("click", resetSensitive2faUI);
   setSensitiveTab("system");
 }
 

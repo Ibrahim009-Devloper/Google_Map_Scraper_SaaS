@@ -720,3 +720,91 @@ def require_sensitive_admin(
             detail="Sensitive vault is locked. Enter your sensitive password to access these controls.",
         )
     return user
+
+
+# ---------------------------------------------------------------------------
+# 2-Step Verification (Email OTP via Resend) for Admin Login & Sensitive Vault
+# ---------------------------------------------------------------------------
+
+_OTP_TTL_SECONDS = 5 * 60  # 5 minutes
+_OTP_MAX_ATTEMPTS = 5
+_otp_challenges: Dict[str, Dict[str, Any]] = {}
+_otp_lock = threading.Lock()
+
+
+def is_2fa_bypassed_by_env() -> bool:
+    """Emergency server-side escape hatch (set ADMIN_2FA_DISABLE=1 in VM .env if locked out)."""
+    return (os.getenv("ADMIN_2FA_DISABLE") or "").strip() == "1"
+
+
+def mask_email_for_display(email: str) -> str:
+    clean = (email or "").strip()
+    if "@" not in clean:
+        return "***"
+    local, domain = clean.split("@", 1)
+    if len(local) <= 2:
+        return f"{local[0]}***@{domain}"
+    return f"{local[:2]}***@{domain}"
+
+
+def _hash_otp(challenge_id: str, code: str) -> str:
+    return hashlib.sha256(f"{challenge_id}:{code}".encode("utf-8")).hexdigest()
+
+
+def create_otp_challenge(purpose: str, target_email: str) -> Tuple[str, str, int]:
+    """
+    Creates a single-use, 5-minute, purpose-bound 6-digit OTP challenge.
+    Stores ONLY the SHA-256 hash of the code in memory.
+    """
+    challenge_id = f"otp_{secrets.token_urlsafe(24)}"
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    now = time.time()
+    with _otp_lock:
+        # Prune expired challenges
+        expired = [k for k, v in _otp_challenges.items() if v["expires_at"] <= now]
+        for k in expired:
+            _otp_challenges.pop(k, None)
+        _otp_challenges[challenge_id] = {
+            "purpose": purpose,
+            "target_email": target_email,
+            "code_hash": _hash_otp(challenge_id, code),
+            "expires_at": now + _OTP_TTL_SECONDS,
+            "attempts": 0,
+        }
+    return challenge_id, code, _OTP_TTL_SECONDS
+
+
+def verify_otp_challenge(challenge_id: str, code: str, expected_purpose: str) -> Tuple[bool, str]:
+    """
+    Verifies a 6-digit OTP challenge with constant-time hash comparison,
+    purpose isolation, attempt capping, and immediate consumption on success.
+    """
+    cid = (challenge_id or "").strip()
+    clean_code = re.sub(r"\s+", "", str(code or ""))
+    if not cid or not re.match(r"^\d{6}$", clean_code):
+        return False, "Please enter a valid 6-digit verification code."
+
+    now = time.time()
+    with _otp_lock:
+        entry = _otp_challenges.get(cid)
+        if not entry:
+            return False, "Verification code expired or invalid. Please request a new code."
+        if entry["expires_at"] <= now:
+            _otp_challenges.pop(cid, None)
+            return False, "Verification code has expired. Please sign in again."
+        if entry["purpose"] != expected_purpose:
+            return False, "Verification code does not match this action."
+
+        entry["attempts"] += 1
+        expected_hash = entry["code_hash"]
+        actual_hash = _hash_otp(cid, clean_code)
+        if hmac.compare_digest(expected_hash, actual_hash):
+            _otp_challenges.pop(cid, None)  # Single-use: consume immediately
+            return True, "Verified"
+
+        if entry["attempts"] >= _OTP_MAX_ATTEMPTS:
+            _otp_challenges.pop(cid, None)  # Burn challenge after 5 wrong guesses
+            return False, "Too many incorrect codes. Please start again to request a new code."
+
+        left = _OTP_MAX_ATTEMPTS - entry["attempts"]
+        return False, f"Incorrect verification code. {left} attempt(s) remaining."

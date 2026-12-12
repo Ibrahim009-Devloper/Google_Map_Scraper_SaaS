@@ -122,7 +122,7 @@
           <input id="adminUser" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="admin@example.com" required
                  class="w-full rounded-xl border border-hairline bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-taupe/70 transition outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
         </div>
-        <div>
+        <div id="adminPassField">
           <label id="adminPassLabel" for="adminPass" class="mb-1.5 block text-xs font-semibold text-ink">Password</label>
           <div class="relative">
             <input id="adminPass" type="password" autocomplete="current-password" placeholder="Admin password" required
@@ -132,6 +132,12 @@
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
           </div>
+        </div>
+        <div id="admin2faWrap" class="hidden space-y-2 rounded-xl border border-hairline bg-cream/60 p-3.5">
+          <p id="admin2faHint" class="text-xs font-medium text-ink">Enter the 6-digit verification code sent to your email.</p>
+          <input id="admin2faCode" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000"
+                 class="w-full rounded-xl border border-hairline bg-white px-3.5 py-2.5 text-center font-mono text-lg tracking-[0.35em] text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
+          <button id="admin2faCancelBtn" type="button" class="text-[11px] font-semibold text-muted hover:text-ink underline cursor-pointer">Use a different login</button>
         </div>
         <button id="adminLoginBtn" type="submit" class="mt-2 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-charcoal-cta py-3 text-sm font-semibold text-cream-light transition hover:bg-olive-btn focus-visible:ring-4 focus-visible:ring-ink/20 disabled:cursor-not-allowed disabled:opacity-60">
           <svg id="adminLoginSpinner" class="hidden spinner" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.56"/></svg>
@@ -1249,7 +1255,7 @@
             Protected by a separate security password. Unlock to manage live quotas, feature switches, maintenance mode, and API keys.
           </p>
           <form id="sensitiveUnlockForm" class="mt-5 space-y-3 text-left" novalidate>
-            <div>
+            <div id="sensitivePwWrap">
               <label for="sensitivePasswordInput" class="mb-1 block text-xs font-semibold text-ink">Sensitive password</label>
               <input id="sensitivePasswordInput" type="password" autocomplete="off" placeholder="Enter separate vault password" required
                      class="w-full rounded-xl border border-hairline bg-white px-3.5 py-2.5 text-sm text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
@@ -1258,6 +1264,12 @@
               <label for="sensitivePasswordConfirm" class="mb-1 block text-xs font-semibold text-ink">Confirm sensitive password</label>
               <input id="sensitivePasswordConfirm" type="password" autocomplete="off" placeholder="Re-enter vault password"
                      class="w-full rounded-xl border border-hairline bg-white px-3.5 py-2.5 text-sm text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
+            </div>
+            <div id="sensitive2faWrap" class="hidden space-y-2 rounded-xl border border-hairline bg-cream/60 p-3.5">
+              <p id="sensitive2faHint" class="text-xs font-medium text-ink">Enter the 6-digit verification code sent to your email.</p>
+              <input id="sensitive2faCode" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000"
+                     class="w-full rounded-xl border border-hairline bg-white px-3.5 py-2.5 text-center font-mono text-lg tracking-[0.35em] text-ink outline-none focus:border-ink focus:ring-4 focus:ring-ink/10" />
+              <button id="sensitive2faCancelBtn" type="button" class="text-[11px] font-semibold text-muted hover:text-ink underline cursor-pointer">Back to password</button>
             </div>
             <button id="sensitiveUnlockBtn" type="submit" class="w-full cursor-pointer rounded-xl bg-charcoal-cta py-2.5 text-xs font-semibold text-cream-light transition hover:bg-olive-btn">
               Unlock Vault
@@ -1287,8 +1299,9 @@
           <!-- Sub-page Navigation inside Sensitive Vault -->
           <div class="flex flex-wrap items-center gap-2 rounded-2xl border border-hairline bg-card p-2">
             <button type="button" data-sensitive-tab="system" class="content-tab is-active">System &amp; Quotas</button>
-            <button type="button" data-sensitive-tab="notifications" class="content-tab">Notifications (Telegram &amp; Resend)</button>
-            <button type="button" data-sensitive-tab="secrets" class="content-tab">Encrypted API Keys &amp; Password</button>
+            <button type="button" data-sensitive-tab="notifications" class="content-tab">Notifications &amp; Welcome Email</button>
+            <button type="button" data-sensitive-tab="stripe" class="content-tab">Payments (Stripe)</button>
+            <button type="button" data-sensitive-tab="secrets" class="content-tab">Security, 2FA &amp; API Keys</button>
           </div>
 
           <!-- SUB-PAGE 1: SYSTEM & QUOTAS -->
@@ -1411,16 +1424,125 @@
                   </div>
                   <div>
                     <label class="mb-1 block font-semibold text-muted">Notification Recipient Emails <span class="font-normal text-taupe">(one per line — multiple supported)</span></label>
-                    <textarea data-tool-key="notification_to_emails" rows="3" placeholder="you@gmail.com&#10;team@yourdomain.com"
+                    <textarea data-tool-key="notification_to_emails" rows="2" placeholder="you@gmail.com&#10;team@yourdomain.com"
                               class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea>
+                  </div>
+                  <div class="border-t border-hairline pt-3 space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <label class="inline-flex cursor-pointer items-center gap-2 font-semibold text-ink">
+                        <input data-tool-key="send_welcome_email" data-tool-bool="1" type="checkbox" class="h-4 w-4 accent-ink" checked />
+                        Auto-send Welcome Email on new signup
+                      </label>
+                      <button id="testWelcomeEmailBtn" type="button" class="cursor-pointer rounded-lg border border-hairline bg-cream px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-ink/40">
+                        Test Welcome Email
+                      </button>
+                    </div>
+                    <div>
+                      <label class="mb-1 block font-semibold text-muted">Upgrade &amp; Reply-To Email <span class="font-normal text-taupe">(shown inside Welcome Email for plan upgrades)</span></label>
+                      <input data-tool-key="welcome_reply_to_email" type="email" placeholder="your-upgrade-email@gmail.com"
+                             class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" />
+                    </div>
                   </div>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- SUB-PAGE 3: ENCRYPTED API KEYS & VAULT PASSWORD -->
+          <!-- SUB-PAGE 3: PAYMENTS (STRIPE) -->
+          <div data-sensitive-panel="stripe" class="hidden space-y-4 text-xs">
+            <div class="rounded-2xl border border-hairline bg-card p-5 space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 class="text-sm font-semibold text-ink">Stripe Payment Integration (Encrypted)</h3>
+                  <p class="mt-0.5 text-[11px] text-taupe">Keep in Test mode while configuring. Secret Key &amp; Webhook Secret are AES-encrypted at rest in the database.</p>
+                </div>
+                <div class="flex items-center gap-3">
+                  <label class="inline-flex cursor-pointer items-center gap-2 font-semibold text-ink">
+                    <input data-tool-key="stripe_enabled" data-tool-bool="1" type="checkbox" class="h-4 w-4 accent-ink" />
+                    Enable Stripe Checkout
+                  </label>
+                  <select data-tool-key="stripe_mode" class="rounded-xl border border-hairline bg-white px-3 py-1.5 text-xs font-semibold text-ink outline-none focus:border-ink">
+                    <option value="test">Test Mode</option>
+                    <option value="live">Live Mode</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
+                <div class="space-y-3 rounded-xl border border-hairline bg-white p-4">
+                  <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Stripe API Credentials</p>
+                  <div>
+                    <label class="mb-1 block font-semibold text-muted">Publishable Key <span class="font-normal text-taupe">(pk_test_... or pk_live_...)</span></label>
+                    <input data-tool-key="stripe_publishable_key" type="text" placeholder="pk_test_..."
+                           class="w-full rounded-xl border border-hairline px-3 py-2 font-mono text-xs text-ink outline-none focus:border-ink" />
+                  </div>
+                  <div>
+                    <div class="mb-1 flex items-center justify-between gap-2">
+                      <label class="font-semibold text-muted">Secret Key <span class="font-normal text-taupe">(sk_test_... / sk_live_...)</span></label>
+                      <span id="stripeSecretBadge" class="rounded-full bg-cream px-2 py-0.5 text-[10px] font-semibold text-taupe">Not set</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <input type="password" data-secret-input="STRIPE_SECRET_KEY" placeholder="Paste sk_test_... or sk_live_..." autocomplete="new-password"
+                             class="min-w-0 flex-1 rounded-xl border border-hairline px-3 py-2 font-mono text-xs text-ink outline-none focus:border-ink" />
+                      <label class="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted whitespace-nowrap">
+                        <input type="checkbox" data-secret-clear="STRIPE_SECRET_KEY" class="h-3.5 w-3.5 accent-rose-600" /> Clear
+                      </label>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="mb-1 flex items-center justify-between gap-2">
+                      <label class="font-semibold text-muted">Webhook Signing Secret <span class="font-normal text-taupe">(whsec_...)</span></label>
+                      <span id="stripeWebhookBadge" class="rounded-full bg-cream px-2 py-0.5 text-[10px] font-semibold text-taupe">Not set</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <input type="password" data-secret-input="STRIPE_WEBHOOK_SECRET" placeholder="Paste whsec_..." autocomplete="new-password"
+                             class="min-w-0 flex-1 rounded-xl border border-hairline px-3 py-2 font-mono text-xs text-ink outline-none focus:border-ink" />
+                      <label class="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted whitespace-nowrap">
+                        <input type="checkbox" data-secret-clear="STRIPE_WEBHOOK_SECRET" class="h-3.5 w-3.5 accent-rose-600" /> Clear
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="space-y-3 rounded-xl border border-hairline bg-white p-4">
+                  <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Stripe Price IDs &amp; Webhook URL</p>
+                  <div><label class="mb-1 block font-semibold text-muted">Starter ($19/mo) Price ID</label><input data-tool-key="stripe_price_starter" type="text" placeholder="price_..." class="w-full rounded-xl border border-hairline px-3 py-2 font-mono text-xs text-ink outline-none focus:border-ink" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Pro ($39/mo) Price ID</label><input data-tool-key="stripe_price_pro" type="text" placeholder="price_..." class="w-full rounded-xl border border-hairline px-3 py-2 font-mono text-xs text-ink outline-none focus:border-ink" /></div>
+                  <div><label class="mb-1 block font-semibold text-muted">Premium ($79/mo) Price ID</label><input data-tool-key="stripe_price_premium" type="text" placeholder="price_..." class="w-full rounded-xl border border-hairline px-3 py-2 font-mono text-xs text-ink outline-none focus:border-ink" /></div>
+                  <div class="rounded-xl border border-hairline bg-cream/60 p-3">
+                    <p class="text-[10.5px] font-semibold uppercase tracking-wider text-taupe">Webhook Endpoint URL (Add in Stripe Dashboard)</p>
+                    <code class="mt-1 block break-all font-mono text-[11px] font-semibold text-ink">https://leadpulse-api.devs.li/api/payments/stripe/webhook</code>
+                    <p class="mt-1 text-[10.5px] text-taupe">Listen to event: <code>checkout.session.completed</code></p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUB-PAGE 4: SECURITY, 2FA & ENCRYPTED API KEYS -->
           <div data-sensitive-panel="secrets" class="hidden space-y-4 text-xs">
+            <!-- 2-Step Verification Settings -->
+            <div class="space-y-3.5 rounded-2xl border border-hairline bg-card p-5">
+              <div>
+                <h3 class="text-sm font-semibold text-ink">2-Step Verification (Email OTP via Resend)</h3>
+                <p class="mt-0.5 text-[11px] text-taupe">Requires a one-time 6-digit code sent to your verified email whenever signing into Admin or unlocking the Sensitive Vault.</p>
+              </div>
+              <div class="grid grid-cols-1 gap-3 rounded-xl border border-hairline bg-white p-4 sm:grid-cols-3">
+                <label class="inline-flex cursor-pointer items-center gap-2 font-semibold text-ink">
+                  <input data-tool-key="admin_2fa_enabled" data-tool-bool="1" type="checkbox" class="h-4 w-4 accent-ink" checked />
+                  Require 2FA for Admin Login
+                </label>
+                <label class="inline-flex cursor-pointer items-center gap-2 font-semibold text-ink">
+                  <input data-tool-key="sensitive_2fa_enabled" data-tool-bool="1" type="checkbox" class="h-4 w-4 accent-ink" checked />
+                  Require 2FA for Sensitive Vault
+                </label>
+                <div>
+                  <label class="mb-1 block font-semibold text-muted">2FA Verification Email</label>
+                  <input data-tool-key="admin_2fa_email" type="email" placeholder="ibrahimshakeshuvo100@gmail.com"
+                         class="w-full rounded-xl border border-hairline px-3 py-1.5 text-xs text-ink outline-none focus:border-ink" />
+                </div>
+              </div>
+            </div>
             <!-- API Keys & Secrets Manager -->
             <div class="space-y-3.5 rounded-2xl border border-hairline bg-card p-5">
               <div class="flex flex-wrap items-center justify-between gap-2">

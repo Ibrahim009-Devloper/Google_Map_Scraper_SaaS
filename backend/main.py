@@ -318,8 +318,59 @@ async def admin_login(payload: dict, request: Request):
         raise HTTPException(status_code=401, detail="Invalid admin credentials")
 
     security.clear_admin_login_failures(client_ip)
+
+    # 2-Step Verification via Resend Email OTP (when enabled & configured)
+    tool_cfg = temp_store.get_tool_settings_sync()
+    resend_key = (os.getenv("RESEND_API_KEY") or "").strip()
+    tfa_email = str(tool_cfg.get("admin_2fa_email") or "").strip()
+    if (
+        tool_cfg.get("admin_2fa_enabled", True)
+        and resend_key
+        and tfa_email
+        and not security.is_2fa_bypassed_by_env()
+    ):
+        from backend import notifier
+        challenge_id, code, ttl = security.create_otp_challenge("admin_login", tfa_email)
+        sent = await notifier.send_2fa_otp_email(
+            to_email=tfa_email,
+            code=code,
+            purpose_label="Admin Console Sign-In",
+            ip=client_ip,
+        )
+        if not sent.get("ok"):
+            temp_store.log_event_sync("ERROR", "security", f"Admin 2FA email failed to send: {sent.get('error')}")
+            raise HTTPException(
+                status_code=503,
+                detail=f"Could not deliver 2-step verification email ({sent.get('error')}). Check Resend settings.",
+            )
+        temp_store.log_event_sync("INFO", "security", f"Admin 2FA OTP sent to {security.mask_email_for_display(tfa_email)} for {client_ip}.")
+        return {
+            "status": "2fa_required",
+            "challenge_id": challenge_id,
+            "masked_email": security.mask_email_for_display(tfa_email),
+            "expires_in": ttl,
+        }
+
     token = security.issue_admin_token()
     temp_store.log_event_sync("SUCCESS", "auth", f"Admin login successful from {client_ip}.", metadata={"client": client_ip})
+    return {"access_token": token, "token_type": "bearer", "expires_in_days": 7}
+
+
+@app.post("/api/admin/login/verify-2fa", tags=["Admin"])
+async def verify_admin_login_2fa(payload: dict, request: Request):
+    """Step 2 of Admin Login: verifies the 6-digit email OTP and issues the admin Bearer token."""
+    client_ip = request.client.host if request.client else "unknown"
+    body = payload or {}
+    ok, msg = security.verify_otp_challenge(
+        str(body.get("challenge_id") or ""),
+        str(body.get("code") or ""),
+        expected_purpose="admin_login",
+    )
+    if not ok:
+        temp_store.log_event_sync("WARN", "security", f"Admin 2FA verification failed from {client_ip}: {msg}")
+        raise HTTPException(status_code=401, detail=msg)
+    token = security.issue_admin_token()
+    temp_store.log_event_sync("SUCCESS", "auth", f"Admin 2FA login verified from {client_ip}.", metadata={"client": client_ip})
     return {"access_token": token, "token_type": "bearer", "expires_in_days": 7}
 
 
@@ -617,6 +668,18 @@ async def register_new_user(payload: RegisterRequest):
     if bonus_credits != 100:
         security.set_user_limit(clean_email, bonus_credits)
     temp_store.log_event_sync("INFO", "auth", f"New account registered with {bonus_credits} free credits: '{clean_email}'.")
+    if tool_cfg.get("send_welcome_email", True):
+        try:
+            from backend import notifier
+            asyncio.create_task(
+                notifier.send_welcome_email(
+                    user_name=payload.name.strip(),
+                    user_email=clean_email,
+                    credits=bonus_credits,
+                )
+            )
+        except Exception:
+            pass
     return {
         "status": "success",
         "message": f"Account created with {bonus_credits} free credits ({bonus_credits} leads).",
@@ -692,6 +755,18 @@ async def exchange_oauth_token(payload: dict):
         temp_store.log_event_sync(
             "INFO", "auth", f"New Google OAuth account created with {bonus_credits} free credits: '{clean_email}'."
         )
+        if tool_cfg.get("send_welcome_email", True):
+            try:
+                from backend import notifier
+                asyncio.create_task(
+                    notifier.send_welcome_email(
+                        user_name=full_name,
+                        user_email=clean_email,
+                        credits=bonus_credits,
+                    )
+                )
+            except Exception:
+                pass
         existing = user_store.get_user(clean_email) or {}
     else:
         temp_store.log_event_sync("INFO", "auth", f"Google OAuth sign-in successful: '{clean_email}'.")
@@ -2114,8 +2189,64 @@ async def unlock_sensitive_vault(
         temp_store.log_event_sync("WARN", "security", f"Failed Sensitive Vault unlock attempt from {ip}.")
         raise HTTPException(status_code=401, detail="Invalid sensitive vault password.")
     security.clear_sensitive_failures(ip)
+
+    # Second-layer Email OTP 2FA for Sensitive Vault (when enabled & Resend configured)
+    tool_cfg = temp_store.get_tool_settings_sync()
+    resend_key = (os.getenv("RESEND_API_KEY") or "").strip()
+    tfa_email = str(tool_cfg.get("admin_2fa_email") or "").strip()
+    if (
+        tool_cfg.get("sensitive_2fa_enabled", True)
+        and resend_key
+        and tfa_email
+        and not security.is_2fa_bypassed_by_env()
+    ):
+        from backend import notifier
+        challenge_id, code, ttl = security.create_otp_challenge("sensitive_unlock", tfa_email)
+        sent = await notifier.send_2fa_otp_email(
+            to_email=tfa_email,
+            code=code,
+            purpose_label="Sensitive Vault Unlock",
+            ip=ip,
+        )
+        if not sent.get("ok"):
+            temp_store.log_event_sync("ERROR", "security", f"Sensitive Vault 2FA email failed: {sent.get('error')}")
+            raise HTTPException(
+                status_code=503,
+                detail=f"Could not deliver 2-step verification email ({sent.get('error')}).",
+            )
+        temp_store.log_event_sync("INFO", "security", f"Sensitive Vault 2FA OTP sent to {security.mask_email_for_display(tfa_email)} from {ip}.")
+        return {
+            "status": "2fa_required",
+            "challenge_id": challenge_id,
+            "masked_email": security.mask_email_for_display(tfa_email),
+            "expires_in": ttl,
+        }
+
     token, ttl = security.issue_sensitive_token()
     temp_store.log_event_sync("INFO", "security", f"Sensitive Vault unlocked from {ip}.")
+    return {"status": "unlocked", "sensitive_token": token, "expires_in": ttl}
+
+
+@app.post("/api/admin/sensitive/verify-2fa", tags=["Admin Sensitive"])
+async def verify_sensitive_vault_2fa(
+    request: Request,
+    payload: dict,
+    authorization: Optional[str] = Header(None),
+):
+    """Step 2 of Sensitive Vault unlock: verifies 6-digit email OTP and issues short-lived vault token."""
+    security.require_admin_user(authorization)
+    ip = get_remote_address(request)
+    body = payload or {}
+    ok, msg = security.verify_otp_challenge(
+        str(body.get("challenge_id") or ""),
+        str(body.get("code") or ""),
+        expected_purpose="sensitive_unlock",
+    )
+    if not ok:
+        temp_store.log_event_sync("WARN", "security", f"Sensitive Vault 2FA failed from {ip}: {msg}")
+        raise HTTPException(status_code=401, detail=msg)
+    token, ttl = security.issue_sensitive_token()
+    temp_store.log_event_sync("INFO", "security", f"Sensitive Vault unlocked with 2FA from {ip}.")
     return {"status": "unlocked", "sensitive_token": token, "expires_in": ttl}
 
 
@@ -2211,6 +2342,206 @@ async def test_admin_notifications(
         event_type="test",
     )
     return {"ok": True, "delivery": result}
+
+
+@app.post("/api/admin/sensitive/test-welcome-email", tags=["Admin Sensitive"])
+async def test_welcome_email_endpoint(
+    payload: Optional[dict] = None,
+    authorization: Optional[str] = Header(None),
+    x_sensitive_token: Optional[str] = Header(None, alias="X-Sensitive-Token"),
+):
+    """Double-locked: sends a sample Welcome Email to the specified or admin 2FA email."""
+    security.require_sensitive_admin(authorization, x_sensitive_token)
+    from backend import notifier
+
+    tool_cfg = temp_store.get_tool_settings_sync()
+    target_email = str((payload or {}).get("to_email") or tool_cfg.get("admin_2fa_email") or "").strip()
+    if not target_email or "@" not in target_email:
+        raise HTTPException(status_code=400, detail="Please configure an Admin 2FA / recipient email first.")
+    res = await notifier.send_welcome_email(
+        user_name="LeadPulse Test User",
+        user_email=target_email,
+        credits=int(tool_cfg.get("signup_bonus_credits", 100)),
+    )
+    return {"ok": bool(res.get("ok")), "to": target_email, "result": res}
+
+
+# ---------------------------------------------------------------------------
+# Stripe Payments (Test / Live Mode — Encrypted Keys in Sensitive Vault)
+# ---------------------------------------------------------------------------
+
+@app.get("/api/payments/stripe-status", tags=["Payments"])
+async def get_stripe_public_status():
+    """Public safe status of Stripe checkout (never exposes secret keys)."""
+    tool_cfg = temp_store.get_tool_settings_sync()
+    has_secret = bool((os.getenv("STRIPE_SECRET_KEY") or "").strip())
+    enabled = bool(tool_cfg.get("stripe_enabled", False))
+    return {
+        "enabled": enabled and has_secret,
+        "mode": str(tool_cfg.get("stripe_mode") or "test"),
+        "publishable_key": str(tool_cfg.get("stripe_publishable_key") or "") if enabled else "",
+    }
+
+
+@app.post("/api/payments/stripe/create-checkout-session", tags=["Payments"])
+async def create_stripe_checkout_session(
+    payload: dict,
+    authorization: Optional[str] = Header(None),
+):
+    """Creates a Stripe Checkout Session using encrypted STRIPE_SECRET_KEY from the Sensitive Vault."""
+    import httpx as _httpx
+
+    tool_cfg = temp_store.get_tool_settings_sync()
+    if not tool_cfg.get("stripe_enabled", False):
+        raise HTTPException(status_code=503, detail="Stripe checkout is not enabled yet. Please request a manual invoice.")
+    stripe_secret = (os.getenv("STRIPE_SECRET_KEY") or "").strip()
+    if not stripe_secret:
+        raise HTTPException(status_code=503, detail="Stripe secret key is not configured in the Admin Sensitive Vault.")
+
+    body = payload or {}
+    plan = str(body.get("plan") or "").strip().lower()
+    price_map = {
+        "starter": str(tool_cfg.get("stripe_price_starter") or "").strip(),
+        "pro": str(tool_cfg.get("stripe_price_pro") or "").strip(),
+        "premium": str(tool_cfg.get("stripe_price_premium") or "").strip(),
+    }
+    price_id = price_map.get(plan, "")
+    if not price_id:
+        raise HTTPException(status_code=400, detail=f"Stripe Price ID is not configured for plan '{plan}'.")
+
+    user = security.get_current_user_optional(authorization)
+    customer_email = (user.get("email") if user else str(body.get("email") or "")).strip().lower()
+    if not customer_email or "@" not in customer_email:
+        raise HTTPException(status_code=400, detail="Valid customer email is required for Stripe checkout.")
+
+    form_data = {
+        "mode": "subscription",
+        "line_items[0][price]": price_id,
+        "line_items[0][quantity]": "1",
+        "customer_email": customer_email,
+        "success_url": "https://leadpulse.devs.li/dashboard?payment=success",
+        "cancel_url": "https://leadpulse.devs.li/pricing?payment=cancelled",
+        "metadata[user_email]": customer_email,
+        "metadata[plan]": plan,
+    }
+    async with _httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            "https://api.stripe.com/v1/checkout/sessions",
+            auth=(stripe_secret, ""),
+            data=form_data,
+        )
+        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        if not (200 <= resp.status_code < 300) or not data.get("url"):
+            err_msg = (data.get("error") or {}).get("message") or f"Stripe HTTP {resp.status_code}"
+            raise HTTPException(status_code=502, detail=f"Stripe error: {err_msg}")
+    return {"ok": True, "url": data["url"], "session_id": data.get("id")}
+
+
+def _verify_stripe_signature(raw_body: bytes, sig_header: str, webhook_secret: str) -> bool:
+    """Strict HMAC-SHA256 Stripe webhook signature verification with 5-minute replay protection."""
+    import hashlib as _hashlib
+    import hmac as _hmac
+
+    if not sig_header or not webhook_secret:
+        return False
+    parts: Dict[str, List[str]] = {}
+    for item in sig_header.split(","):
+        if "=" in item:
+            k, v = item.split("=", 1)
+            parts.setdefault(k.strip(), []).append(v.strip())
+    timestamps = parts.get("t") or []
+    sigs = parts.get("v1") or []
+    if not timestamps or not sigs:
+        return False
+    try:
+        ts = int(timestamps[0])
+    except ValueError:
+        return False
+    if abs(time.time() - ts) > 300:
+        return False
+    signed_payload = f"{ts}.".encode("utf-8") + raw_body
+    expected = _hmac.new(webhook_secret.encode("utf-8"), signed_payload, _hashlib.sha256).hexdigest()
+    return any(_hmac.compare_digest(expected, s) for s in sigs)
+
+
+@app.post("/api/payments/stripe/webhook", tags=["Payments"])
+async def stripe_webhook_handler(
+    request: Request,
+    stripe_signature: Optional[str] = Header(None, alias="Stripe-Signature"),
+):
+    """Receives Stripe webhook events, verifies HMAC signature, and activates paid plan credits."""
+    raw_body = await request.body()
+    webhook_secret = (os.getenv("STRIPE_WEBHOOK_SECRET") or "").strip()
+    if not webhook_secret:
+        raise HTTPException(status_code=503, detail="Stripe webhook secret not configured.")
+    if not _verify_stripe_signature(raw_body, stripe_signature or "", webhook_secret):
+        temp_store.log_event_sync("WARN", "security", "Rejected Stripe webhook with invalid signature.")
+        raise HTTPException(status_code=400, detail="Invalid Stripe signature.")
+
+    try:
+        event = json.loads(raw_body.decode("utf-8"))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload.")
+
+    if event.get("type") == "checkout.session.completed":
+        obj = (event.get("data") or {}).get("object") or {}
+        meta = obj.get("metadata") or {}
+        user_email = str(meta.get("user_email") or obj.get("customer_email") or "").strip().lower()
+        plan = str(meta.get("plan") or "pro").strip().lower()
+        amount_total = (obj.get("amount_total") or 0) / 100.0
+        tx_id = str(obj.get("id") or f"stripe_{uuid.uuid4().hex[:12]}")
+
+        tool_cfg = temp_store.get_tool_settings_sync()
+        credit_map = {
+            "starter": int(tool_cfg.get("plan_starter_credits_num", 5000)),
+            "pro": int(tool_cfg.get("plan_pro_credits_num", 15000)),
+            "premium": int(tool_cfg.get("plan_premium_credits_num", 100000)),
+        }
+        grant_credits = credit_map.get(plan, 15000)
+
+        if user_email:
+            current_limit = security.get_user_limit(user_email)
+            new_limit = current_limit + grant_credits
+            security.approve_user(user_email, daily_limit=new_limit)
+            temp_store.log_event_sync(
+                "SUCCESS",
+                "payments",
+                f"Stripe payment completed: {user_email} plan={plan} +{grant_credits} credits (${amount_total}).",
+            )
+            try:
+                sb_client = supabase_db.get_supabase_client()
+                if sb_client:
+                    sb_client.table("payments").insert({
+                        "user_id": user_email,
+                        "plan_id": plan,
+                        "amount": amount_total,
+                        "currency": str(obj.get("currency") or "USD").upper(),
+                        "provider": "stripe",
+                        "transaction_id": tx_id,
+                        "status": "paid",
+                        "raw_data": obj,
+                    }).execute()
+            except Exception:
+                pass
+            try:
+                from backend import notifier
+                asyncio.create_task(
+                    notifier.send_admin_notifications(
+                        subject=f"Stripe Payment Received: {plan.title()} (${amount_total:.2f})",
+                        title=f"Stripe Payment Completed: {plan.title()}",
+                        lines=[
+                            f"Customer: {user_email}",
+                            f"Plan: {plan.title()} (+{grant_credits:,} credits)",
+                            f"Amount: ${amount_total:.2f}",
+                            f"Session ID: {tx_id}",
+                        ],
+                        event_type="stripe_payment",
+                    )
+                )
+            except Exception:
+                pass
+
+    return {"received": True}
 
 
 @app.get("/api/admin/proxies", tags=["Admin Proxy Pool"])

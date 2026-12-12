@@ -238,3 +238,74 @@ def test_secrets_encrypted_at_rest_and_notification_endpoint(client: TestClient)
     # Test notification endpoint is double-locked
     assert client.post("/api/admin/sensitive/test-notification").status_code == 403
 
+
+def test_2fa_otp_purpose_isolation_and_stripe_hmac_webhook(client: TestClient):
+    import hashlib
+    import hmac
+    import json
+    import time
+
+    # 1. 2FA OTP purpose isolation & single-use replay protection
+    cid, code, ttl = security.create_otp_challenge("admin_login", "ibrahimshakeshuvo100@gmail.com")
+    assert ttl == 300
+    assert len(code) == 6 and code.isdigit()
+
+    # Wrong purpose MUST be rejected
+    ok_wrong_purpose, _ = security.verify_otp_challenge(cid, code, expected_purpose="sensitive_unlock")
+    assert ok_wrong_purpose is False
+
+    # Wrong code MUST be rejected
+    ok_wrong_code, _ = security.verify_otp_challenge(cid, "000000" if code != "000000" else "111111", expected_purpose="admin_login")
+    assert ok_wrong_code is False
+
+    # Correct code succeeds once
+    ok_good, _ = security.verify_otp_challenge(cid, code, expected_purpose="admin_login")
+    assert ok_good is True
+
+    # Replay of same code MUST fail
+    ok_replay, _ = security.verify_otp_challenge(cid, code, expected_purpose="admin_login")
+    assert ok_replay is False
+
+    # 2. Stripe secrets stored encrypted at rest & webhook rejects bad signature
+    setup = client.post("/api/admin/sensitive/setup", json={"password": "Vault#StripeTest99"})
+    sv_token = setup.json()["sensitive_token"]
+    headers = {"X-Sensitive-Token": sv_token}
+    upd = client.put(
+        "/api/admin/sensitive/settings",
+        headers=headers,
+        json={
+            "settings": {"stripe_enabled": True, "stripe_mode": "test"},
+            "secret_overrides": {
+                "STRIPE_SECRET_KEY": "sk_test_dummy_123456",
+                "STRIPE_WEBHOOK_SECRET": "whsec_test_signing_secret",
+            },
+        },
+    )
+    assert upd.status_code == 200
+    with temp_store.get_sync_connection() as conn:
+        raw_row = conn.execute("SELECT value FROM app_settings WHERE key = 'secret_overrides'").fetchone()
+    raw_json = json.loads(raw_row[0])
+    assert raw_json["STRIPE_SECRET_KEY"].startswith("enc:v1:")
+    assert raw_json["STRIPE_WEBHOOK_SECRET"].startswith("enc:v1:")
+
+    # Invalid webhook signature -> 400
+    bad_wh = client.post(
+        "/api/payments/stripe/webhook",
+        content=b'{"type":"ping"}',
+        headers={"Stripe-Signature": "t=12345,v1=deadbeef"},
+    )
+    assert bad_wh.status_code == 400
+
+    # Valid HMAC-SHA256 webhook signature -> 200
+    payload_bytes = b'{"type":"ping"}'
+    ts = int(time.time())
+    sig = hmac.new(b"whsec_test_signing_secret", f"{ts}.".encode() + payload_bytes, hashlib.sha256).hexdigest()
+    good_wh = client.post(
+        "/api/payments/stripe/webhook",
+        content=payload_bytes,
+        headers={"Stripe-Signature": f"t={ts},v1={sig}"},
+    )
+    assert good_wh.status_code == 200
+    assert good_wh.json() == {"received": True}
+
+
