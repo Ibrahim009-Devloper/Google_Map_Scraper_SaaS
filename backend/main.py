@@ -2191,6 +2191,28 @@ async def update_sensitive_tool_settings(
     return {"settings": settings, "secrets": secrets_status}
 
 
+@app.post("/api/admin/sensitive/test-notification", tags=["Admin Sensitive"])
+async def test_admin_notifications(
+    authorization: Optional[str] = Header(None),
+    x_sensitive_token: Optional[str] = Header(None, alias="X-Sensitive-Token"),
+):
+    """Double-locked: sends a real test alert to all configured Telegram chat IDs and Resend emails."""
+    security.require_sensitive_admin(authorization, x_sensitive_token)
+    from backend import notifier
+
+    now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    result = await notifier.send_admin_notifications(
+        subject="LeadPulse Test Notification",
+        title="LeadPulse Admin Test Alert",
+        lines=[
+            "Your Telegram & Resend email notification channels are connected.",
+            f"Timestamp: {now_str}",
+        ],
+        event_type="test",
+    )
+    return {"ok": True, "delivery": result}
+
+
 @app.get("/api/admin/proxies", tags=["Admin Proxy Pool"])
 async def get_admin_proxies(
     authorization: Optional[str] = Header(None),
@@ -2528,7 +2550,7 @@ class PaymentRequestPayload(BaseModel):
 
 @app.post("/api/payment-request", tags=["Payments"])
 async def submit_payment_request(payload: PaymentRequestPayload):
-    """Logs an upgrade/invoice request from the Pricing or Dashboard modal."""
+    """Logs an upgrade/invoice request and dispatches Telegram + Resend email alerts."""
     msg = f"Payment invoice request: plan={payload.plan} email={payload.email} name={payload.name or ''} source={payload.source}"
     temp_store.log_event_sync("INFO", "payment_request", msg)
     try:
@@ -2546,6 +2568,30 @@ async def submit_payment_request(payload: PaymentRequestPayload):
             }).execute()
     except Exception:
         pass
+
+    # Dispatch Telegram + Resend Email alerts in the background if enabled
+    try:
+        tool_cfg = temp_store.get_tool_settings_sync()
+        if tool_cfg.get("notify_on_payment_request", True):
+            from backend import notifier
+            now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            asyncio.create_task(
+                notifier.send_admin_notifications(
+                    subject=f"New LeadPulse Plan Request: {payload.plan} ({payload.email})",
+                    title=f"New Plan Purchase Request: {payload.plan}",
+                    lines=[
+                        f"Plan: {payload.plan}",
+                        f"Customer Name: {payload.name or 'Not provided'}",
+                        f"Customer Email: {payload.email}",
+                        f"Source: {payload.source or 'guest'}",
+                        f"Time: {now_str}",
+                    ],
+                    event_type="payment_request",
+                )
+            )
+    except Exception as exc:
+        temp_store.log_event_sync("WARN", "notifications", f"Payment alert dispatch failed: {exc}")
+
     return {"ok": True, "message": "Invoice request received."}
 
 
@@ -2558,11 +2604,29 @@ class ContactMessagePayload(BaseModel):
 
 @app.post("/api/contact", tags=["Public"])
 async def submit_contact_message(payload: ContactMessagePayload):
-    """Records a contact/support inquiry from the Contact page."""
+    """Records a contact/support inquiry from the Contact page and dispatches admin alerts."""
     temp_store.log_event_sync(
         "INFO",
         "contact_inquiry",
         f"[{payload.topic}] {payload.name} <{payload.email}>: {payload.message[:300]}",
     )
+    try:
+        tool_cfg = temp_store.get_tool_settings_sync()
+        if tool_cfg.get("notify_on_contact", True):
+            from backend import notifier
+            asyncio.create_task(
+                notifier.send_admin_notifications(
+                    subject=f"LeadPulse Contact Inquiry: {payload.topic} ({payload.name})",
+                    title=f"New Contact Inquiry: {payload.topic}",
+                    lines=[
+                        f"From: {payload.name} <{payload.email}>",
+                        f"Topic: {payload.topic or 'General'}",
+                        f"Message: {payload.message[:800]}",
+                    ],
+                    event_type="contact_inquiry",
+                )
+            )
+    except Exception as exc:
+        temp_store.log_event_sync("WARN", "notifications", f"Contact alert dispatch failed: {exc}")
     return {"ok": True, "message": "Your message has been received."}
 

@@ -1284,7 +1284,15 @@
 
           <div id="sensitiveSaveMsg" class="hidden rounded-xl px-4 py-2.5 text-xs font-semibold"></div>
 
-          <div class="grid grid-cols-1 gap-4 text-xs xl:grid-cols-2">
+          <!-- Sub-page Navigation inside Sensitive Vault -->
+          <div class="flex flex-wrap items-center gap-2 rounded-2xl border border-hairline bg-card p-2">
+            <button type="button" data-sensitive-tab="system" class="content-tab is-active">System &amp; Quotas</button>
+            <button type="button" data-sensitive-tab="notifications" class="content-tab">Notifications (Telegram &amp; Resend)</button>
+            <button type="button" data-sensitive-tab="secrets" class="content-tab">Encrypted API Keys &amp; Password</button>
+          </div>
+
+          <!-- SUB-PAGE 1: SYSTEM & QUOTAS -->
+          <div data-sensitive-panel="system" class="grid grid-cols-1 gap-4 text-xs xl:grid-cols-2">
             <!-- Access & Feature Switches -->
             <div class="space-y-3.5 rounded-2xl border border-hairline bg-card p-5">
               <h3 class="text-sm font-semibold text-ink">System Access &amp; Feature Switches</h3>
@@ -1320,21 +1328,115 @@
                 <div><label class="mb-1 block font-semibold text-muted">Deep SEO max pages</label><input data-tool-key="seo_deep_max_pages" data-tool-int="1" type="number" min="1" max="50" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
                 <div><label class="mb-1 block font-semibold text-muted">Starter plan credits</label><input data-tool-key="plan_starter_credits_num" data-tool-int="1" type="number" min="0" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
                 <div><label class="mb-1 block font-semibold text-muted">Pro plan credits</label><input data-tool-key="plan_pro_credits_num" data-tool-int="1" type="number" min="0" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
-                <div><label class="mb-1 block font-semibold text-muted">Premium / One-Time credits</label><input data-tool-key="plan_premium_credits_num" data-tool-int="1" type="number" min="0" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
+                <div><label class="mb-1 block font-semibold text-muted">Premium plan credits</label><input data-tool-key="plan_premium_credits_num" data-tool-int="1" type="number" min="0" class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" /></div>
               </div>
             </div>
+          </div>
 
+          <!-- SUB-PAGE 2: NOTIFICATIONS (TELEGRAM MULTI-ACCOUNT + RESEND EMAIL) -->
+          <div data-sensitive-panel="notifications" class="hidden space-y-4 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-hairline bg-card p-5">
+              <div class="flex flex-wrap items-center gap-5">
+                <label class="inline-flex cursor-pointer items-center gap-2 font-semibold text-ink">
+                  <input data-tool-key="notify_on_payment_request" data-tool-bool="1" type="checkbox" class="h-4 w-4 accent-ink" checked />
+                  Alert on Plan Purchase Request
+                </label>
+                <label class="inline-flex cursor-pointer items-center gap-2 font-semibold text-ink">
+                  <input data-tool-key="notify_on_contact" data-tool-bool="1" type="checkbox" class="h-4 w-4 accent-ink" checked />
+                  Alert on Contact Us Message
+                </label>
+              </div>
+              <button id="testNotificationBtn" type="button" class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-hairline bg-white px-3.5 py-2 text-xs font-semibold text-ink transition hover:border-ink/40">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">send</span>
+                Send Test Notification
+              </button>
+            </div>
+
+            <div id="testNotificationResult" class="hidden rounded-2xl border border-hairline bg-white p-4 text-xs"></div>
+
+            <div class="grid grid-cols-1 gap-4 xl:grid-cols-2">
+              <!-- Telegram Multi-Account Card -->
+              <div class="space-y-3.5 rounded-2xl border border-hairline bg-card p-5">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 class="text-sm font-semibold text-ink">Telegram Notifications (Multi-Account)</h3>
+                    <p class="mt-0.5 text-[11px] text-taupe">Bot Token is encrypted at rest in the database. Add as many Telegram Chat IDs as you want.</p>
+                  </div>
+                  <span id="tgTokenStatusBadge" class="rounded-full bg-cream px-2.5 py-0.5 text-[10px] font-semibold text-taupe">Not set</span>
+                </div>
+                <div class="space-y-3 rounded-xl border border-hairline bg-white p-4">
+                  <div>
+                    <label class="mb-1 block font-semibold text-muted">Telegram Bot Token <span class="font-normal text-taupe">(from @BotFather, encrypted)</span></label>
+                    <div class="flex items-center gap-2">
+                      <input type="password" data-secret-input="TELEGRAM_BOT_TOKEN" placeholder="Paste bot token (123456:ABC-DEF...) to set/update" autocomplete="new-password"
+                             class="min-w-0 flex-1 rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" />
+                      <label class="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted whitespace-nowrap">
+                        <input type="checkbox" data-secret-clear="TELEGRAM_BOT_TOKEN" class="h-3.5 w-3.5 accent-rose-600" /> Clear
+                      </label>
+                    </div>
+                  </div>
+                  <div>
+                    <label class="mb-1 block font-semibold text-muted">Telegram Chat IDs <span class="font-normal text-taupe">(one per line — add multiple accounts or groups)</span></label>
+                    <textarea data-tool-key="telegram_chat_ids" rows="4" placeholder="123456789&#10;987654321&#10;-1001234567890"
+                              class="w-full rounded-xl border border-hairline px-3 py-2 font-mono text-xs text-ink outline-none focus:border-ink"></textarea>
+                    <p class="mt-1 text-[10.5px] text-taupe">Tip: Send <code>/start</code> to your bot from each Telegram account first, and get your Chat ID from <code>@userinfobot</code>.</p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Resend Email Notification Card -->
+              <div class="space-y-3.5 rounded-2xl border border-hairline bg-card p-5">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 class="text-sm font-semibold text-ink">Resend Email Notifications</h3>
+                    <p class="mt-0.5 text-[11px] text-taupe">Resend API Key is encrypted at rest. Receive instant HTML emails alongside Telegram.</p>
+                  </div>
+                  <span id="resendKeyStatusBadge" class="rounded-full bg-cream px-2.5 py-0.5 text-[10px] font-semibold text-taupe">Not set</span>
+                </div>
+                <div class="space-y-3 rounded-xl border border-hairline bg-white p-4">
+                  <div>
+                    <label class="mb-1 block font-semibold text-muted">Resend API Key <span class="font-normal text-taupe">(starts with re_..., encrypted)</span></label>
+                    <div class="flex items-center gap-2">
+                      <input type="password" data-secret-input="RESEND_API_KEY" placeholder="Paste re_... API key to set/update" autocomplete="new-password"
+                             class="min-w-0 flex-1 rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" />
+                      <label class="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted whitespace-nowrap">
+                        <input type="checkbox" data-secret-clear="RESEND_API_KEY" class="h-3.5 w-3.5 accent-rose-600" /> Clear
+                      </label>
+                    </div>
+                  </div>
+                  <div>
+                    <label class="mb-1 block font-semibold text-muted">From Email <span class="font-normal text-taupe">(use onboarding@resend.dev or your verified domain)</span></label>
+                    <input data-tool-key="notification_from_email" type="text" placeholder="LeadPulse <onboarding@resend.dev>"
+                           class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" />
+                  </div>
+                  <div>
+                    <label class="mb-1 block font-semibold text-muted">Notification Recipient Emails <span class="font-normal text-taupe">(one per line — multiple supported)</span></label>
+                    <textarea data-tool-key="notification_to_emails" rows="3" placeholder="you@gmail.com&#10;team@yourdomain.com"
+                              class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUB-PAGE 3: ENCRYPTED API KEYS & VAULT PASSWORD -->
+          <div data-sensitive-panel="secrets" class="hidden space-y-4 text-xs">
             <!-- API Keys & Secrets Manager -->
-            <div class="space-y-3.5 rounded-2xl border border-hairline bg-card p-5 xl:col-span-2">
-              <div>
-                <h3 class="text-sm font-semibold text-ink">API Keys &amp; Secrets Manager</h3>
-                <p class="mt-0.5 text-[11px] text-taupe">Existing secret values are never exposed back to the browser. Enter a new value only to update or rotate a key, then click "Save changes".</p>
+            <div class="space-y-3.5 rounded-2xl border border-hairline bg-card p-5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="text-sm font-semibold text-ink">Encrypted API Keys &amp; Secrets Manager</h3>
+                  <p class="mt-0.5 text-[11px] text-taupe">All saved keys are encrypted at rest (Fernet AES + HMAC) before touching the database and are never returned in plaintext.</p>
+                </div>
+                <span class="inline-flex items-center gap-1 rounded-full bg-accent-green-bg px-2.5 py-1 text-[10px] font-semibold text-accent-green">
+                  <span class="material-symbols-outlined text-[13px]" aria-hidden="true">lock</span> AES Encrypted at Rest
+                </span>
               </div>
               <div id="sensitiveSecretsList" class="grid grid-cols-1 gap-3 md:grid-cols-2"></div>
             </div>
 
             <!-- Change Separate Vault Password -->
-            <div class="space-y-3.5 rounded-2xl border border-hairline bg-card p-5 xl:col-span-2">
+            <div class="space-y-3.5 rounded-2xl border border-hairline bg-card p-5">
               <div>
                 <h3 class="text-sm font-semibold text-ink">Change Sensitive Vault Password</h3>
                 <p class="mt-0.5 text-[11px] text-taupe">Rotating this password locks all other active vault sessions immediately.</p>

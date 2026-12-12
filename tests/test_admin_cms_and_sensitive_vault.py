@@ -187,3 +187,54 @@ def test_sensitive_vault_double_lock_and_live_controls(client: TestClient):
     lk = client.post("/api/admin/sensitive/lock", headers={"X-Sensitive-Token": new_token})
     assert lk.status_code == 200
     assert client.get("/api/admin/sensitive/settings", headers={"X-Sensitive-Token": new_token}).status_code == 403
+
+
+def test_secrets_encrypted_at_rest_and_notification_endpoint(client: TestClient):
+    import json
+
+    setup = client.post("/api/admin/sensitive/setup", json={"password": "Vault#EncryptTest99"})
+    assert setup.status_code == 200
+    sv_token = setup.json()["sensitive_token"]
+    headers = {"X-Sensitive-Token": sv_token}
+
+    # Save Telegram Bot Token + Resend API Key + multi-account recipients
+    upd = client.put(
+        "/api/admin/sensitive/settings",
+        headers=headers,
+        json={
+            "settings": {
+                "telegram_chat_ids": "111111\n222222",
+                "notification_from_email": "LeadPulse <onboarding@resend.dev>",
+                "notification_to_emails": "owner@example.com\nteam@example.com",
+            },
+            "secret_overrides": {
+                "TELEGRAM_BOT_TOKEN": "123456:TEST_BOT_SECRET_XYZ",
+                "RESEND_API_KEY": "re_test_secret_998877",
+            },
+        },
+    )
+    assert upd.status_code == 200
+    body = upd.json()
+    assert "TEST_BOT_SECRET_XYZ" not in str(body)
+    assert "re_test_secret_998877" not in str(body)
+
+    # Verify raw DB row in SQLite is AES-encrypted (enc:v1:...), NOT plaintext!
+    with temp_store.get_sync_connection() as conn:
+        raw_row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = 'secret_overrides'"
+        ).fetchone()
+    assert raw_row and raw_row[0]
+    raw_json = json.loads(raw_row[0])
+    assert raw_json["TELEGRAM_BOT_TOKEN"].startswith("enc:v1:")
+    assert raw_json["RESEND_API_KEY"].startswith("enc:v1:")
+    assert "TEST_BOT_SECRET_XYZ" not in raw_row[0]
+    assert "re_test_secret_998877" not in raw_row[0]
+
+    # Decryption helper recovers exact plaintext for runtime use
+    decrypted = temp_store.get_secret_overrides_sync()
+    assert decrypted["TELEGRAM_BOT_TOKEN"] == "123456:TEST_BOT_SECRET_XYZ"
+    assert decrypted["RESEND_API_KEY"] == "re_test_secret_998877"
+
+    # Test notification endpoint is double-locked
+    assert client.post("/api/admin/sensitive/test-notification").status_code == 403
+

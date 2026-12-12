@@ -2165,9 +2165,16 @@ DEFAULT_TOOL_SETTINGS: Dict[str, Any] = {
     "plan_pro_credits_num": 15000,
     "plan_premium_credits_num": 100000,
     "plan_onetime_credits_num": 100000,
+    "notify_on_payment_request": True,
+    "notify_on_contact": True,
+    "telegram_chat_ids": "",
+    "notification_from_email": "LeadPulse <onboarding@resend.dev>",
+    "notification_to_emails": "",
 }
 
 MANAGED_SECRET_KEYS: List[str] = [
+    "TELEGRAM_BOT_TOKEN",
+    "RESEND_API_KEY",
     "GROQ_API_KEYS",
     "GEMINI_API_KEYS",
     "OPENROUTER_API_KEY",
@@ -2279,7 +2286,9 @@ def set_sensitive_password_hash_sync(pw_hash: str) -> None:
 
 
 def get_secret_overrides_sync() -> Dict[str, str]:
-    """Returns persisted API key overrides from SQLite app_settings."""
+    """Returns decrypted API key overrides from SQLite app_settings (stored encrypted at rest)."""
+    from backend import vault_crypto
+
     init_db_sync()
     try:
         with _sync_db_lock:
@@ -2290,18 +2299,22 @@ def get_secret_overrides_sync() -> Dict[str, str]:
                 if row and row[0]:
                     parsed = json.loads(row[0])
                     if isinstance(parsed, dict):
-                        return {
-                            k: str(v)
-                            for k, v in parsed.items()
-                            if k in MANAGED_SECRET_KEYS and isinstance(v, str)
-                        }
+                        decrypted: Dict[str, str] = {}
+                        for k, v in parsed.items():
+                            if k in MANAGED_SECRET_KEYS and isinstance(v, str) and v.strip():
+                                plain = vault_crypto.decrypt_secret(v)
+                                if plain:
+                                    decrypted[k] = plain
+                        return decrypted
     except Exception as exc:
         print(f"[TempStore] get_secret_overrides_sync error: {exc}", flush=True)
     return {}
 
 
 def set_secret_overrides_sync(updates: Dict[str, Any]) -> Dict[str, str]:
-    """Updates persisted API key overrides and applies them immediately to os.environ."""
+    """Encrypts and persists API key overrides in SQLite app_settings and applies them to os.environ."""
+    from backend import vault_crypto
+
     init_db_sync()
     current = get_secret_overrides_sync()
     for key in MANAGED_SECRET_KEYS:
@@ -2314,6 +2327,8 @@ def set_secret_overrides_sync(updates: Dict[str, Any]) -> Dict[str, str]:
         elif val:
             current[key] = val
             os.environ[key] = val
+
+    encrypted_blob = {k: vault_crypto.encrypt_secret(v) for k, v in current.items() if v}
     with _sync_db_lock:
         with get_sync_connection() as conn:
             conn.execute(
@@ -2324,7 +2339,7 @@ def set_secret_overrides_sync(updates: Dict[str, Any]) -> Dict[str, str]:
                     value = excluded.value,
                     updated_at = CURRENT_TIMESTAMP
                 """,
-                (json.dumps(current, ensure_ascii=False),),
+                (json.dumps(encrypted_blob, ensure_ascii=False),),
             )
             conn.commit()
     return current
@@ -2353,6 +2368,7 @@ def get_masked_secrets_status_sync() -> List[Dict[str, Any]]:
             {
                 "key": key,
                 "configured": configured,
+                "encrypted": key in overrides,
                 "source": "vault" if key in overrides else ("env" if configured else "unset"),
                 "masked": masked,
             }

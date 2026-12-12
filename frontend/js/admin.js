@@ -1496,15 +1496,35 @@ function readToolSettingsForm() {
 
 function renderSensitiveSecrets(secretsList) {
   const host = document.getElementById("sensitiveSecretsList");
+  const tgBadge = document.getElementById("tgTokenStatusBadge");
+  const resendBadge = document.getElementById("resendKeyStatusBadge");
+
+  const applyBadge = (el, item) => {
+    if (!el || !item) return;
+    if (item.configured) {
+      el.className = "rounded-full bg-accent-green-bg px-2.5 py-0.5 text-[10px] font-semibold text-accent-green";
+      el.textContent = item.encrypted ? `Encrypted ${item.masked}` : `Env ${item.masked}`;
+    } else {
+      el.className = "rounded-full bg-cream px-2.5 py-0.5 text-[10px] font-semibold text-taupe";
+      el.textContent = "Not set";
+    }
+  };
+
   if (!host) return;
   host.innerHTML = "";
   (secretsList || []).forEach(item => {
+    if (item.key === "TELEGRAM_BOT_TOKEN") applyBadge(tgBadge, item);
+    if (item.key === "RESEND_API_KEY") applyBadge(resendBadge, item);
+    if (item.key === "TELEGRAM_BOT_TOKEN" || item.key === "RESEND_API_KEY") return;
+
     const card = document.createElement("div");
     card.className = "rounded-xl border border-hairline bg-white p-3.5 space-y-2";
     const statusClass = item.configured
       ? "bg-accent-green-bg text-accent-green"
       : "bg-cream text-taupe";
-    const statusText = item.configured ? `Configured (${item.source}) ${item.masked}` : "Not set";
+    const statusText = item.configured
+      ? `${item.encrypted ? "Encrypted" : item.source} ${item.masked}`
+      : "Not set";
     card.innerHTML = `
       <div class="flex flex-wrap items-center justify-between gap-2">
         <code class="font-mono text-[11px] font-semibold text-ink">${esc(item.key)}</code>
@@ -1520,6 +1540,62 @@ function renderSensitiveSecrets(secretsList) {
     `;
     host.appendChild(card);
   });
+}
+
+function setSensitiveTab(tabName) {
+  document.querySelectorAll("[data-sensitive-tab]").forEach(btn => {
+    btn.classList.toggle("is-active", btn.dataset.sensitiveTab === tabName);
+  });
+  document.querySelectorAll("[data-sensitive-panel]").forEach(panel => {
+    panel.classList.toggle("hidden", panel.dataset.sensitivePanel !== tabName);
+  });
+}
+
+async function handleTestNotification() {
+  const btn = document.getElementById("testNotificationBtn");
+  const out = document.getElementById("testNotificationResult");
+  if (btn) btn.disabled = true;
+  if (out) {
+    out.className = "rounded-2xl border border-hairline bg-white p-4 text-xs text-muted";
+    out.textContent = "Sending test alerts to Telegram & Resend...";
+    out.classList.remove("hidden");
+  }
+  try {
+    const res = await fetch(apiUrl("/api/admin/sensitive/test-notification"), {
+      method: "POST",
+      headers: sensitiveHeaders(),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || "Test notification failed.");
+    const d = data.delivery || {};
+    const lines = [];
+    if (!d.telegram_configured) {
+      lines.push("Telegram: Not configured (add Bot Token + at least one Chat ID and click Save changes first).");
+    } else {
+      (d.telegram || []).forEach(r => {
+        lines.push(`Telegram (${r.chat_id}): ${r.ok ? "SENT OK" : "FAILED — " + (r.error || "error")}`);
+      });
+    }
+    if (!d.email_configured) {
+      lines.push("Resend Email: Not configured (add Resend API Key + Recipient Email and click Save changes first).");
+    } else {
+      (d.email || []).forEach(r => {
+        const toList = Array.isArray(r.to) ? r.to.join(", ") : String(r.to || "");
+        lines.push(`Resend Email (${toList}): ${r.ok ? "SENT OK (id: " + (r.id || "ok") + ")" : "FAILED — " + (r.error || "error")}`);
+      });
+    }
+    if (out) {
+      out.innerHTML = lines.map(l => `<div class="py-0.5 font-mono text-[11px] ${l.includes("SENT OK") ? "text-emerald-700" : l.includes("FAILED") ? "text-rose-700" : "text-muted"}">${esc(l)}</div>`).join("");
+    }
+    pushToast("Test notification finished.", "info");
+  } catch (err) {
+    if (out) {
+      out.className = "rounded-2xl border border-rose-200 bg-rose-50 p-4 text-xs font-semibold text-rose-700";
+      out.textContent = err.message || "Test failed.";
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function loadSensitiveSettings() {
@@ -1716,6 +1792,12 @@ function wireSensitiveVault() {
   if (resetBtn) resetBtn.addEventListener("click", () => saveSensitiveSettings(true));
   const pwForm = document.getElementById("changeSensitivePwForm");
   if (pwForm) pwForm.addEventListener("submit", handleChangeSensitivePassword);
+  document.querySelectorAll("[data-sensitive-tab]").forEach(btn => {
+    btn.addEventListener("click", () => setSensitiveTab(btn.dataset.sensitiveTab));
+  });
+  const testNotifBtn = document.getElementById("testNotificationBtn");
+  if (testNotifBtn) testNotifBtn.addEventListener("click", handleTestNotification);
+  setSensitiveTab("system");
 }
 
 async function loadAll() {
