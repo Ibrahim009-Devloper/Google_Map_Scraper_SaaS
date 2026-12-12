@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { WorkspaceHeader } from '../components/WorkspaceHeader';
 import { WordmarkFooter } from '../components/WordmarkFooter';
 import { PaymentRequestModal, type UpgradePlan } from '../components/PaymentRequestModal';
@@ -115,6 +115,61 @@ function formatEvidenceForUser(raw: string): string {
   return s;
 }
 
+interface StatRingProps {
+  value: string;
+  percent: number;
+  label: string;
+  note: string;
+  from: string;
+  to: string;
+}
+
+/**
+ * One live circular stat: a loading-style ring whose border fills to `percent`,
+ * with the number shown large in the middle.
+ */
+const StatRing: React.FC<StatRingProps> = ({ value, percent, label, note, from, to }) => {
+  const gradientId = `stat-ring-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const clamped = Math.max(0, Math.min(100, percent));
+
+  return (
+    <article
+      className="dv2-stat"
+      role="img"
+      aria-label={`${label}: ${value}. ${note}`}
+    >
+      <div className="dv2-ring-wrap">
+        <svg viewBox="0 0 142 142" aria-hidden="true">
+          <defs>
+            <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor={from} />
+              <stop offset="100%" stopColor={to} />
+            </linearGradient>
+          </defs>
+          <circle className="dv2-ring-track" cx="71" cy="71" r="66" fill="none" strokeWidth="9" />
+          <circle
+            className="dv2-ring-progress"
+            cx="71"
+            cy="71"
+            r="66"
+            fill="none"
+            stroke={`url(#${gradientId})`}
+            strokeWidth="9"
+            strokeLinecap="round"
+            pathLength={100}
+            style={{ strokeDashoffset: 100 - clamped }}
+          />
+        </svg>
+        <div className="dv2-ring-value">
+          <span>{value}</span>
+        </div>
+      </div>
+      <h3 className="dv2-stat-title">{label}</h3>
+      <p className="dv2-stat-sub">{note}</p>
+    </article>
+  );
+};
+
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   onNavigate,
   session,
@@ -138,8 +193,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   onToast,
 }) => {
   const [promptInput, setPromptInput] = useState('');
-  const [leadLimitSelect, setLeadLimitSelect] = useState<'100' | '250' | '500' | 'custom'>('100');
-  const [customLimit, setCustomLimit] = useState('150');
+  // How many leads the user wants per search (typed, 1-1000). The button sends
+  // this value to the backend as target_leads — the backend API stays untouched.
+  const [leadLimit, setLeadLimit] = useState('50');
+  // The feed shows 7 leads at a time; each "Load more leads" click reveals 7 more.
+  const [visibleLeadCount, setVisibleLeadCount] = useState(7);
 
   const [isScraping, setIsScraping] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
@@ -157,7 +215,28 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [checkoutPlan, setCheckoutPlan] = useState<UpgradePlan | null>(null);
 
-  // Entrance choreography: quick veil reveal on first visit, instant on repeat visits
+  // Export dropdown in the leads feed — closes on outside click / Escape.
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!exportMenuRef.current?.contains(event.target as Node)) setExportMenuOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setExportMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [exportMenuOpen]);
+
+  // Entrance choreography: first visit — black page, the prompt box rises in the
+  // viewport centre, glides home, then the rest of the page fades in. Repeat visits
+  // skip straight to the finished layout.
   const [entranceStage, setEntranceStage] = useState<'dark' | 'revealing' | 'done'>(() => {
     try {
       return sessionStorage.getItem('lp_dash_seen') ? 'done' : 'dark';
@@ -165,30 +244,69 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       return 'dark';
     }
   });
+  const promptCardRef = useRef<HTMLDivElement | null>(null);
+  const introPlayedRef = useRef(false);
+  const [introOffset, setIntroOffset] = useState<{ dx: number; dy: number } | null>(null);
+  const [introReady, setIntroReady] = useState(false);
+
+  // Measure the card's natural slot before paint and remember how far the viewport
+  // centre is, so the same element can start centred and glide into place (FLIP).
+  useLayoutEffect(() => {
+    if (entranceStage !== 'dark') return;
+    const el = promptCardRef.current;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!el || reduce) return;
+    window.scrollTo(0, 0);
+    const rect = el.getBoundingClientRect();
+    setIntroOffset({
+      dx: Math.round(window.innerWidth / 2 - (rect.left + rect.width / 2)),
+      dy: Math.round(window.innerHeight / 2 - (rect.top + rect.height / 2)),
+    });
+    const raf = window.requestAnimationFrame(() => setIntroReady(true));
+    return () => window.cancelAnimationFrame(raf);
+  }, [entranceStage]);
 
   useEffect(() => {
-    if (entranceStage === 'done') return;
+    if (entranceStage !== 'dark') return;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
       setEntranceStage('done');
       return;
     }
+    introPlayedRef.current = true;
     try {
       sessionStorage.setItem('lp_dash_seen', '1');
     } catch {
       // ignore
     }
-    const t1 = window.setTimeout(() => setEntranceStage('revealing'), 380);
-    const t2 = window.setTimeout(() => setEntranceStage('done'), 780);
+    // 0-0.8s: box floats in at the centre · 0.8-2.0s: glides home ·
+    // 1.95-2.7s: black veil fades · 2.75s: page is fully live.
+    const t1 = window.setTimeout(() => setEntranceStage('revealing'), 800);
+    const t2 = window.setTimeout(() => setEntranceStage('done'), 2750);
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
     };
-  }, [entranceStage]);
+    // Run once, keyed to the initial stage only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const effectiveLimit =
-    leadLimitSelect === 'custom'
-      ? Math.min(1000, Math.max(1, Math.floor(Number(customLimit))))
-      : Number(leadLimitSelect);
+  const introActive = entranceStage !== 'done';
+  const cardIntroStyle: React.CSSProperties | undefined =
+    introActive && introOffset
+      ? {
+          transform:
+            entranceStage === 'dark'
+              ? `translate(${introOffset.dx}px, ${introOffset.dy}px) scale(${introReady ? 1.06 : 0.92})`
+              : 'translate(0px, 0px) scale(1)',
+          opacity: entranceStage === 'dark' ? (introReady ? 1 : 0) : 1,
+          transition:
+            entranceStage === 'dark'
+              ? 'transform 0.75s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.55s ease'
+              : 'transform 1.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.5s ease',
+          zIndex: 60,
+          willChange: 'transform, opacity',
+        }
+      : undefined;
 
   const hasWebsiteIntel = useMemo(
     () => currentJob.leads.some((lead) => Boolean(lead.websiteIntel)),
@@ -216,6 +334,19 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     return { matched, bonus };
   }, [currentJob.leads]);
 
+  // Counts shown on the feed filter pills.
+  const leadFilterCounts = useMemo(() => {
+    let noweb = 0;
+    let email = 0;
+    let hot = 0;
+    for (const lead of currentJob.leads) {
+      if (lead.noWebsite) noweb += 1;
+      if (lead.email) email += 1;
+      if (lead.hot) hot += 1;
+    }
+    return { all: currentJob.leads.length, noweb, email, hot };
+  }, [currentJob.leads]);
+
   const filteredLeads = useMemo(() => {
     return currentJob.leads.filter((lead) => {
       if (filterMode === 'matched' && lead.websiteIntel?.status !== 'matched') return false;
@@ -241,10 +372,41 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     });
   }, [currentJob.leads, filterMode, searchQuery]);
 
+  // Only the first 7 matching leads are rendered until "Load more leads" is clicked.
+  const visibleLeads = useMemo(
+    () => filteredLeads.slice(0, visibleLeadCount),
+    [filteredLeads, visibleLeadCount]
+  );
+
+  // Start every new job / filter at 7 visible leads again.
+  useEffect(() => {
+    setVisibleLeadCount(7);
+  }, [currentJob.id, filterMode, searchQuery]);
+
+  // Demo/preview data has extra sample leads that only appear after "Load more".
+  const hasMorePreviewLeads = useMemo(() => {
+    if (!isPreviewData) return false;
+    const existingIds = new Set(currentJob.leads.map((l) => l.id));
+    return EXTRA_PREVIEW_LEADS.some((l) => !existingIds.has(l.id));
+  }, [isPreviewData, currentJob.leads]);
+
   const realJobHistory = useMemo(
     () => jobHistory.filter((j) => j.id !== INITIAL_JOB.id && j.id !== 'ready_empty'),
     [jobHistory]
   );
+
+  const panelDateLabel = useMemo(() => {
+    const raw = currentJob.createdAt;
+    if (!raw) return '—';
+    const date = new Date(raw);
+    if (Number.isNaN(date.getTime())) return raw;
+    return date.toLocaleDateString('en-GB', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  }, [currentJob.createdAt]);
 
   const isResettingOverview = pendingStartPrompt !== null;
   const overviewLocationLabel = isResettingOverview
@@ -329,24 +491,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       return;
     }
 
-    if (leadLimitSelect === 'custom') {
-      const parsedCustom = Number(customLimit);
-      if (!customLimit.trim() || !Number.isFinite(parsedCustom) || parsedCustom < 1 || parsedCustom > 1000) {
-        setScrapeError('Custom lead limit must be between 1 and 1000.');
-        onToast('Custom lead limit must be between 1 and 1000.');
-        return;
-      }
+    const parsedLeadLimit = Number(leadLimit);
+    if (!leadLimit.trim() || !Number.isFinite(parsedLeadLimit) || parsedLeadLimit < 1 || parsedLeadLimit > 1000) {
+      setScrapeError('Lead limit must be between 1 and 1000.');
+      onToast('Lead limit must be between 1 and 1000.');
+      return;
     }
 
-    // If the user explicitly wrote a count in the prompt (e.g. "5 dentists in Dallas, TX")
-    // and did NOT pick a Custom limit, let the backend AI Planner honor the prompt's count.
-    const promptHasExplicitCount = /^\s*\d+\b|\b\d+\s+(?:leads?|results?|businesses?)\b/i.test(query);
-    const payloadTargetLeads =
-      leadLimitSelect === 'custom'
-        ? effectiveLimit
-        : promptHasExplicitCount
-        ? undefined
-        : effectiveLimit;
+    // The lead-count field is the source of truth: scrape exactly this many leads.
+    const payloadTargetLeads = Math.floor(parsedLeadLimit);
 
     if (eventSourceRef.current) {
       eventSourceRef.current.close();
@@ -469,11 +622,19 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
   const handleLoadMore = async () => {
     if (isLoadingMore) return;
+
+    // Reveal the next 7 leads that are already loaded on the client.
+    if (visibleLeadCount < filteredLeads.length) {
+      setVisibleLeadCount((count) => count + 7);
+      return;
+    }
+
     if (isPreviewData) {
       const existingIds = new Set(currentJob.leads.map((l) => l.id));
       const remaining = EXTRA_PREVIEW_LEADS.filter((l) => !existingIds.has(l.id));
       if (remaining.length > 0) {
         onAppendLeads(remaining);
+        setVisibleLeadCount((count) => count + 7);
         onToast(`Loaded ${remaining.length} more local leads`);
         return;
       }
@@ -496,6 +657,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
       if (fresh.length > 0) {
         onAppendLeads(fresh, currentJob.id);
+        setVisibleLeadCount((count) => count + 7);
         onToast(`Loaded ${fresh.length} more leads from this job`);
       } else {
         onToast('All saved leads from this job are already shown. Start a new scrape for more.');
@@ -583,7 +745,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   };
 
   return (
-    <div className="bg-page text-ink font-body antialiased min-h-screen flex flex-col overflow-x-clip">
+    <div
+      className={`dash-v2 bg-page text-ink font-body antialiased min-h-screen flex flex-col overflow-x-clip${
+        entranceStage !== 'done' ? ' dash-intro' : ''
+      }`}
+    >
       <WorkspaceHeader
         activeRoute="dashboard"
         onNavigate={onNavigate}
@@ -594,117 +760,135 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         onSignOut={onSignOut}
       />
 
-      {/* MAIN SINGLE-COLUMN WORKSPACE (max-width 1180px, sections 44px apart) */}
-      <main id="top" className="flex-1 w-full max-w-[1180px] mx-auto px-6 py-12 flex flex-col gap-11">
-        {/* 2. CENTERED GREETING & 3. GEMINI-STYLE PROMPT BOX */}
-        <section className="flex flex-col items-center gap-7">
-          <div className="dash-later dl-1 text-center max-w-3xl flex flex-col gap-3">
-            <h1 className="font-hero-display text-hero-display-dash text-ink tracking-tight text-balance">
-              Find local businesses <em className="italic font-semibold">worth pitching.</em>
-            </h1>
-            <p className="font-body text-body-lg text-muted max-w-2xl mx-auto">
-              Search Google Maps, collect public emails directly from business websites, and check each site before you
-              pitch.
-            </p>
-          </div>
+      <main id="top" className="dv2-main flex flex-col">
+        {/* 01 · hero + search brief */}
+        <section className="dv2-hero" aria-labelledby="hero-title">
+          <span className="dv2-eyebrow dash-later dl-1">
+            <span className="dv2-dot" aria-hidden="true" />
+            Google Maps · Lead intelligence
+          </span>
 
-          {/* Prompt Box: max-width 980px, white/cream-light, 26px radius, 20px padding */}
-          <div className="dash-spot-wrap">
-            <div aria-hidden="true" className="dash-spot-glow" />
-            {entranceStage !== 'done' && (
-              <div
-                aria-hidden="true"
-                className={`dash-ring${entranceStage === 'revealing' ? ' is-fading' : ''}`}
-              />
-            )}
-            <div className="dash-hero-card relative z-10 w-full max-w-[980px] bg-card border border-hairline rounded-prompt p-5 flex flex-col gap-4">
-            <textarea
-              id="prompt-input"
-              rows={2}
-              value={promptInput}
-              onChange={(e) => setPromptInput(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                  e.preventDefault();
-                  handleStartScraping();
-                }
-              }}
-              placeholder="e.g. Plumbers in East London with no website"
-              aria-label="Search prompt"
-              className="w-full px-3 py-2 border-0 bg-transparent text-ink font-body text-body-lg placeholder:text-muted focus:ring-0 focus:outline-none resize-none"
-            />
-            <p className="-mt-1 px-3 font-body text-label-xs text-muted">
-              Say what you want in plain English. Add “with email” for verified emails only, or
-              “no website” for businesses that need a site.
-            </p>
+          <h1 id="hero-title" className="dash-later dl-1">
+            Find local businesses <em>worth pitching.</em>
+          </h1>
 
-            {scrapeError && (
-              <div className="px-3.5 py-2.5 rounded-sm bg-accent-red-bg border border-accent-red/20 text-accent-red font-body text-body-sm">
-                {scrapeError}
-              </div>
-            )}
+          <p className="dv2-lede dash-later dl-1">
+            Search Google Maps, collect public emails from business websites, and check every site before you pitch.
+          </p>
 
-            {/* Chips Row + Start Scraping */}
-            <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 pt-3 border-t border-hairline">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="dash-chip dc-1 relative inline-flex items-center">
-                  <span
-                    className="material-symbols-outlined text-[16px] text-muted absolute left-3 pointer-events-none"
-                    aria-hidden="true"
-                  >
-                    format_list_numbered
-                  </span>
-                  <select
-                    aria-label="Lead limit"
-                    value={leadLimitSelect}
-                    onChange={(e) =>
-                      setLeadLimitSelect(e.target.value as '100' | '250' | '500' | 'custom')
+          <div className={`dv2-prompt-stage${entranceStage !== 'done' ? ' is-intro-stage' : ''}`}>
+            <div className="dv2-prompt-topline dash-later dl-1">
+              <span className="dv2-prompt-kicker">
+                <i aria-hidden="true" />
+                01 · Search brief
+              </span>
+              <span className="dv2-prompt-rule" aria-hidden="true" />
+            </div>
+
+            <div
+              ref={promptCardRef}
+              className={`dv2-prompt-shell ${
+                entranceStage !== 'done'
+                  ? 'is-intro pointer-events-none'
+                  : introPlayedRef.current
+                  ? 'is-intro-done'
+                  : ''
+              }`}
+              style={cardIntroStyle}
+            >
+              {/* Double comet of light orbiting the whole card */}
+              <div aria-hidden="true" className="dv2-prompt-orbit" />
+
+              <div className="dv2-prompt-card">
+                <div aria-hidden="true" className="dv2-prompt-aurora" />
+                <div aria-hidden="true" className="dv2-prompt-grain" />
+                <div aria-hidden="true" className="dv2-prompt-grid" />
+                <span aria-hidden="true" className="dv2-prompt-corner tl" />
+                <span aria-hidden="true" className="dv2-prompt-corner tr" />
+                <span aria-hidden="true" className="dv2-prompt-corner bl" />
+                <span aria-hidden="true" className="dv2-prompt-corner br" />
+
+                <textarea
+                  id="prompt-input"
+                  rows={3}
+                  value={promptInput}
+                  onChange={(e) => setPromptInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      handleStartScraping();
                     }
-                    className="appearance-none bg-none pl-8 pr-8 py-1.5 rounded-full border border-hairline bg-page text-ink font-body text-body-sm focus:border-brand-blue focus:ring-0 cursor-pointer"
-                  >
-                    <option value="100">100 leads per search</option>
-                    <option value="250">250 leads per search</option>
-                    <option value="500">500 leads per search</option>
-                    <option value="custom">Custom limit</option>
-                  </select>
-                  <span
-                    className="material-symbols-outlined text-[18px] text-muted absolute right-2.5 pointer-events-none"
-                    aria-hidden="true"
-                  >
-                    expand_more
-                  </span>
-                </div>
-
-                {leadLimitSelect === 'custom' && (
-                  <input
-                    id="custom-lead-limit"
-                    type="number"
-                    min={1}
-                    max={1000}
-                    value={customLimit}
-                    onChange={(e) => setCustomLimit(e.target.value)}
-                    aria-label="Custom lead limit"
-                    className="w-24 px-3 py-1.5 rounded-full border border-hairline bg-page text-ink font-mono text-body-sm focus:border-brand-blue focus:outline-none tabular-nums"
-                  />
-                )}
-
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-hairline bg-page text-muted font-body text-body-sm">
-                  <span className="material-symbols-outlined text-[16px] text-brand-blue" aria-hidden="true">
-                    auto_awesome
-                  </span>
-                  <span>LeadPulse reads your prompt and works out emails, website checks and SEO for you</span>
-                </span>
+                  }}
+                  placeholder="e.g. Plumbers in East London with no website"
+                  aria-label="Search prompt"
+                  aria-keyshortcuts="Enter"
+                  className="dv2-prompt-textarea"
+                />
               </div>
+            </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+            {/* Controls below the prompt box */}
+            <div
+              className={`dv2-prompt-controls transition-opacity duration-700 ${
+                entranceStage !== 'done' ? 'opacity-0 pointer-events-none' : 'opacity-100'
+              }`}
+            >
+              <label className="dv2-lead-count" htmlFor="lead-limit-input">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 6h13" />
+                  <path d="M8 12h13" />
+                  <path d="M8 18h13" />
+                  <path d="M3 6h.01" />
+                  <path d="M3 12h.01" />
+                  <path d="M3 18h.01" />
+                </svg>
+                <input
+                  id="lead-limit-input"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={1000}
+                  value={leadLimit}
+                  onChange={(e) => setLeadLimit(e.target.value)}
+                  placeholder="50"
+                  aria-label="How many leads do you want?"
+                />
+                <span>leads</span>
+              </label>
+
+              <span className="dv2-helper-line">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m12 3-1.7 5.1a2 2 0 0 1-1.2 1.2L4 11l5.1 1.7a2 2 0 0 1 1.2 1.2L12 19l1.7-5.1a2 2 0 0 1 1.2-1.2L20 11l-5.1-1.7a2 2 0 0 1-1.2-1.2z" />
+                  <path d="M19 3v3" />
+                  <path d="M17.5 4.5h3" />
+                </svg>
+                LeadPulse reads your prompt and works out emails, website checks and SEO for you
+              </span>
+
+              <div className="dv2-cta-group">
                 {activeJobId && (
                   <button
                     type="button"
                     disabled={isStopping}
                     onClick={handleStopScraping}
-                    className="h-12 px-4 rounded-full border border-accent-red bg-accent-red-bg text-accent-red font-body text-body-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90 disabled:opacity-60 disabled:cursor-wait whitespace-nowrap"
+                    className="dv2-stop-btn"
                   >
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
                       stop_circle
                     </span>
                     <span>{isStopping ? 'Stopping...' : 'Stop'}</span>
@@ -715,392 +899,487 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   disabled={isScraping}
                   aria-busy={isScraping}
                   onClick={handleStartScraping}
-                  className={`h-12 px-6 rounded-full brand-gradient-btn text-card font-body text-body-md font-semibold inline-flex items-center gap-2 cursor-pointer hover:opacity-95 transition-opacity shrink-0 disabled:opacity-60 disabled:cursor-progress whitespace-nowrap ${isScraping ? 'harvest-active' : ''}`}
+                  className={`dv2-start-btn${isScraping ? ' harvest-active' : ''}`}
                 >
-                  <span
-                    className={`material-symbols-outlined text-[18px] ${isScraping ? 'animate-spin' : ''}`}
-                    aria-hidden="true"
-                  >
-                    {isScraping ? 'progress_activity' : 'bolt'}
-                  </span>
+                  {isScraping ? (
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                      className="animate-spin"
+                      aria-hidden="true"
+                    >
+                      <path d="M21 12a9 9 0 1 1-6.2-8.56" />
+                    </svg>
+                  ) : (
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.9"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="m13 2-9 12h7l-1 8 9-12h-7z" />
+                    </svg>
+                  )}
                   <span>{isScraping ? 'Searching...' : 'Start search'}</span>
+                  {!isScraping && (
+                    <kbd className="dv2-start-kbd" aria-hidden="true">
+                      ↵
+                    </kbd>
+                  )}
                 </button>
               </div>
             </div>
-            <p className="px-1 font-body text-label-xs text-muted">
-              1 credit = 1 lead · Uses up to {effectiveLimit.toLocaleString()} credits for this search
-              (only charged for saved leads; zero-result searches cost 0 credits).
-            </p>
-            {liveStatusText && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="mx-1 mb-1 px-3.5 py-2.5 rounded-card-sm bg-accent-blue-bg border border-brand-blue/25 flex items-center justify-between gap-2.5 harvest-status-box"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="relative flex w-2.5 h-2.5 shrink-0" aria-hidden="true">
-                    <span className="absolute inline-flex w-full h-full rounded-full bg-brand-blue opacity-60 animate-ping" />
-                    <span className="relative inline-flex w-2.5 h-2.5 rounded-full bg-brand-blue" />
-                  </span>
-                  <span className="font-mono text-label-xs font-bold text-brand-blue tracking-wide truncate">
-                    {liveStatusText}
-                  </span>
-                </div>
-                {activeJobId && (
-                  <button
-                    type="button"
-                    disabled={isStopping}
-                    onClick={handleStopScraping}
-                    className="px-3 py-1 rounded-full border border-accent-red bg-accent-red-bg text-accent-red font-body text-label-xs font-semibold cursor-pointer hover:opacity-90 disabled:opacity-60 shrink-0"
+
+            {(scrapeError || liveStatusText || planSteps.length > 0) && (
+              <div className="dv2-prompt-alerts">
+                {scrapeError && (
+                  <div className="px-4 py-3 rounded-[16px] bg-accent-red-bg border border-accent-red/20 text-accent-red font-body text-body-sm">
+                    {scrapeError}
+                  </div>
+                )}
+
+                {liveStatusText && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="px-4 py-3 rounded-[16px] bg-accent-blue-bg border border-brand-blue/25 flex items-center justify-between gap-2.5 harvest-status-box"
                   >
-                    {isStopping ? 'Stopping...' : 'Stop Job'}
-                  </button>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="relative flex w-2.5 h-2.5 shrink-0" aria-hidden="true">
+                        <span className="absolute inline-flex w-full h-full rounded-full bg-brand-blue opacity-60 animate-ping" />
+                        <span className="relative inline-flex w-2.5 h-2.5 rounded-full bg-brand-blue" />
+                      </span>
+                      <span className="font-mono text-label-xs font-bold text-brand-blue tracking-wide truncate">
+                        {liveStatusText}
+                      </span>
+                    </div>
+                    {activeJobId && (
+                      <button
+                        type="button"
+                        disabled={isStopping}
+                        onClick={handleStopScraping}
+                        className="px-3 py-1 rounded-full border border-accent-red bg-accent-red-bg text-accent-red font-body text-label-xs font-semibold cursor-pointer hover:opacity-90 disabled:opacity-60 shrink-0"
+                      >
+                        {isStopping ? 'Stopping...' : 'Stop Job'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {planSteps.length > 0 && (
+                  <div className="px-4 py-3 rounded-[16px] bg-card border border-hairline flex flex-col gap-1.5">
+                    <span className="font-body text-label-xs font-semibold text-muted uppercase tracking-wider">
+                      Search Plan
+                    </span>
+                    <ol className="flex flex-col gap-1">
+                      {planSteps.map((step, idx) => (
+                        <li key={idx} className="font-body text-body-sm text-ink flex items-start gap-2">
+                          <span className="font-mono text-label-xs font-semibold text-brand-blue mt-0.5">
+                            {idx + 1}.
+                          </span>
+                          <span>{step}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
                 )}
               </div>
             )}
-            {planSteps.length > 0 && (
-              <div className="mx-1 mb-1 px-4 py-3 rounded-card-sm bg-page border border-hairline flex flex-col gap-1.5">
-                <span className="font-body text-label-xs font-semibold text-muted uppercase tracking-wider">
-                  Search Plan
-                </span>
-                <ol className="flex flex-col gap-1">
-                  {planSteps.map((step, idx) => (
-                    <li key={idx} className="font-body text-body-sm text-ink flex items-start gap-2">
-                      <span className="font-mono text-label-xs font-semibold text-brand-blue mt-0.5">
-                        {idx + 1}.
-                      </span>
-                      <span>{step}</span>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            )}
-            </div>
           </div>
 
-          {/* Suggestion Pills */}
-          <div className="dash-later dl-2 flex flex-col items-center gap-3">
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              {SUGGESTIONS.map((suggestion) => (
-                <button
-                  key={suggestion}
-                  type="button"
-                  onClick={() => setPromptInput(suggestion)}
-                  className="px-3.5 py-1.5 rounded-full bg-card border border-hairline text-ink font-body text-body-sm hover:border-brand-blue cursor-pointer transition-colors"
+          <div className="dv2-try-row dash-later dl-2">
+            <span className="dv2-try-label">Try a search</span>
+            {SUGGESTIONS.map((suggestion) => (
+              <button
+                key={suggestion}
+                type="button"
+                onClick={() => setPromptInput(suggestion)}
+                className="dv2-chip"
+              >
+                {suggestion}
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  aria-hidden="true"
                 >
-                  {suggestion}
-                </button>
-              ))}
-            </div>
+                  <path d="M12 5v14" />
+                  <path d="M5 12h14" />
+                </svg>
+              </button>
+            ))}
           </div>
         </section>
 
-        {/* 4. OVERVIEW SECTION */}
-        <section id="overview" aria-labelledby="overview-heading" className="dash-later dl-3 flex flex-col gap-5">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="flex flex-col gap-1">
-              <h2 id="overview-heading" className="font-headline text-h2 text-ink">
+        {/* 02 · overview */}
+        <section id="overview" aria-labelledby="overview-heading" className="dash-later dl-3 dv2-section">
+          <div className="dv2-sec-head">
+            <div>
+              <span className="dv2-sec-kicker">02 · Snapshot</span>
+              <h2 id="overview-heading" className="dv2-sec-title">
                 Overview
               </h2>
-              <p className="font-body text-body-md text-muted">
-                Results from your latest search — {overviewLocationLabel}
-              </p>
+              <p className="dv2-sec-sub">Results from your latest search — {overviewLocationLabel}</p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="dv2-sec-actions">
+              {realJobHistory.length >= 1 && (
+                <div className="dv2-select-wrap">
+                  <select
+                    id="job-switcher"
+                    value={currentJob.id}
+                    onChange={(e) => onSelectJob(e.target.value)}
+                    aria-label="My jobs"
+                    className="dv2-job-select"
+                  >
+                    {realJobHistory.map((job) => (
+                      <option key={job.id} value={job.id}>
+                        {job.locationLabel} · {job.totalLeads.toLocaleString()} leads · {job.createdAt}
+                      </option>
+                    ))}
+                  </select>
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m6 9 6 6 6-6" />
+                  </svg>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => setCheckoutPlan('Pro')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full brand-gradient-btn text-card font-body text-body-sm font-semibold cursor-pointer hover:opacity-95 transition-opacity"
+                className="dv2-text-link"
               >
-                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                  upgrade
-                </span>
-                Upgrade Plan
-              </button>
-              {realJobHistory.length >= 1 && (
-                <div className="flex items-center gap-2">
-                  <label htmlFor="job-switcher" className="font-mono text-label-xs text-muted uppercase">
-                    My Jobs:
-                  </label>
-                <select
-                  id="job-switcher"
-                  value={currentJob.id}
-                  onChange={(e) => onSelectJob(e.target.value)}
-                  className="px-3 py-1.5 rounded-sm bg-card border border-hairline font-body text-body-sm text-ink focus:border-brand-blue focus:outline-none cursor-pointer"
+                Upgrade plan
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
                 >
-                  {realJobHistory.map((job) => (
-                    <option key={job.id} value={job.id}>
-                      {job.locationLabel} · {job.totalLeads.toLocaleString()} leads · {job.createdAt}
-                    </option>
-                  ))}
-                </select>
-                </div>
-              )}
+                  <path d="M7 17 17 7" />
+                  <path d="M9 7h8v8" />
+                </svg>
+              </button>
             </div>
           </div>
 
-          {/* Four Stat Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
-            <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col justify-between gap-3">
-              <span className="font-body text-body-sm text-muted">Total Leads Found</span>
-              <span className="font-mono text-stat text-ink tabular-nums">
-                {displayedTotalLeads.toLocaleString()}
-              </span>
-              <div className="w-full h-1.5 rounded-full bg-page overflow-hidden">
-                <div className="h-full brand-gradient" style={{ width: displayedTotalLeads > 0 ? '100%' : '0%' }} />
-              </div>
-            </article>
+          <div className="dv2-stat-panel">
+            <div className="dv2-stat-panel-head">
+              <span>Latest search</span>
+              <span className="dv2-panel-loc">{overviewLocationLabel}</span>
+              <span>{panelDateLabel}</span>
+            </div>
 
-            <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col justify-between gap-3">
-              <span className="font-body text-body-sm text-muted">No Website — Ready to Pitch</span>
-              <span className="font-mono text-stat text-accent-amber tabular-nums">
-                {displayedNoWebCount.toLocaleString()}
-              </span>
-              <div className="w-full h-1.5 rounded-full bg-page overflow-hidden">
-                <div className="h-full bg-accent-amber" style={{ width: `${noWebPercent}%` }} />
-              </div>
-            </article>
-
-            <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col justify-between gap-3">
-              <span className="font-body text-body-sm text-muted">Emails Found</span>
-              <span className="font-mono text-stat text-accent-green tabular-nums">
-                {displayedEmailCount.toLocaleString()}
-              </span>
-              <div className="w-full h-1.5 rounded-full bg-page overflow-hidden">
-                <div className="h-full bg-accent-green" style={{ width: `${emailPercent}%` }} />
-              </div>
-            </article>
-
-            <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col justify-between gap-3">
-              <span className="font-body text-body-sm text-muted">Have a reachable website</span>
-              <span className="font-mono text-stat text-accent-blue tabular-nums">
-                {displayedTotalLeads > 0 ? `${hasWebsitePercent}%` : '—'}
-              </span>
-              <div className="w-full h-1.5 rounded-full bg-page overflow-hidden">
-                <div
-                  className="h-full brand-gradient"
-                  style={{ width: `${hasWebsitePercent}%` }}
-                />
-              </div>
-            </article>
+            <div className="dv2-stat-grid">
+              <StatRing
+                value={displayedTotalLeads.toLocaleString()}
+                percent={displayedTotalLeads > 0 ? 100 : 0}
+                label="Total leads found"
+                note="Every business in this search"
+                from="#0BB07B"
+                to="#38BDF8"
+              />
+              <StatRing
+                value={displayedNoWebCount.toLocaleString()}
+                percent={noWebPercent}
+                label="No website"
+                note="Ready to pitch today"
+                from="#F59E0B"
+                to="#B45309"
+              />
+              <StatRing
+                value={displayedEmailCount.toLocaleString()}
+                percent={emailPercent}
+                label="Emails found"
+                note="Public contacts verified"
+                from="#34D399"
+                to="#0E9FE8"
+              />
+              <StatRing
+                value={displayedTotalLeads > 0 ? `${hasWebsitePercent}%` : '—'}
+                percent={hasWebsitePercent}
+                label="Reachable website"
+                note="Of this search has a live site"
+                from="#38BDF8"
+                to="#2563EB"
+              />
+            </div>
           </div>
         </section>
 
-        {/* 5. LIVE LEADS FEED */}
-        <section id="leads" aria-labelledby="feed-heading" className="dash-later dl-4 flex flex-col gap-5">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="flex flex-col gap-1">
-              <div className="flex flex-wrap items-center gap-3">
-                <h2 id="feed-heading" className="font-headline text-h2 text-ink">
+        {/* 03 · live leads feed */}
+        <section id="leads" aria-labelledby="feed-heading" className="dash-later dl-4 dv2-section flex flex-col gap-5">
+          <header className="lf-head">
+            <div>
+              <span className="dv2-sec-kicker">03 · Lead feed</span>
+              <div className="dv2-title-row">
+                <h2 id="feed-heading" className="dv2-sec-title">
                   Your leads
                 </h2>
+                <span className="lf-count">{currentJob.leads.length}</span>
                 {isScraping && (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent-red-bg text-live-red font-mono text-label-xs">
-                    <span className="w-2 h-2 rounded-full bg-live-red animate-pulse" />
-                    <span>LIVE</span>
+                  <span className="lf-live">
+                    <span className="lf-live-dot" aria-hidden="true" />
+                    Live
                   </span>
                 )}
-                <span className="px-2.5 py-0.5 rounded-sm bg-page border border-hairline font-mono text-label-xs text-muted">
-                  {isPreviewData ? 'SAMPLE DATA' : 'SAVED RESULTS'}
-                </span>
+                <span className="lf-tag">{isPreviewData ? 'Sample' : 'Saved'}</span>
               </div>
-              <p className="font-body text-body-md text-muted">
-                Newest first. Every lead shows the website check, email and SEO score where we could
-                get them.
+              <p className="lf-lede">
+                Every lead checked for website, email and SEO — newest first.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  exportLeadsToCsv(filteredLeads, 'leadpulse-feed.csv');
-                  onToast(`Exported ${filteredLeads.length} filtered leads to CSV`);
-                }}
-                className="px-3.5 py-2 rounded-sm bg-card border border-hairline text-ink font-body text-body-sm hover:border-brand-blue cursor-pointer whitespace-nowrap"
-              >
-                Download shown leads (CSV)
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!isPreviewData) {
-                    const seoParam = hasSeoReports ? '&include_seo=true' : '';
-                    const res = await apiFetch(`/api/scrape/download/${currentJob.id}?format=xlsx${seoParam}`);
-                    if (res.ok) {
-                      const blob = await res.blob();
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = `leads_${currentJob.id}.xlsx`;
-                      a.click();
-                      URL.revokeObjectURL(url);
-                      onToast(`Exported ${currentJob.leads.length} leads to Excel XLSX`);
-                      return;
-                    }
-                  }
-                  exportLeadsToXlsx(currentJob.leads, 'leadpulse-leads.xlsx');
-                  onToast(`Exported ${currentJob.leads.length} leads to Excel XLSX`);
-                }}
-                className="px-3.5 py-2 rounded-sm bg-card border border-hairline text-ink font-body text-body-sm hover:border-brand-blue cursor-pointer whitespace-nowrap"
-              >
-                Download Excel (XLSX)
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!isPreviewData) {
-                    const seoParam = hasSeoReports ? '&include_seo=true' : '';
-                    const res = await apiFetch(`/api/scrape/download/${currentJob.id}?format=csv${seoParam}`);
-                    if (res.ok) {
-                      const blob = await res.blob();
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = `leads_${currentJob.id}.csv`;
-                      a.click();
-                      URL.revokeObjectURL(url);
-                      onToast(`Exported all ${currentJob.leads.length} leads to CSV`);
-                      return;
-                    }
-                  }
-                  exportLeadsToCsv(currentJob.leads, 'leadpulse-all-leads.csv');
-                  onToast(`Exported all ${currentJob.leads.length} leads to CSV`);
-                }}
-                className="px-4 py-2 rounded-sm brand-gradient-btn text-card font-body text-body-sm font-semibold cursor-pointer whitespace-nowrap"
-              >
-                Download all leads (CSV)
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!isPreviewData && currentJob.id !== 'ready_empty') {
-                    const res = await apiFetch(`/api/scrape/download/${currentJob.id}?format=json`);
-                    if (res.ok) {
-                      const blob = await res.blob();
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = `leads_${currentJob.id}.json`;
-                      a.click();
-                      URL.revokeObjectURL(url);
-                      onToast(`Exported ${displayedTotalLeads} leads to JSON`);
-                      return;
-                    }
-                  }
-                  const blob = new Blob([JSON.stringify(currentJob.leads, null, 2)], {
-                    type: 'application/json',
-                  });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = 'leadpulse-leads.json';
-                  a.click();
-                  URL.revokeObjectURL(url);
-                  onToast(`Exported ${currentJob.leads.length} leads to JSON`);
-                }}
-                className="px-3.5 py-2 rounded-sm bg-card border border-hairline text-ink font-body text-body-sm font-semibold hover:border-brand-blue cursor-pointer whitespace-nowrap"
-              >
-                Download JSON
-              </button>
+            <div className="lf-actions">
+              <div className={`lf-export${exportMenuOpen ? ' is-open' : ''}`} ref={exportMenuRef}>
+                <button
+                  type="button"
+                  className="lf-export-btn"
+                  aria-haspopup="true"
+                  aria-expanded={exportMenuOpen}
+                  onClick={() => setExportMenuOpen((open) => !open)}
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 3v12" />
+                    <path d="m7 10 5 5 5-5" />
+                    <path d="M4 19h16" />
+                  </svg>
+                  Export
+                  <svg
+                    className="lf-chev"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m6 9 6 6 6-6" />
+                  </svg>
+                </button>
+
+                {exportMenuOpen && (
+                  <div className="lf-export-menu" role="menu" aria-label="Export leads">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        exportLeadsToCsv(filteredLeads, 'leadpulse-feed.csv');
+                        onToast(`Exported ${filteredLeads.length} filtered leads to CSV`);
+                      }}
+                    >
+                      Shown leads <span className="lf-menu-tag">CSV</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={async () => {
+                        setExportMenuOpen(false);
+                        if (!isPreviewData) {
+                          const seoParam = hasSeoReports ? '&include_seo=true' : '';
+                          const res = await apiFetch(`/api/scrape/download/${currentJob.id}?format=xlsx${seoParam}`);
+                          if (res.ok) {
+                            const blob = await res.blob();
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = `leads_${currentJob.id}.xlsx`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                            onToast(`Exported ${currentJob.leads.length} leads to Excel XLSX`);
+                            return;
+                          }
+                        }
+                        exportLeadsToXlsx(currentJob.leads, 'leadpulse-leads.xlsx');
+                        onToast(`Exported ${currentJob.leads.length} leads to Excel XLSX`);
+                      }}
+                    >
+                      Excel workbook <span className="lf-menu-tag">XLSX</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={async () => {
+                        setExportMenuOpen(false);
+                        if (!isPreviewData) {
+                          const seoParam = hasSeoReports ? '&include_seo=true' : '';
+                          const res = await apiFetch(`/api/scrape/download/${currentJob.id}?format=csv${seoParam}`);
+                          if (res.ok) {
+                            const blob = await res.blob();
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = `leads_${currentJob.id}.csv`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                            onToast(`Exported all ${currentJob.leads.length} leads to CSV`);
+                            return;
+                          }
+                        }
+                        exportLeadsToCsv(currentJob.leads, 'leadpulse-all-leads.csv');
+                        onToast(`Exported all ${currentJob.leads.length} leads to CSV`);
+                      }}
+                    >
+                      All leads <span className="lf-menu-tag">CSV</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={async () => {
+                        setExportMenuOpen(false);
+                        if (!isPreviewData && currentJob.id !== 'ready_empty') {
+                          const res = await apiFetch(`/api/scrape/download/${currentJob.id}?format=json`);
+                          if (res.ok) {
+                            const blob = await res.blob();
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = `leads_${currentJob.id}.json`;
+                            a.click();
+                            URL.revokeObjectURL(url);
+                            onToast(`Exported ${displayedTotalLeads} leads to JSON`);
+                            return;
+                          }
+                        }
+                        const blob = new Blob([JSON.stringify(currentJob.leads, null, 2)], {
+                          type: 'application/json',
+                        });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = 'leadpulse-leads.json';
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        onToast(`Exported ${currentJob.leads.length} leads to JSON`);
+                      }}
+                    >
+                      Raw data <span className="lf-menu-tag">JSON</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
+          </header>
 
-          <p className="font-body text-label-xs text-muted -mt-1">
-            Excel is the best file for pitching. CSV opens in any spreadsheet. JSON is for
-            developers.
-          </p>
-
-          {/* Tabs + Search Field */}
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-1.5 bg-card border border-hairline rounded-md p-1">
+          {/* Filter tabs + search */}
+          <div className="lf-toolbar">
+            <div className="lf-filters" role="tablist" aria-label="Filter leads">
               {(
                 [
-                  { key: 'all', label: 'All leads' },
+                  { key: 'all', label: 'All', count: leadFilterCounts.all },
                   ...(!pendingStartPrompt && hasWebsiteIntel
                     ? [
                         {
                           key: 'matched' as const,
-                          label: `Matched to prompt (${intelCounts.matched})`,
+                          label: 'Matched',
+                          count: intelCounts.matched,
                         },
                         ...(intelCounts.bonus > 0
                           ? [
                               {
                                 key: 'bonus' as const,
-                                label: `Bonus — not sure (${intelCounts.bonus})`,
+                                label: 'Bonus',
+                                count: intelCounts.bonus,
                               },
                             ]
                           : []),
                       ]
                     : []),
-                  { key: 'noweb', label: 'No Website' },
-                  { key: 'email', label: 'With Email' },
-                  { key: 'hot', label: 'High priority' },
+                  { key: 'noweb', label: 'No website', count: leadFilterCounts.noweb },
+                  { key: 'email', label: 'With email', count: leadFilterCounts.email },
+                  { key: 'hot', label: 'Priority', count: leadFilterCounts.hot },
                 ] as const
               ).map((tab) => (
                 <button
                   key={tab.key}
                   type="button"
+                  role="tab"
+                  aria-selected={filterMode === tab.key}
                   onClick={() => setFilterMode(tab.key)}
-                  className={`px-3.5 py-1.5 rounded-sm font-body text-body-sm cursor-pointer transition-colors whitespace-nowrap ${
-                    filterMode === tab.key
-                      ? 'bg-ink text-card'
-                      : 'text-muted hover:text-ink'
-                  }`}
+                  title={
+                    tab.key === 'matched'
+                      ? 'Matched to prompt'
+                      : tab.key === 'bonus'
+                      ? 'Bonus — not sure'
+                      : undefined
+                  }
+                  className={`lf-filter${filterMode === tab.key ? ' is-active' : ''}`}
                 >
                   {tab.label}
+                  <span className="lf-filter-n">{tab.count}</span>
                 </button>
               ))}
             </div>
 
-            <div className="relative w-full sm:w-72 flex items-center">
-              <span
-                className="material-symbols-outlined text-[18px] text-muted absolute left-3 pointer-events-none"
-                aria-hidden="true"
-              >
+            <label className="lf-search">
+              <span className="material-symbols-outlined" aria-hidden="true">
                 search
               </span>
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search business, area or category"
+                placeholder="Search leads"
                 aria-label="Search business, area or category"
-                className="w-full pl-9 pr-3 py-2 rounded-sm bg-card border border-hairline text-ink font-body text-body-sm placeholder:text-muted focus:border-brand-blue focus:ring-0 focus:outline-none"
               />
-            </div>
+            </label>
           </div>
 
           {hasWebsiteIntel && (
-            <p className="font-body text-label-xs text-muted -mt-1">
-              “Matched to prompt” means the condition was confirmed on the website.
+            <p className="lf-note">
+              “Matched” means the condition was confirmed on the website.
               {intelCounts.bonus > 0
                 ? ' Bonus leads are extra and are not counted in your limit.'
                 : ''}
             </p>
           )}
 
-          {/* Lead Cards List */}
-          <div id="lead-cards-list" className="flex flex-col gap-3">
+          {/* Lead list */}
+          <div id="lead-cards-list" className="lf-list">
             {isScraping ? (
               Array.from({ length: 4 }).map((_, i) => (
-                <div
-                  key={`skeleton-${i}`}
-                  className="bg-card border border-hairline rounded-lg px-5 py-4 h-20 animate-pulse flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-4">
-                    <div className="w-11 h-11 rounded-md bg-hairline" />
-                    <div className="flex flex-col gap-2">
-                      <div className="w-48 h-4 rounded bg-hairline" />
-                      <div className="w-32 h-3 rounded bg-hairline" />
-                    </div>
+                <div key={`skeleton-${i}`} className="lf-row lf-row-skeleton" aria-hidden="true">
+                  <span className="lf-skel lf-skel-idx" />
+                  <span className="lf-skel lf-skel-avatar" />
+                  <div className="lf-lead">
+                    <span className="lf-skel lf-skel-title" />
+                    <span className="lf-skel lf-skel-meta" />
                   </div>
-                  <div className="w-40 h-6 rounded-full bg-hairline" />
+                  <div className="lf-side">
+                    <span className="lf-skel lf-skel-pill" />
+                  </div>
                 </div>
               ))
             ) : filteredLeads.length === 0 ? (
-              <div className="bg-card border border-hairline rounded-lg p-8 text-center flex flex-col items-center gap-3">
+              <div className="lf-empty">
                 <p className="font-headline text-card-title text-ink">
                   {currentJob.leads.length === 0
                     ? 'No businesses found for this search'
@@ -1109,7 +1388,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 <p className="font-body text-body-sm text-muted">
                   {currentJob.leads.length === 0
                     ? 'Try a broader location or different business category in the prompt box above.'
-                    : 'Try clearing your search query or switching back to All Leads.'}
+                    : 'Try clearing your search query or switching back to All.'}
                 </p>
                 {currentJob.leads.length > 0 && (
                   <button
@@ -1118,255 +1397,367 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       setFilterMode('all');
                       setSearchQuery('');
                     }}
-                    className="px-4 py-2 rounded-full bg-ink text-card font-body text-body-sm font-semibold cursor-pointer"
+                    className="lf-reset-btn"
                   >
                     Reset filters
                   </button>
                 )}
               </div>
             ) : (
-              filteredLeads.map((item) => (
-                <article
-                  key={item.id}
-                  className="bg-card border border-hairline rounded-lg px-5 py-4 flex flex-wrap items-center justify-between gap-4"
-                >
-                  <div className="flex items-center gap-4 min-w-0">
-                    <div
-                      className={`w-11 h-11 rounded-md ${item.tileBg} font-headline text-label-sm flex items-center justify-center shrink-0`}
-                    >
+              visibleLeads.map((item, index) => {
+                const isUnreachable = item.websiteStatusLabel === 'Unreachable Website';
+                const isNoWebsite =
+                  item.noWebsite ||
+                  item.websiteStatusLabel === 'NO WEBSITE' ||
+                  (!isUnreachable && !item.websiteUrl?.trim());
+                const seoScore = item.report?.seoHealthScore ?? null;
+                const cleanEvidence = item.websiteIntel
+                  ? item.websiteIntel.evidence.map(formatEvidenceForUser).filter(Boolean)
+                  : [];
+                const intelBits: string[] = [];
+                if (item.websiteIntel?.status === 'matched') {
+                  intelBits.push(`Matched · ${Math.round(item.websiteIntel.confidence * 100)}% sure`);
+                } else if (item.websiteIntel?.status === 'uncertain') {
+                  intelBits.push('Bonus · not sure');
+                } else if (item.websiteIntel?.status === 'unknown') {
+                  intelBits.push("Bonus · couldn't check");
+                }
+                if (item.websiteIntel?.platform && item.websiteIntel.platform !== 'unknown') {
+                  intelBits.push(`Built with ${item.websiteIntel.platform}`);
+                }
+                if (cleanEvidence.length > 0) {
+                  intelBits.push(`Proof: ${cleanEvidence.slice(0, 2).join(' · ')}`);
+                }
+
+                return (
+                  <article key={item.id} className="lf-row">
+                    <span className="lf-idx">{String(index + 1).padStart(2, '0')}</span>
+                    <span className={`lf-avatar ${item.tileBg}`} aria-hidden="true">
                       {item.initials}
-                    </div>
-                    <div className="flex flex-col gap-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-headline text-card-title text-ink">{item.name}</h3>
-                        <span className="inline-flex items-center gap-1 font-mono text-label-xs text-ink tabular-nums">
+                    </span>
+
+                    <div className="lf-lead">
+                      <div className="lf-lead-title">
+                        <h3 title={item.name}>{item.name}</h3>
+                        <span className="lf-rating" title="Google rating out of 5">
                           <span
-                            className="material-symbols-outlined text-[15px] text-star-gold"
+                            className="material-symbols-outlined lf-star"
                             style={{ fontVariationSettings: "'FILL' 1" }}
                             aria-hidden="true"
                           >
                             star
                           </span>
-                          <span title="Google rating out of 5">{item.rating} / 5</span>
+                          {item.rating}
                         </span>
+                        {item.hot && (
+                          <span className="lf-hot" title="High priority" aria-label="High priority">
+                            <span className="material-symbols-outlined" aria-hidden="true">
+                              local_fire_department
+                            </span>
+                          </span>
+                        )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-3 font-body text-body-sm text-muted">
+
+                      <div className="lf-meta">
                         <span>{item.area}</span>
-                        <span className="font-mono tabular-nums">{item.phone}</span>
-                      </div>
-                      {item.websiteIntel && item.websiteIntel.evidence.length > 0 && (() => {
-                        const cleanEvidence = item.websiteIntel.evidence
-                          .map(formatEvidenceForUser)
-                          .filter(Boolean);
-                        if (cleanEvidence.length === 0) return null;
-                        return (
-                          <p
-                            className="font-body text-label-xs text-muted break-words max-w-2xl"
-                            title={cleanEvidence.join(' • ')}
-                          >
-                            Proof from their website: {cleanEvidence.slice(0, 2).join(' · ')}
-                          </p>
-                        );
-                      })()}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {item.websiteIntel && (
-                      <>
-                        {item.websiteIntel.status === 'matched' && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-accent-green-bg text-accent-green font-mono text-label-xs whitespace-nowrap">
-                            Matched · {Math.round(item.websiteIntel.confidence * 100)}% sure
-                          </span>
-                        )}
-                        {item.websiteIntel.status === 'uncertain' && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-accent-amber-bg text-accent-amber font-mono text-label-xs whitespace-nowrap">
-                            Bonus · not sure
-                          </span>
-                        )}
-                        {item.websiteIntel.status === 'unknown' && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-page border border-hairline text-muted font-mono text-label-xs whitespace-nowrap">
-                            Bonus · couldn't check
-                          </span>
-                        )}
-                        {item.websiteIntel.platform && item.websiteIntel.platform !== 'unknown' && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-page border border-hairline text-ink font-mono text-label-xs whitespace-nowrap">
-                            Built with {item.websiteIntel.platform}
-                          </span>
-                        )}
-                      </>
-                    )}
-                    {(() => {
-                      const isUnreachable = item.websiteStatusLabel === 'Unreachable Website';
-                      const isNoWebsite =
-                        item.noWebsite ||
-                        item.websiteStatusLabel === 'NO WEBSITE' ||
-                        (!isUnreachable && !item.websiteUrl?.trim());
-                      if (isNoWebsite) {
-                        return (
-                          <span className="px-2.5 py-0.5 rounded-full bg-accent-red-bg text-accent-red font-mono text-label-xs whitespace-nowrap">
-                            NO WEBSITE
-                          </span>
-                        );
-                      }
-                      if (isUnreachable) {
-                        return (
-                          <span className="px-2.5 py-0.5 rounded-full bg-page border border-hairline text-muted font-mono text-label-xs whitespace-nowrap">
-                            Unreachable Website
-                          </span>
-                        );
-                      }
-                      return (
-                        <span className="px-2.5 py-0.5 rounded-full bg-accent-green-bg text-accent-green font-mono text-label-xs whitespace-nowrap">
-                          Has website
+                        <span className="lf-sep" aria-hidden="true">
+                          ·
                         </span>
-                      );
-                    })()}
+                        <span className="lf-phone">{item.phone}</span>
+                        <span className="lf-sep" aria-hidden="true">
+                          ·
+                        </span>
+                        {item.email ? (
+                          <button
+                            type="button"
+                            className="lf-email"
+                            title="Click to copy email"
+                            onClick={() => handleCopyEmail(item.email!)}
+                          >
+                            <span className="material-symbols-outlined" aria-hidden="true">
+                              content_copy
+                            </span>
+                            <span className="lf-email-text">{item.email}</span>
+                          </button>
+                        ) : (
+                          <span className="lf-email-none">No email found</span>
+                        )}
+                      </div>
 
-                    {item.report && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-accent-amber-bg text-accent-amber font-mono text-label-xs whitespace-nowrap">
-                        {item.report.seoHealthScore !== null
-                          ? `SEO ${item.report.seoHealthScore}/100`
-                          : item.report.isJsRendered
-                          ? 'SEO N/A (JS)'
-                          : 'SEO N/A'}
-                      </span>
-                    )}
+                      {intelBits.length > 0 && (
+                        <p className="lf-intel" title={intelBits.join(' · ')}>
+                          {intelBits.join(' · ')}
+                        </p>
+                      )}
+                    </div>
 
-                    {item.email && (
-                      <button
-                        type="button"
-                        onClick={() => handleCopyEmail(item.email!)}
-                        title="Click to copy email"
-                        className="px-2.5 py-0.5 rounded-full bg-accent-blue-bg text-accent-blue font-mono text-label-xs hover:opacity-85 cursor-pointer"
-                      >
-                        {item.email}
-                      </button>
-                    )}
+                    <div className="lf-side">
+                      {isNoWebsite ? (
+                        <span className="lf-status red">
+                          <i aria-hidden="true" />
+                          No website
+                        </span>
+                      ) : isUnreachable ? (
+                        <span className="lf-status muted">
+                          <i aria-hidden="true" />
+                          Unreachable
+                        </span>
+                      ) : (
+                        <span className="lf-status green">
+                          <i aria-hidden="true" />
+                          Website live
+                        </span>
+                      )}
 
-                    {item.hot && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-accent-amber-bg text-accent-amber font-mono text-label-xs whitespace-nowrap">
-                        HOT LEAD
-                      </span>
-                    )}
+                      {item.report && (
+                        <span className="lf-seo">
+                          <span className="lf-seo-label">SEO</span>
+                          {seoScore !== null ? (
+                            <span
+                              className="lf-seo-ring"
+                              style={{ '--p': seoScore } as React.CSSProperties}
+                              title={`SEO health ${seoScore}/100`}
+                            >
+                              <b>{seoScore}</b>
+                            </span>
+                          ) : (
+                            <span
+                              className="lf-seo-ring na"
+                              title={
+                                item.report.isJsRendered
+                                  ? 'Site is JavaScript-rendered'
+                                  : 'No SEO data'
+                              }
+                            >
+                              <b>N/A</b>
+                            </span>
+                          )}
+                        </span>
+                      )}
 
-                    {!item.noWebsite && item.websiteUrl && (
-                      <button
-                        type="button"
-                        disabled={downloadingPdfId === item.id}
-                        onClick={() => handleDownloadLeadPdf(item)}
-                        className="px-3 py-1 rounded-full bg-card border border-brand-blue text-brand-blue font-body text-label-xs font-semibold hover:bg-brand-blue hover:text-card inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60"
-                      >
-                        {downloadingPdfId === item.id ? 'Building PDF...' : 'Download SEO PDF'}
-                      </button>
-                    )}
+                      <div className="lf-row-actions">
+                        {!item.noWebsite && item.websiteUrl && (
+                          <button
+                            type="button"
+                            disabled={downloadingPdfId === item.id}
+                            onClick={() => handleDownloadLeadPdf(item)}
+                            title="Download SEO PDF"
+                            aria-label="Download SEO PDF"
+                            className="lf-icon-btn"
+                          >
+                            <svg
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.8"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              aria-hidden="true"
+                            >
+                              <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+                              <path d="M14 3v5h5" />
+                              <path d="M12 11v5" />
+                              <path d="m9.5 13.5 2.5 2.5 2.5-2.5" />
+                            </svg>
+                          </button>
+                        )}
 
-                    <button
-                      type="button"
-                      onClick={() => onOpenLeadSeo(item)}
-                      className="px-3 py-1 rounded-full bg-page border border-hairline text-ink font-body text-label-xs font-semibold hover:border-brand-blue inline-flex items-center cursor-pointer whitespace-nowrap"
-                    >
-                      View SEO report
-                    </button>
-                  </div>
-                </article>
-              ))
+                        <button
+                          type="button"
+                          onClick={() => onOpenLeadSeo(item)}
+                          className="lf-report-btn"
+                        >
+                          Report
+                          <svg
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <path d="M7 17 17 7" />
+                            <path d="M9 7h8v8" />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })
             )}
           </div>
 
-          {(isPreviewData || (currentJob.leads.length > 0 && currentJob.totalLeads > currentJob.leads.length)) && (
-            <div className="flex justify-center pt-1">
-              <button
-                type="button"
-                disabled={isLoadingMore}
-                onClick={handleLoadMore}
-                className="px-5 py-2.5 rounded-full bg-card border border-hairline text-ink font-body text-body-sm font-semibold hover:border-brand-blue cursor-pointer disabled:opacity-60"
-              >
-                {isLoadingMore ? 'Loading more leads...' : 'Load more leads'}
-              </button>
+          {filteredLeads.length > 0 && (
+            <div className="lf-foot">
+              {(visibleLeadCount < filteredLeads.length ||
+                hasMorePreviewLeads ||
+                (currentJob.leads.length > 0 && currentJob.totalLeads > currentJob.leads.length)) && (
+                <button
+                  type="button"
+                  disabled={isLoadingMore}
+                  onClick={handleLoadMore}
+                  className="lf-load-more"
+                >
+                  {isLoadingMore ? 'Loading more leads...' : 'Load more leads'}
+                  {!isLoadingMore && (
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 5v14" />
+                      <path d="M5 12h14" />
+                    </svg>
+                  )}
+                </button>
+              )}
+              <span className="lf-showing">
+                Showing <b>{visibleLeads.length}</b> of <b>{filteredLeads.length}</b> leads
+              </span>
             </div>
           )}
         </section>
 
-        {/* 7. FEATURE STRIP (4 ITEMS) */}
-        <section
-          aria-label="Platform capabilities"
-          className="dash-later dl-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch"
-        >
-          <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col gap-2">
-            <span className="material-symbols-outlined text-[22px] text-brand-blue" aria-hidden="true">
-              map
-            </span>
-            <h3 className="font-headline text-card-title text-ink">Google Maps Data</h3>
-            <p className="font-body text-body-sm text-muted text-balance">
-              Business name, Google rating, phone number and street address — collected for you.
-            </p>
-          </article>
+        {/* 04 · coverage */}
+        <section id="checks" aria-labelledby="checks-heading" className="dash-later dl-6 dv2-section">
+          <div className="dv2-sec-head">
+            <div>
+              <span className="dv2-sec-kicker">04 · Coverage</span>
+              <h2 id="checks-heading" className="dv2-sec-title">
+                What every search checks
+              </h2>
+              <p className="dv2-sec-sub">Four passes on every business — no extra clicks, no spreadsheets.</p>
+            </div>
+            <div className="dv2-sec-actions">
+              <span className="dv2-check-note">Included on every search</span>
+            </div>
+          </div>
 
-          <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col gap-2">
-            <span className="material-symbols-outlined text-[22px] text-brand-green" aria-hidden="true">
-              travel_explore
-            </span>
-            <h3 className="font-headline text-card-title text-ink">Website Scan</h3>
-            <p className="font-body text-body-sm text-muted text-balance">
-              Spot missing or unreachable websites, see what each site is built on, and find public emails.
-            </p>
-          </article>
+          <div className="dv2-checks-panel">
+            <article className="dv2-check">
+              <div className="dv2-check-top">
+                <span className="dv2-check-num">01</span>
+                <span className="dv2-check-icon" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3z" />
+                    <path d="M9 3v15" />
+                    <path d="M15 6v15" />
+                  </svg>
+                </span>
+              </div>
+              <h3>Google Maps data</h3>
+              <p>Name, rating, phone and street address — collected automatically for every result.</p>
+            </article>
 
-          <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col gap-2">
-            <span className="material-symbols-outlined text-[22px] text-accent-amber" aria-hidden="true">
-              speed
-            </span>
-            <h3 className="font-headline text-card-title text-ink">SEO Health Score</h3>
-            <p className="font-body text-body-sm text-muted text-balance">
-              Every website gets a 0–100 score (higher is better) so you can pitch the biggest fixes first.
-            </p>
-          </article>
+            <article className="dv2-check">
+              <div className="dv2-check-top">
+                <span className="dv2-check-num">02</span>
+                <span className="dv2-check-icon" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M3 12h18" />
+                    <path d="M12 3a15 15 0 0 1 0 18" />
+                    <path d="M12 3a15 15 0 0 0 0 18" />
+                  </svg>
+                </span>
+              </div>
+              <h3>Website scan</h3>
+              <p>Spot missing or unreachable sites, see what each is built on, and find public emails.</p>
+            </article>
 
-          <article className="h-full bg-card border border-hairline rounded-lg p-5 flex flex-col gap-2">
-            <span className="material-symbols-outlined text-[22px] text-brand-sky" aria-hidden="true">
-              auto_awesome
-            </span>
-            <h3 className="font-headline text-card-title text-ink">Pitch ideas included</h3>
-            <p className="font-body text-body-sm text-muted text-balance">
-              Each SEO report includes a ready-to-use opener based on the website and its rating gap.
-            </p>
-          </article>
+            <article className="dv2-check">
+              <div className="dv2-check-top">
+                <span className="dv2-check-num">03</span>
+                <span className="dv2-check-icon" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M4 18a8 8 0 1 1 16 0" />
+                    <path d="m12 14 3.5-3.5" />
+                    <circle cx="12" cy="14" r="1" />
+                  </svg>
+                </span>
+              </div>
+              <h3>SEO health score</h3>
+              <p>A 0–100 score for every live site, so you can pitch the biggest fixes first.</p>
+            </article>
+
+            <article className="dv2-check">
+              <div className="dv2-check-top">
+                <span className="dv2-check-num">04</span>
+                <span className="dv2-check-icon" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3z" />
+                    <path d="M19 3v3" />
+                    <path d="M17.5 4.5h3" />
+                  </svg>
+                </span>
+              </div>
+              <h3>Pitch ideas included</h3>
+              <p>Each SEO report includes a ready-to-use opener based on the site and its rating gap.</p>
+            </article>
+          </div>
         </section>
       </main>
 
-      {/* 8. FOOTER */}
       {/* Full-width wordmark band above the footer */}
       <WordmarkFooter />
 
-      <footer className="mt-auto border-t border-hairline bg-card">
-        <div className="max-w-[1180px] mx-auto px-6 py-6 flex flex-wrap items-center justify-between gap-4">
-          <p className="font-body text-body-sm text-muted">
-            LeadPulse — Google Maps lead generation, website scans and SEO audits.
-          </p>
-          <nav aria-label="Footer" className="flex items-center gap-6">
+      <footer className="dv2-site-foot">
+        <div className="dv2-foot-inner">
+          <div className="dv2-foot-brand">
+            <span className="dv2-foot-word">LeadPulse</span>
+            <span className="dv2-foot-note">Google Maps · Lead intelligence</span>
+          </div>
+          <nav className="dv2-foot-nav" aria-label="Footer">
             <button
               type="button"
               onClick={() => document.getElementById('overview')?.scrollIntoView({ behavior: 'smooth' })}
-              className="font-body text-body-sm text-muted hover:text-ink cursor-pointer"
             >
               Overview
             </button>
             <button
               type="button"
               onClick={() => document.getElementById('leads')?.scrollIntoView({ behavior: 'smooth' })}
-              className="font-body text-body-sm text-muted hover:text-ink cursor-pointer"
             >
               Leads
             </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('pricing')}
-              className="font-body text-body-sm text-muted hover:text-ink cursor-pointer"
-            >
+            <button type="button" onClick={() => onNavigate('pricing')}>
               Pricing
             </button>
           </nav>
+          <span className="dv2-foot-copy">© 2026 LeadPulse</span>
         </div>
       </footer>
 

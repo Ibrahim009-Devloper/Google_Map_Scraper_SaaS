@@ -201,7 +201,7 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('login', { authMode: 'login' })}
-                className="px-4 py-2 rounded-full bg-page border border-hairline text-ink font-body text-body-sm font-semibold hover:border-brand-blue transition-colors shrink-0 whitespace-nowrap cursor-pointer"
+                className="ws-login-btn px-4 py-2 rounded-full bg-page border border-hairline text-ink font-body text-body-sm font-semibold hover:border-brand-blue transition-colors shrink-0 whitespace-nowrap cursor-pointer"
               >
                 Log in
               </button>
