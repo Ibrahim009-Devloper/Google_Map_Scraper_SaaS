@@ -4,8 +4,11 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 function buildDerivedEarthMaps(image: HTMLImageElement) {
-  const width = Math.min(2048, image.naturalWidth || 2048);
-  const height = Math.min(1024, image.naturalHeight || 1024);
+  const isSmallScreen = typeof window !== 'undefined' && window.innerWidth < 768;
+  const maxW = isSmallScreen ? 1024 : 2048;
+  const maxH = isSmallScreen ? 512 : 1024;
+  const width = Math.min(maxW, image.naturalWidth || maxW);
+  const height = Math.min(maxH, image.naturalHeight || maxH);
 
   const albedoCanvas = document.createElement('canvas');
   albedoCanvas.width = width;

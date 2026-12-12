@@ -5,7 +5,12 @@ function resolveApiBase() {
   const fromRuntime = String(window.LEADPULSE_API_BASE || "").trim().replace(/\/+$/, "");
   if (fromRuntime) return fromRuntime;
   const host = String(window.location.hostname || "").toLowerCase();
-  if (host === "leadpluseharvesterpro.devs.li" || host.endsWith(".pages.dev")) {
+  if (
+    host === "leadpulse.devs.li" ||
+    host === "www.leadpulse.devs.li" ||
+    host === "leadpluseharvesterpro.devs.li" ||
+    host.endsWith(".pages.dev")
+  ) {
     return "https://api.leadpluseharvesterpro.devs.li";
   }
   return "";
@@ -1221,11 +1226,11 @@ function setLogAutoRefresh(enabled) {
 // --- Content studio (Per-Page Directory + Editor + Image Upload) ----------
 const CONTENT_PAGE_META = {
   landing: { title: "Landing Page", route: "/", subtitle: "Hero, metrics strip, problem cards, closing CTA & backdrop image." },
-  how: { title: "How It Works", route: "/#how", subtitle: "Section heading, 3 walkthrough steps & step images." },
+  how: { title: "How It Works", route: "/#how-it-works", subtitle: "Section heading, 3 walkthrough steps & step images." },
   features: { title: "Features Section", route: "/#features", subtitle: "All 5 pinned feature cards: headings, descriptions, bullets & images." },
-  pricing: { title: "Pricing Page", route: "/#pricing", subtitle: "Plan headlines, Starter / Pro / Premium cards & One-Time offer." },
+  pricing: { title: "Pricing Page", route: "/pricing", subtitle: "Plan headlines, Starter / Pro / Premium cards & One-Time offer." },
   about: { title: "About Us & Tool Info", route: "/about", subtitle: "Dedicated About Us page and About This Tool details." },
-  contact: { title: "Contact Us", route: "/#contact", subtitle: "Contact hero, backdrop image, emails, phone, WhatsApp & address." },
+  contact: { title: "Contact Us", route: "/contact", subtitle: "Contact hero, backdrop image, emails, phone, WhatsApp & address." },
   brand: { title: "Brand, Nav, Footer & Legal", route: "/", subtitle: "Site-wide branding, logo image, navigation, visibility & legal copy." },
 };
 

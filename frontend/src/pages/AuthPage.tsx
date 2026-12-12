@@ -180,21 +180,108 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     return name.slice(0, 2).toUpperCase() || 'IS';
   };
 
-  const handleSocialAuth = (provider: string) => {
-    onToast(`Connecting with ${provider}...`);
-    setTimeout(() => {
-      onAuthenticate(
-        {
-          name: 'Imran Siddiqui',
-          agencyName: 'Northbridge Digital',
-          email: 'imran@northbridgedigital.co.uk',
-          initials: 'IS',
-          plan: 'Pro',
-          credits: 2450,
-        },
-        `Signed in with ${provider} — opening your LeadPulse workspace...`
-      );
-    }, 600);
+  // Handle real Google OAuth callback when Supabase redirects back with #access_token=...
+  useEffect(() => {
+    const rawHash = (window.location.hash || '').replace(/^#/, '');
+    if (!rawHash || (!rawHash.includes('access_token=') && !rawHash.includes('error_description='))) {
+      return;
+    }
+    const params = new URLSearchParams(rawHash);
+    const oauthErr = params.get('error_description') || params.get('error');
+    const accessToken = params.get('access_token');
+    // Immediately strip sensitive tokens from the browser URL bar
+    window.history.replaceState(null, '', '/login');
+
+    if (oauthErr) {
+      setFormError(`Google sign-in failed: ${oauthErr.replace(/\+/g, ' ')}`);
+      return;
+    }
+    if (!accessToken) return;
+
+    let cancelled = false;
+    setSubmitting('login');
+    onToast('Completing Google sign-in...');
+    (async () => {
+      try {
+        const res = await apiFetch('/api/auth/oauth/exchange', {
+          method: 'POST',
+          body: JSON.stringify({ access_token: accessToken }),
+        });
+        const data = await readJson<Record<string, any>>(res, 'Google sign-in failed');
+        if (cancelled) return;
+        if (!res.ok) {
+          setFormError(extractApiError(data, 'Could not verify your Google account. Please try again.'));
+          return;
+        }
+        if (data.access_token) {
+          setAuthToken(data.access_token);
+        }
+        const userObj = data.user || {};
+        const fullName = userObj.name || (userObj.email ? String(userObj.email).split('@')[0] : 'User');
+        let remainingCredits = Number(userObj.daily_limit || 100);
+        try {
+          const qRes = await apiFetch('/api/quota');
+          if (qRes.ok) {
+            const qData = await readJson<Record<string, any>>(qRes, 'Quota check failed');
+            if (typeof qData.remaining === 'number') remainingCredits = qData.remaining;
+          }
+        } catch {
+          // ignore quota fetch failure
+        }
+        if (cancelled) return;
+        onAuthenticate(
+          {
+            name: fullName,
+            agencyName: 'LeadPulse Workspace',
+            email: userObj.email || '',
+            initials: computeInitials(fullName),
+            plan: 'Pro',
+            credits: remainingCredits,
+          },
+          'Signed in with Google — opening your LeadPulse workspace...'
+        );
+      } catch {
+        if (!cancelled) {
+          setFormError('Unable to complete Google sign-in. Please try again.');
+        }
+      } finally {
+        if (!cancelled) setSubmitting('none');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [onAuthenticate, onToast]);
+
+  const handleSocialAuth = async (provider: string) => {
+    if (submitting !== 'none') return;
+    setFormError(null);
+    if (provider.toLowerCase() !== 'google') {
+      setFormError(`${provider} sign-in is not enabled yet. Use Google or email.`);
+      return;
+    }
+    setSubmitting('login');
+    onToast('Redirecting to Google sign-in...');
+    try {
+      const res = await apiFetch('/api/auth/oauth-config');
+      const cfg = await readJson<Record<string, any>>(res, 'OAuth config unavailable');
+      const supaUrl = String(cfg?.supabase_url || '').trim().replace(/\/+$/, '');
+      if (!res.ok || !cfg?.google_enabled || !supaUrl) {
+        setFormError('Google sign-in is not configured on this server yet. Please sign in with email.');
+        setSubmitting('none');
+        return;
+      }
+      const redirectTo = `${window.location.origin}/login`;
+      const authorizeUrl =
+        `${supaUrl}/auth/v1/authorize?provider=google` +
+        `&redirect_to=${encodeURIComponent(redirectTo)}` +
+        `&prompt=select_account`;
+      window.location.assign(authorizeUrl);
+    } catch {
+      setFormError('Unable to start Google sign-in right now. Please try email sign-in.');
+      setSubmitting('none');
+    }
   };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {

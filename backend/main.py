@@ -77,6 +77,8 @@ def _build_cors_origins() -> List[str]:
     if not raw_parts:
         return ["*"]
     defaults = [
+        "https://leadpulse.devs.li",
+        "https://www.leadpulse.devs.li",
         "http://localhost:3000",
         "http://localhost:5173",
         "http://localhost:8000",
@@ -176,6 +178,14 @@ if FRONTEND_DIR.exists():
         return FileResponse(str(FRONTEND_DIR / "admin.css"), media_type="text/css")
 
     @app.get("/", tags=["Frontend"])
+    @app.get("/login", tags=["Frontend"])
+    @app.get("/signup", tags=["Frontend"])
+    @app.get("/create-account", tags=["Frontend"])
+    @app.get("/dashboard", tags=["Frontend"])
+    @app.get("/pricing", tags=["Frontend"])
+    @app.get("/contact", tags=["Frontend"])
+    @app.get("/seo-audit", tags=["Frontend"])
+    @app.get("/seo-report", tags=["Frontend"])
     async def serve_frontend():
         dist_index = FRONTEND_DIST_DIR / "index.html"
         if dist_index.exists():
@@ -635,6 +645,68 @@ async def login_user(payload: LoginRequest):
             "name": user.get("full_name") or clean_email.split("@")[0],
             "approved": bool(user.get("approved")),
             "daily_limit": int(user.get("daily_limit") or 100),
+        },
+    }
+
+
+@app.get("/api/auth/oauth-config", tags=["Auth"])
+async def get_oauth_config():
+    """Returns public OAuth configuration for Google Sign-In via Supabase Auth."""
+    supa_url = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
+    return {
+        "google_enabled": bool(supa_url),
+        "supabase_url": supa_url,
+    }
+
+
+@app.post("/api/auth/oauth/exchange", tags=["Auth"])
+async def exchange_oauth_token(payload: dict):
+    """
+    Verifies a real Supabase Google OAuth access token, ensures a workspace account
+    exists for the verified Google email, and issues a standard LeadPulse session token.
+    """
+    raw_token = str((payload or {}).get("access_token") or "").strip()
+    if not raw_token:
+        raise HTTPException(status_code=400, detail="Missing OAuth access token.")
+
+    sb_client = supabase_db.get_supabase_client() if user_store.cloud_available() else None
+    verified = security.verify_auth_token(raw_token, supabase_client=sb_client)
+    clean_email = (verified.get("email") or "").strip().lower()
+    if not clean_email or "@" not in clean_email:
+        raise HTTPException(status_code=401, detail="Google account did not return a verified email address.")
+
+    full_name = str(verified.get("full_name") or clean_email.split("@")[0]).strip()
+    existing = user_store.get_user(clean_email)
+    if not existing:
+        tool_cfg = temp_store.get_tool_settings_sync()
+        if not tool_cfg.get("allow_new_signups", True):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="New account registration is currently paused by the administrator.",
+            )
+        import secrets as _secrets
+        user_store.create_user(full_name, clean_email, _secrets.token_urlsafe(24))
+        bonus_credits = int(tool_cfg.get("signup_bonus_credits", 100))
+        if bonus_credits != 100:
+            security.set_user_limit(clean_email, bonus_credits)
+        temp_store.log_event_sync(
+            "INFO", "auth", f"New Google OAuth account created with {bonus_credits} free credits: '{clean_email}'."
+        )
+        existing = user_store.get_user(clean_email) or {}
+    else:
+        temp_store.log_event_sync("INFO", "auth", f"Google OAuth sign-in successful: '{clean_email}'.")
+
+    session_token = user_store.create_session(clean_email, role="user")
+    return {
+        "status": "success",
+        "access_token": session_token,
+        "token_type": "bearer",
+        "user": {
+            "id": existing.get("id") or clean_email,
+            "email": clean_email,
+            "name": existing.get("name") or full_name,
+            "approved": bool(existing.get("approved", True)),
+            "daily_limit": int(existing.get("daily_limit") or 100),
         },
     }
 

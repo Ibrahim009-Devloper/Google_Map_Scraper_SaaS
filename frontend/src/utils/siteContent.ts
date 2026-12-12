@@ -27,7 +27,12 @@ function backendBase(): string {
   let raw = (fromRuntime || fromBuild || '').trim();
   if (!raw && typeof window !== 'undefined') {
     const host = window.location.hostname.toLowerCase();
-    if (host === 'leadpluseharvesterpro.devs.li' || host.endsWith('.pages.dev')) {
+    if (
+      host === 'leadpulse.devs.li' ||
+      host === 'www.leadpulse.devs.li' ||
+      host === 'leadpluseharvesterpro.devs.li' ||
+      host.endsWith('.pages.dev')
+    ) {
       raw = 'https://api.leadpluseharvesterpro.devs.li';
     }
   }

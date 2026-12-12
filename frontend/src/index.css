@@ -46,12 +46,14 @@
 @layer base {
   html {
     scroll-behavior: smooth;
+    overflow-x: clip;
   }
 
   body {
     background-color: #F7F1E6;
     color: #3F382C;
     font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }

@@ -22,6 +22,7 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
 }) => {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const unreadCount = notifications.filter((n) => n.unread).length;
   const initials = session?.initials || 'IS';
@@ -32,8 +33,8 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
     }`;
 
   return (
-    <header className="sticky top-0 z-30 h-16 bg-card/90 backdrop-blur-md border-b border-hairline">
-      <div className="max-w-[1180px] mx-auto px-6 h-full flex items-center justify-between gap-4">
+    <header className="sticky top-0 z-30 bg-card/90 backdrop-blur-md border-b border-hairline">
+      <div className="max-w-[1180px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
         <div className="flex items-center gap-8">
           <button
             type="button"
@@ -103,13 +104,32 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
           </nav>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0 relative">
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 relative">
           <span
             title="1 credit = 1 lead"
-            className="hidden xl:inline-flex items-center px-3 py-1.5 rounded-full bg-page border border-hairline font-mono text-label-sm text-ink tabular-nums whitespace-nowrap"
+            className="hidden sm:inline-flex items-center px-2.5 sm:px-3 py-1.5 rounded-full bg-page border border-hairline font-mono text-[11px] sm:text-label-sm text-ink tabular-nums whitespace-nowrap"
           >
             {credits.toLocaleString()} credits
           </span>
+          <button
+            type="button"
+            aria-label="Toggle workspace navigation"
+            aria-expanded={mobileMenuOpen}
+            onClick={() => {
+              setMobileMenuOpen((v) => !v);
+              setShowNotifications(false);
+              setShowProfileMenu(false);
+            }}
+            className="lg:hidden w-9 h-9 rounded-full border border-hairline bg-card flex items-center justify-center text-ink cursor-pointer"
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              {mobileMenuOpen ? (
+                <path d="M6 6l12 12M18 6L6 18" />
+              ) : (
+                <path d="M4 7h16M4 12h16M4 17h16" />
+              )}
+            </svg>
+          </button>
 
           {/* Notifications Bell */}
           <div className="relative">
@@ -134,7 +154,7 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
             </button>
 
             {showNotifications && (
-              <div className="absolute right-0 mt-2 w-80 bg-card border border-hairline rounded-lg shadow-lg p-3 z-50 flex flex-col gap-2">
+              <div className="absolute right-0 mt-2 w-[min(20rem,calc(100vw-2rem))] bg-card border border-hairline rounded-lg shadow-lg p-3 z-50 flex flex-col gap-2">
                 <div className="flex items-center justify-between pb-2 border-b border-hairline">
                   <span className="font-body text-body-sm font-semibold text-ink">Notifications</span>
                   <button
@@ -265,6 +285,73 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
           </div>
         </div>
       </div>
+
+      {mobileMenuOpen && (
+        <div className="lg:hidden border-t border-hairline bg-card px-4 py-3 flex flex-col gap-1.5">
+          <div className="flex items-center justify-between pb-2 mb-1 border-b border-hairline sm:hidden">
+            <span className="text-xs text-muted">Available credits</span>
+            <span className="font-mono text-xs font-semibold text-ink tabular-nums">
+              {credits.toLocaleString()} credits
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onNavigate('dashboard', { section: 'top' });
+            }}
+            className={`text-left py-2 px-2 rounded-md text-sm cursor-pointer ${
+              activeRoute === 'dashboard' ? 'font-semibold text-ink bg-page' : 'text-muted'
+            }`}
+          >
+            Dashboard
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onNavigate('dashboard', { section: 'leads' });
+            }}
+            className="text-left py-2 px-2 rounded-md text-sm text-muted hover:text-ink cursor-pointer"
+          >
+            Leads
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onNavigate('dashboard', { section: 'overview' });
+            }}
+            className="text-left py-2 px-2 rounded-md text-sm text-muted hover:text-ink cursor-pointer"
+          >
+            My Jobs
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onNavigate('pricing');
+            }}
+            className={`text-left py-2 px-2 rounded-md text-sm cursor-pointer ${
+              activeRoute === 'pricing' ? 'font-semibold text-ink bg-page' : 'text-muted'
+            }`}
+          >
+            Pricing
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onNavigate('seo-audit');
+            }}
+            className={`text-left py-2 px-2 rounded-md text-sm cursor-pointer ${
+              activeRoute === 'seo-audit' ? 'font-semibold text-ink bg-page' : 'text-muted'
+            }`}
+          >
+            SEO check
+          </button>
+        </div>
+      )}
     </header>
   );
 };

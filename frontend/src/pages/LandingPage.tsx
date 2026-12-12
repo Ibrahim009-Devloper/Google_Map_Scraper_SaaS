@@ -1,12 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { FeaturesPinnedSection } from '../components/FeaturesPinnedSection';
-import { HeroRealEarth3D } from '../components/HeroRealEarth3D';
 import { HowLeadPulseWorks } from '../components/HowLeadPulseWorks';
 import { LeadPulseWordmark } from '../components/LeadPulseWordmark';
 import { ProofGrid } from '../components/ProofGrid';
 import { RealisticSnowfall } from '../components/RealisticSnowfall';
 import { AppRoute } from '../types';
 import { copy, copyImage, copyList, type SiteContentProps } from '../utils/siteContent';
+
+const HeroRealEarth3D = lazy(() =>
+  import('../components/HeroRealEarth3D').then((m) => ({ default: m.HeroRealEarth3D }))
+);
 
 interface LandingPageProps extends SiteContentProps {
   onNavigate: (route: AppRoute, options?: { section?: string; authMode?: 'login' | 'signup' }) => void;
@@ -31,6 +34,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, siteConten
   const t = (key: string, fallback: string) => copy(siteContent, key, fallback);
   const niches = copyList(siteContent, 'industries', NICHES);
   const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   // Hold the page back while the hero wordmark spells itself out letter by letter.
   const [pageReady, setPageReady] = useState(false);
   const [pageSettled, setPageSettled] = useState(false);
@@ -101,8 +105,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, siteConten
       >
         {/* STICKY HEADER */}
         <header className="sticky top-0 z-30 bg-cream/90 backdrop-blur-md">
-          <div className="max-w-[1160px] mx-auto px-6 sm:px-10 h-20 flex items-center justify-between gap-4">
-            <a href="#top" className="flex items-center gap-2.5 shrink-0">
+          <div className="max-w-[1160px] mx-auto px-4 sm:px-10 h-16 sm:h-20 flex items-center justify-between gap-3">
+            <a href="#top" className="flex items-center gap-2 sm:gap-2.5 shrink-0">
               <span className="w-8 h-8 rounded-full bg-olive-btn text-cream-light flex items-center justify-center shrink-0">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path
@@ -114,7 +118,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, siteConten
                   />
                 </svg>
               </span>
-              <span className="font-serif text-2xl font-medium text-ink tracking-tight whitespace-nowrap">
+              <span className="font-serif text-xl sm:text-2xl font-medium text-ink tracking-tight whitespace-nowrap">
                 {t('brand_name', 'LeadPulse')}
               </span>
             </a>
@@ -148,23 +152,99 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, siteConten
               </button>
             </nav>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
               <button
                 type="button"
                 onClick={() => onNavigate('login', { authMode: 'login' })}
-                className="h-11 px-5 rounded-full bg-cream-light border border-hairline text-ink font-sans text-body-sm inline-flex items-center justify-center btn-light-pill whitespace-nowrap shrink-0 cursor-pointer"
+                className="hidden sm:inline-flex h-10 sm:h-11 px-4 sm:px-5 rounded-full bg-cream-light border border-hairline text-ink font-sans text-body-sm items-center justify-center btn-light-pill whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {t('nav_login', 'Log in')}
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('login', { authMode: 'signup' })}
-                className="h-11 px-5 rounded-full bg-olive-btn text-cream-light font-sans text-body-sm inline-flex items-center justify-center btn-dark-pill whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-10 sm:h-11 px-4 sm:px-5 rounded-full bg-olive-btn text-cream-light font-sans text-xs sm:text-body-sm font-medium inline-flex items-center justify-center btn-dark-pill whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {t('nav_signup', 'Create account')}
               </button>
+              <button
+                type="button"
+                aria-label="Toggle navigation menu"
+                aria-expanded={mobileMenuOpen}
+                onClick={() => setMobileMenuOpen((v) => !v)}
+                className="md:hidden w-10 h-10 rounded-full border border-hairline bg-cream-light text-ink inline-flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  {mobileMenuOpen ? (
+                    <path d="M6 6l12 12M18 6L6 18" />
+                  ) : (
+                    <path d="M4 7h16M4 12h16M4 17h16" />
+                  )}
+                </svg>
+              </button>
             </div>
           </div>
+
+          {mobileMenuOpen && (
+            <div className="md:hidden border-t border-hairline bg-cream px-5 py-4 flex flex-col gap-2">
+              <a
+                href="#how-it-works"
+                onClick={() => setMobileMenuOpen(false)}
+                className="py-2.5 text-sm font-medium text-ink"
+              >
+                {t('nav_how_it_works', 'How it works')}
+              </a>
+              <a
+                href="#features"
+                onClick={() => setMobileMenuOpen(false)}
+                className="py-2.5 text-sm font-medium text-ink"
+              >
+                {t('nav_features', 'Features')}
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onNavigate('pricing');
+                }}
+                className="py-2.5 text-left text-sm font-medium text-ink cursor-pointer"
+              >
+                {t('nav_pricing', 'Pricing')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onNavigate('seo-audit');
+                }}
+                className="py-2.5 text-left text-sm font-medium text-ink cursor-pointer"
+              >
+                {t('nav_seo_check', 'Free SEO check')}
+              </button>
+              <div className="pt-2 mt-1 border-t border-hairline flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onNavigate('login', { authMode: 'login' });
+                  }}
+                  className="flex-1 h-11 rounded-full bg-cream-light border border-hairline text-ink text-sm font-medium cursor-pointer"
+                >
+                  {t('nav_login', 'Log in')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onNavigate('dashboard');
+                  }}
+                  className="flex-1 h-11 rounded-full bg-olive-btn text-cream-light text-sm font-medium cursor-pointer"
+                >
+                  {t('hero_cta_primary', 'Get started')}
+                </button>
+              </div>
+            </div>
+          )}
         </header>
 
         {/* HERO — the LeadPulse wordmark itself, copied whole from the footer */}
@@ -214,7 +294,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, siteConten
               <span>{t('hero_note_2', 'No card')}</span>
               <span aria-hidden="true" className="text-taupe/70">·</span>
               <a
-                href="/#pricing"
+                href="/pricing"
                 onClick={(event) => {
                   event.preventDefault();
                   onNavigate('pricing');
@@ -235,8 +315,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, siteConten
           {/* INTERACTIVE 3D EARTH */}
           <section className="flex flex-col items-center text-center gap-6">
             {/* Photorealistic Interactive 3D Earth + Corner Preview Card */}
-            <div className="relative w-full max-w-[820px] h-[420px] sm:h-[500px] mt-2 rounded-[24px] overflow-hidden bg-[radial-gradient(circle_at_50%_50%,#071b36_0%,#030b1a_52%,#010308_100%)] border border-hairline/40 shadow-[0_20px_56px_rgba(12,18,32,0.28)]">
-              <HeroRealEarth3D />
+            <div className="relative w-full max-w-[820px] h-[340px] sm:h-[500px] mt-2 rounded-[24px] overflow-hidden bg-[radial-gradient(circle_at_50%_50%,#071b36_0%,#030b1a_52%,#010308_100%)] border border-hairline/40 shadow-[0_20px_56px_rgba(12,18,32,0.28)]">
+              <Suspense
+                fallback={
+                  <div className="w-full h-full flex items-center justify-center">
+                    <div className="w-48 h-48 sm:w-72 sm:h-72 rounded-full bg-[#1a3a6b]/30 animate-pulse" />
+                  </div>
+                }
+              >
+                <HeroRealEarth3D />
+              </Suspense>
 
               {/* Subtle edge vignette so corner card & text stay crisp */}
               <div

@@ -27,38 +27,87 @@ import {
   UserSession,
 } from './types';
 
-function parseRouteFromHash(): {
+function routeToPath(
+  nextRoute: AppRoute,
+  options?: { section?: string; authMode?: 'login' | 'signup' }
+): string {
+  if (nextRoute === 'landing') return '/';
+  if (nextRoute === 'login') {
+    return options?.authMode === 'signup' ? '/signup' : '/login';
+  }
+  if (nextRoute === 'dashboard') {
+    return options?.section && options.section !== 'top'
+      ? `/dashboard#${options.section}`
+      : '/dashboard';
+  }
+  return `/${nextRoute}`;
+}
+
+function parseRouteFromLocation(): {
   route: AppRoute;
   authMode: 'login' | 'signup';
   section?: string;
 } {
-  const hash = window.location.hash.replace(/^#/, '');
-  if (!hash || hash === '/' || hash === 'landing') {
-    return { route: 'landing', authMode: 'login' };
+  const rawPath = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+  const rawHash = (window.location.hash || '').replace(/^#/, '');
+  const isOAuthHash = rawHash.includes('access_token=') || rawHash.includes('error_description=');
+
+  // If Supabase OAuth redirected back to `/` with `#access_token=...`, route to AuthPage to complete exchange
+  if (isOAuthHash) {
+    return { route: 'login', authMode: 'login' };
   }
-  if (hash.startsWith('login')) {
-    const mode = hash.includes('mode=signup') ? 'signup' : 'login';
+
+  // Clean path-based routes (no ugly # in URLs)
+  if (rawPath === '/login') {
+    const mode = window.location.search.includes('mode=signup') ? 'signup' : 'login';
     return { route: 'login', authMode: mode };
   }
-  if (hash.startsWith('signup') || hash.startsWith('create-account')) {
+  if (rawPath === '/signup' || rawPath === '/create-account') {
     return { route: 'login', authMode: 'signup' };
   }
-  if (hash.startsWith('dashboard')) {
-    const [, sec] = hash.split(':');
+  if (rawPath === '/dashboard') {
+    const sec = !isOAuthHash && rawHash ? rawHash : undefined;
     return { route: 'dashboard', authMode: 'login', section: sec };
   }
-  if (hash.startsWith('pricing')) {
-    return { route: 'pricing', authMode: 'login' };
+  if (rawPath === '/pricing') return { route: 'pricing', authMode: 'login' };
+  if (rawPath === '/seo-audit') return { route: 'seo-audit', authMode: 'login' };
+  if (rawPath === '/seo-report') return { route: 'seo-report', authMode: 'login' };
+  if (rawPath === '/contact') return { route: 'contact', authMode: 'login' };
+
+  // Backward-compatible upgrade for legacy /#login, /#pricing, /#dashboard links
+  if (rawPath === '/' && rawHash && !isOAuthHash) {
+    if (rawHash.startsWith('login')) {
+      const mode = rawHash.includes('mode=signup') ? 'signup' : 'login';
+      window.history.replaceState(null, '', mode === 'signup' ? '/signup' : '/login');
+      return { route: 'login', authMode: mode };
+    }
+    if (rawHash.startsWith('signup') || rawHash.startsWith('create-account')) {
+      window.history.replaceState(null, '', '/signup');
+      return { route: 'login', authMode: 'signup' };
+    }
+    if (rawHash.startsWith('dashboard')) {
+      const [, sec] = rawHash.split(':');
+      window.history.replaceState(null, '', sec ? `/dashboard#${sec}` : '/dashboard');
+      return { route: 'dashboard', authMode: 'login', section: sec };
+    }
+    if (rawHash.startsWith('pricing')) {
+      window.history.replaceState(null, '', '/pricing');
+      return { route: 'pricing', authMode: 'login' };
+    }
+    if (rawHash.startsWith('seo-audit')) {
+      window.history.replaceState(null, '', '/seo-audit');
+      return { route: 'seo-audit', authMode: 'login' };
+    }
+    if (rawHash.startsWith('seo-report')) {
+      window.history.replaceState(null, '', '/seo-report');
+      return { route: 'seo-report', authMode: 'login' };
+    }
+    if (rawHash.startsWith('contact')) {
+      window.history.replaceState(null, '', '/contact');
+      return { route: 'contact', authMode: 'login' };
+    }
   }
-  if (hash.startsWith('seo-audit')) {
-    return { route: 'seo-audit', authMode: 'login' };
-  }
-  if (hash.startsWith('seo-report')) {
-    return { route: 'seo-report', authMode: 'login' };
-  }
-  if (hash.startsWith('contact')) {
-    return { route: 'contact', authMode: 'login' };
-  }
+
   return { route: 'landing', authMode: 'login' };
 }
 
@@ -98,7 +147,7 @@ function persistSelectedJobId(jobId: string | null): void {
 }
 
 export default function App() {
-  const initialParsed = parseRouteFromHash();
+  const initialParsed = parseRouteFromLocation();
 
   const [route, setRoute] = useState<AppRoute>(initialParsed.route);
   const [authMode, setAuthMode] = useState<'login' | 'signup'>(initialParsed.authMode);
@@ -186,13 +235,17 @@ export default function App() {
   }, [toastMessage]);
 
   useEffect(() => {
-    const onHashChange = () => {
-      const parsed = parseRouteFromHash();
+    const onLocationChange = () => {
+      const parsed = parseRouteFromLocation();
       setRoute(parsed.route);
       setAuthMode(parsed.authMode);
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('popstate', onLocationChange);
+    window.addEventListener('hashchange', onLocationChange);
+    return () => {
+      window.removeEventListener('popstate', onLocationChange);
+      window.removeEventListener('hashchange', onLocationChange);
+    };
   }, []);
 
   const navigate = useCallback(
@@ -205,13 +258,10 @@ export default function App() {
       }
       setRoute(nextRoute);
 
-      let hashStr = nextRoute as string;
-      if (nextRoute === 'login' && options?.authMode === 'signup') {
-        hashStr = 'login?mode=signup';
-      } else if (nextRoute === 'dashboard' && options?.section) {
-        hashStr = `dashboard:${options.section}`;
+      const nextPath = routeToPath(nextRoute, options);
+      if (window.location.pathname + window.location.hash !== nextPath) {
+        window.history.pushState(null, '', nextPath);
       }
-      window.location.hash = hashStr;
 
       if (options?.section) {
         setTimeout(() => {
