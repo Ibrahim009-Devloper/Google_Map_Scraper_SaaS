@@ -90,7 +90,8 @@ def extract_targeted_snippets(html: str, labels: List[str], max_snippets: int = 
             low = txt.lower()
             if low not in seen_low:
                 seen_low.add(low)
-                snippets.append(txt[:160])
+                clean_txt = txt if len(txt) <= 160 else txt[:160].rsplit(" ", 1)[0].rstrip(".,;:") + "..."
+                snippets.append(clean_txt)
                 if len(snippets) >= max_snippets:
                     return snippets
 

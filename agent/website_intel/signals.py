@@ -124,7 +124,8 @@ _COPYRIGHT_RE = re.compile(
 
 def _add_evidence(evidence: List[str], item: str, limit: int = 10) -> None:
     if item and item not in evidence and len(evidence) < limit:
-        evidence.append(item[:240])
+        clean_item = item if len(item) <= 240 else item[:240].rsplit(" ", 1)[0].rstrip(".,;:") + "..."
+        evidence.append(clean_item)
 
 
 def _extract_schema_types(tree: HTMLParser) -> List[str]:
@@ -244,19 +245,19 @@ def extract_universal_signals(html: str, url: str = "") -> Tuple[Dict[str, Any],
         if label_low:
             if not signals["has_online_order"] and _ONLINE_ORDER_TEXT_RE.search(label_low):
                 signals["has_online_order"] = True
-                _add_evidence(evidence, f"order_cta: {label[:45]}")
+                _add_evidence(evidence, f"order_cta: {label if len(label) <= 45 else label[:45].rsplit(' ', 1)[0]}")
 
             if not signals["has_booking"] and _BOOKING_TEXT_RE.search(label_low):
                 signals["has_booking"] = True
-                _add_evidence(evidence, f"booking_cta: {label[:45]}")
+                _add_evidence(evidence, f"booking_cta: {label if len(label) <= 45 else label[:45].rsplit(' ', 1)[0]}")
 
             if not signals["has_quote_form"] and _QUOTE_TEXT_RE.search(label_low):
                 signals["has_quote_form"] = True
-                _add_evidence(evidence, f"quote_cta: {label[:45]}")
+                _add_evidence(evidence, f"quote_cta: {label if len(label) <= 45 else label[:45].rsplit(' ', 1)[0]}")
 
             if not signals["has_pricing_page"] and label_low in ("pricing", "plans", "plans & pricing"):
                 signals["has_pricing_page"] = True
-                _add_evidence(evidence, f"pricing_cta: {label[:40]}")
+                _add_evidence(evidence, f"pricing_cta: {label if len(label) <= 40 else label[:40].rsplit(' ', 1)[0]}")
 
             if not signals["has_privacy_policy"] and "privacy policy" in label_low:
                 signals["has_privacy_policy"] = True

@@ -82,6 +82,7 @@ export interface SeoReportData {
   workQueue?: WorkQueueItem[];
   createdAt: string;
   depthMode?: 'quick' | 'deep';
+  rawSeoReport?: Record<string, any>;
 }
 
 export interface WebsiteIntelData {

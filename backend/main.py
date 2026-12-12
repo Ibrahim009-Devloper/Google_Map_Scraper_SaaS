@@ -721,7 +721,7 @@ async def get_client_quota(
     if user:
         email = (user.get("email") or "").strip().lower()
         limit = security.get_user_limit(email)
-        usage = temp_store.get_owner_usage_today_sync(user.get("user_uid") or "")
+        usage = temp_store.get_owner_total_usage_sync(user.get("user_uid") or "")
         used = usage["total_leads_scraped"]
         return {
             "is_authenticated": True,
@@ -827,7 +827,7 @@ async def start_scraping_job(
 
         # Daily quota comes from the admin panel (per user).
         user_limit = security.get_user_limit(user_email)
-        usage = temp_store.get_owner_usage_today_sync(session_owner)
+        usage = temp_store.get_owner_total_usage_sync(session_owner)
         used_today = usage["total_leads_scraped"]
         remaining_today = max(0, user_limit - used_today)
         if remaining_today <= 0:

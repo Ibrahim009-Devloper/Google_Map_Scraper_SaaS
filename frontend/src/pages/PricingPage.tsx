@@ -41,7 +41,7 @@ const PLANS: PlanDefinition[] = [
       'Emails & phone numbers',
       'Basic website scan',
       'CSV export',
-      'White-label PDF reports (your logo, your brand)',
+      'Branded PDF reports (your agency name & colors)',
       'Duplicate & junk filtering',
       'Email support',
     ],
@@ -56,7 +56,7 @@ const PLANS: PlanDefinition[] = [
     features: [
       'Everything in Starter',
       'Deep website & CMS scanner',
-      'Verified public email finder',
+      'Public website email finder',
       'Automated SEO health scoring',
       'Formatted Excel & ready-to-send report templates',
       'Priority email support',

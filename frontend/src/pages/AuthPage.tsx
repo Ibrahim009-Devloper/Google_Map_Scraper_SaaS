@@ -180,12 +180,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     return name.slice(0, 2).toUpperCase() || 'IS';
   };
 
+  const onAuthenticateRef = useRef(onAuthenticate);
+  onAuthenticateRef.current = onAuthenticate;
+  const onToastRef = useRef(onToast);
+  onToastRef.current = onToast;
+  const oauthHandledRef = useRef(false);
+
   // Handle real Google OAuth callback when Supabase redirects back with #access_token=...
   useEffect(() => {
+    if (oauthHandledRef.current) return;
     const rawHash = (window.location.hash || '').replace(/^#/, '');
     if (!rawHash || (!rawHash.includes('access_token=') && !rawHash.includes('error_description='))) {
       return;
     }
+    oauthHandledRef.current = true;
     const params = new URLSearchParams(rawHash);
     const oauthErr = params.get('error_description') || params.get('error');
     const accessToken = params.get('access_token');
@@ -198,9 +206,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     }
     if (!accessToken) return;
 
-    let cancelled = false;
     setSubmitting('login');
-    onToast('Completing Google sign-in...');
+    onToastRef.current('Completing Google sign-in...');
     (async () => {
       try {
         const res = await apiFetch('/api/auth/oauth/exchange', {
@@ -208,7 +215,6 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           body: JSON.stringify({ access_token: accessToken }),
         });
         const data = await readJson<Record<string, any>>(res, 'Google sign-in failed');
-        if (cancelled) return;
         if (!res.ok) {
           setFormError(extractApiError(data, 'Could not verify your Google account. Please try again.'));
           return;
@@ -228,8 +234,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         } catch {
           // ignore quota fetch failure
         }
-        if (cancelled) return;
-        onAuthenticate(
+        onAuthenticateRef.current(
           {
             name: fullName,
             agencyName: 'LeadPulse Workspace',
@@ -241,18 +246,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           'Signed in with Google — opening your LeadPulse workspace...'
         );
       } catch {
-        if (!cancelled) {
-          setFormError('Unable to complete Google sign-in. Please try again.');
-        }
+        setFormError('Unable to complete Google sign-in. Please try again.');
       } finally {
-        if (!cancelled) setSubmitting('none');
+        setSubmitting('none');
       }
     })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [onAuthenticate, onToast]);
+  }, []);
 
   const handleSocialAuth = async (provider: string) => {
     if (submitting !== 'none') return;

@@ -33,7 +33,7 @@ def _xlsx_safe(value):
 
 def generate_leads_excel(
     leads: List[LeadItem],
-    title: str = "LeadPulse Verified Leads",
+    title: str = "LeadPulse Leads",
     include_enrichment: Optional[bool] = None,
 ) -> bytes:
     """
@@ -59,7 +59,7 @@ def generate_leads_excel(
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Verified Leads"
+    ws.title = "Leads"
     ws.views.sheetView[0].showGridLines = True
 
     # Track shared contacts across the lead batch (GEMINI2.md Section 5.1 Item 5)

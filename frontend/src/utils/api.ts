@@ -364,6 +364,7 @@ export function mapBackendSeoReportToUi(
     workQueue,
     createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     depthMode: meta?.depthMode || 'quick',
+    rawSeoReport: raw && typeof raw === 'object' ? raw : undefined,
   };
 }
 

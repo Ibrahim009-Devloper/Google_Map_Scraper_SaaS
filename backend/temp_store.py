@@ -449,6 +449,45 @@ async def get_anonymous_usage(identifier: str) -> Dict[str, int]:
     return await asyncio.to_thread(get_anonymous_usage_sync, identifier)
 
 
+def get_owner_total_usage_sync(identifier: str) -> Dict[str, int]:
+    """
+    Returns total persistent lead usage and job count for an authenticated owner
+    across all time (never silently resets at UTC midnight).
+    """
+    client = _cloud_client()
+    if client:
+        try:
+            resp = (
+                client.table("app_jobs")
+                .select("leads_scraped")
+                .eq("session_owner", identifier)
+                .limit(5000)
+                .execute()
+            )
+            rows = resp.data or []
+            return {
+                "total_leads_scraped": sum(int(r.get("leads_scraped") or 0) for r in rows),
+                "jobs_count": len(rows),
+            }
+        except Exception as exc:
+            _cloud_error("owner total usage read", exc)
+    with get_sync_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT COALESCE(SUM(leads_scraped), 0), COUNT(*)
+            FROM scrape_jobs
+            WHERE session_owner = ?
+            """,
+            (identifier,),
+        )
+        row = cursor.fetchone()
+        return {
+            "total_leads_scraped": int(row[0]) if row and row[0] else 0,
+            "jobs_count": int(row[1]) if row and row[1] else 0,
+        }
+
+
 def get_owner_usage_today_sync(identifier: str) -> Dict[str, int]:
     """Returns today's lead total and job count for an authenticated owner."""
     client = _cloud_client()
@@ -1983,8 +2022,8 @@ DEFAULT_SITE_CONTENT: Dict[str, Any] = {
     "feature_step_3_body": "Spot weak, slow, or outdated business websites at a glance so you know who needs help most and what to pitch first.",
     "feature_step_3_bullets": "Gives every website a clear 0–100 health score and pitch priority\nLists missing page titles, broken links, and security issues clearly\nLoads Google PageSpeed and site authority on demand for any lead",
     "feature_step_4_title": "White-label reports and exports",
-    "feature_step_4_body": "Turn any audit into a polished client PDF (your logo, your brand), or download clean spreadsheets ready for your team.",
-    "feature_step_4_bullets": "Add your own agency logo, brand name, and colors to every PDF report\nExport CSV, JSON, or a 3-sheet Excel workbook in a single click\nEvery Excel report sorts website fixes from most urgent to minor",
+    "feature_step_4_body": "Turn any audit into a branded client PDF (your agency name & colors), or download clean spreadsheets ready for your team.",
+    "feature_step_4_bullets": "Add your own agency name and brand colors to every PDF report\nExport CSV, JSON, or a 3-sheet Excel workbook in a single click\nEvery Excel report sorts website fixes from most urgent to minor",
     "feature_step_5_title": "AI custom prompts",
     "feature_step_5_body": "Type any condition in plain English: 'restaurants that sell avocado online', 'agencies that do UK visa processing'. LeadPulse reads each website, confirms the match, and shows the evidence. Uncertain hits are kept as bonus leads, not counted toward your limit.",
     "feature_step_5_bullets": "Checks store catalogs, menus, and service pages automatically\nMatches yes-and-no rules together, like online delivery with no table booking\nShows the exact website link and quote that proved every match",
@@ -2010,7 +2049,7 @@ DEFAULT_SITE_CONTENT: Dict[str, Any] = {
     "plan_starter_price": "$19",
     "plan_starter_period": "/ month",
     "plan_starter_credits": "5,000 credits / month",
-    "plan_starter_features": "Google Maps lead extraction\nEmails & phone numbers\nBasic website scan\nCSV export\nWhite-label PDF reports (your logo, your brand)\nDuplicate & junk filtering\nEmail support",
+    "plan_starter_features": "Google Maps lead extraction\nEmails & phone numbers\nBasic website scan\nCSV export\nBranded PDF reports (your agency name & colors)\nDuplicate & junk filtering\nEmail support",
     "plan_starter_cta": "Choose Starter",
     "plan_pro_name": "Pro",
     "plan_pro_tagline": "For freelancers who pitch every week.",
@@ -2018,7 +2057,7 @@ DEFAULT_SITE_CONTENT: Dict[str, Any] = {
     "plan_pro_period": "/ month",
     "plan_pro_credits": "15,000 credits / month",
     "plan_pro_badge": "Most popular",
-    "plan_pro_features": "Everything in Starter\nDeep website & CMS scanner\nVerified public email finder\nAutomated SEO health scoring\nFormatted Excel & ready-to-send report templates\nPriority email support",
+    "plan_pro_features": "Everything in Starter\nDeep website & CMS scanner\nPublic website email finder\nAutomated SEO health scoring\nFormatted Excel & ready-to-send report templates\nPriority email support",
     "plan_pro_cta": "Choose Pro",
     "plan_premium_name": "Premium",
     "plan_premium_tagline": "For agencies running several clients.",

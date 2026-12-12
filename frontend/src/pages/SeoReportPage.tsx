@@ -272,6 +272,7 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
             business_name: report.businessName,
             city: report.location || undefined,
             phone: report.phone || undefined,
+            raw_seo_report: report.rawSeoReport || undefined,
             branding: {
               agency_name: agencyName,
               primary_color: brandColor,
@@ -386,7 +387,7 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
               <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                 download
               </span>
-              <span>Download white-label PDF (your logo)</span>
+              <span>Download branded PDF</span>
             </button>
           </div>
         </section>

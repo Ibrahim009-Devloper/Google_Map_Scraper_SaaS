@@ -204,8 +204,8 @@ class AgencyBranding(BaseModel):
     tagline: Optional[str] = "Professional Local SEO & Digital Growth Agency"
     primary_color: str = "#2563EB"
     accent_color: str = "#10B981"
-    contact_email: Optional[str] = "contact@agency.com"
-    website: Optional[str] = "https://agency.com"
+    contact_email: Optional[str] = None
+    website: Optional[str] = None
     phone: Optional[str] = None
 
 

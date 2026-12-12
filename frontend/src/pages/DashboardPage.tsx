@@ -603,7 +603,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
               Find local businesses <em className="italic font-semibold">worth pitching.</em>
             </h1>
             <p className="font-body text-body-lg text-muted max-w-2xl mx-auto">
-              Search Google Maps, collect verified public emails, and check each website before you
+              Search Google Maps, collect public emails directly from business websites, and check each site before you
               pitch.
             </p>
           </div>

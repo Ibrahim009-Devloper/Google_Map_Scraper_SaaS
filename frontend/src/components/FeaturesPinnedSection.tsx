@@ -65,9 +65,9 @@ const FEATURE_STEPS: FeatureStepConfig[] = [
   {
     title: 'White-label reports and exports',
     paragraph:
-      'Turn any audit into a polished client PDF (your logo, your brand), or download clean spreadsheets ready for your team.',
+      'Turn any audit into a branded client PDF (your agency name & colors), or download clean spreadsheets ready for your team.',
     bullets: [
-      'Add your own agency logo, brand name, and colors to every PDF report',
+      'Add your own agency name and brand colors to every PDF report',
       'Export CSV, JSON, or a 3-sheet Excel workbook in a single click',
       'Every Excel report sorts website fixes from most urgent to minor',
     ],

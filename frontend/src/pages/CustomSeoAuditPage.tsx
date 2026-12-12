@@ -159,7 +159,7 @@ export const CustomSeoAuditPage: React.FC<CustomSeoAuditPageProps> = ({
     {
       step: 'STEP 04',
       title: 'Simple A–F grade',
-      desc: 'An easy-to-explain grade, the top 3 fixes, and a white-label PDF (your logo).',
+      desc: 'An easy-to-explain grade, the top 3 fixes, and a branded PDF with your agency name & colors.',
     },
   ];
 
