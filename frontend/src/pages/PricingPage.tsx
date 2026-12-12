@@ -253,62 +253,10 @@ export const PricingPage: React.FC<PricingPageProps> = ({
           })}
         </div>
 
-        {/* One-time buy-in */}
-        <div className="rounded-xl border border-hairline bg-card p-6 md:p-7 flex flex-col md:flex-row md:items-center gap-6 md:gap-8">
-          <div className="flex-1 flex flex-col gap-2">
-            <span className="inline-flex items-center gap-1.5 font-mono text-label-xs text-brand-green">
-              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                workspace_premium
-              </span>
-              {t('onetime_badge', 'ONE-TIME ACCESS')}
-            </span>
-            <h2 className="font-headline text-h2 text-ink">
-              {t('onetime_title', 'Prefer to pay once? Own it for good.')}
-            </h2>
-            <p className="font-body text-body-sm text-muted max-w-xl text-pretty">
-              {t(
-                'onetime_body',
-                'A single payment of $300 unlocks every Premium feature and includes 12 months of updates — no monthly billing, and no renewal until you decide to.'
-              )}
-            </p>
-            <ul className="flex flex-wrap gap-x-5 gap-y-1.5 pt-1">
-              {['All Premium features', '12 months of updates', 'No monthly billing'].map((item) => (
-                <li
-                  key={item}
-                  className="inline-flex items-center gap-1.5 font-body text-label-sm text-ink"
-                >
-                  <span
-                    className="material-symbols-outlined text-[15px] text-brand-green"
-                    aria-hidden="true"
-                  >
-                    check_circle
-                  </span>
-                  {item}
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="flex flex-col gap-3 md:items-end shrink-0">
-            <div className="flex items-baseline gap-1.5">
-              <span className="font-mono text-stat text-ink tabular-nums">{t('onetime_price', '$300')}</span>
-              <span className="font-body text-body-sm text-muted">one-time</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setCheckoutPlan('OneTime')}
-              className="px-7 py-3 rounded-full bg-olive-btn text-cream-light font-body text-body-sm font-semibold cursor-pointer transition-opacity hover:opacity-92"
-            >
-              {t('onetime_cta', 'Buy once — $300')}
-            </button>
-          </div>
-        </div>
-
         {/* Billing notes */}
         <p className="font-body text-body-sm text-muted text-center max-w-2xl mx-auto">
-          Monthly plans are billed in USD and can be cancelled anytime. Prefer paying once? The
-          one-time option is $300 with 12 months of updates. Invoices are issued manually — your
-          account activates within 1–2 hours of payment.
+          Monthly plans are billed in USD and can be cancelled anytime. Invoices are issued
+          manually — your account activates within 1–2 hours of payment.
         </p>
 
         {/* Assurance strip */}
