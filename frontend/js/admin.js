@@ -1552,6 +1552,7 @@ function readToolSettingsForm() {
 function renderSensitiveSecrets(secretsList) {
   const host = document.getElementById("sensitiveSecretsList");
   const tgBadge = document.getElementById("tgTokenStatusBadge");
+  const gmailBadge = document.getElementById("gmailAppPwBadge");
   const resendBadge = document.getElementById("resendKeyStatusBadge");
   const stripeSecretBadge = document.getElementById("stripeSecretBadge");
   const stripeWebhookBadge = document.getElementById("stripeWebhookBadge");
@@ -1569,9 +1570,10 @@ function renderSensitiveSecrets(secretsList) {
 
   if (!host) return;
   host.innerHTML = "";
-  const dedicatedKeys = new Set(["TELEGRAM_BOT_TOKEN", "RESEND_API_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"]);
+  const dedicatedKeys = new Set(["TELEGRAM_BOT_TOKEN", "GMAIL_APP_PASSWORD", "RESEND_API_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"]);
   (secretsList || []).forEach(item => {
     if (item.key === "TELEGRAM_BOT_TOKEN") applyBadge(tgBadge, item);
+    if (item.key === "GMAIL_APP_PASSWORD") applyBadge(gmailBadge, item);
     if (item.key === "RESEND_API_KEY") applyBadge(resendBadge, item);
     if (item.key === "STRIPE_SECRET_KEY") applyBadge(stripeSecretBadge, item);
     if (item.key === "STRIPE_WEBHOOK_SECRET") applyBadge(stripeWebhookBadge, item);

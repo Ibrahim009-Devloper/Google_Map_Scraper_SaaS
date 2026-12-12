@@ -319,17 +319,16 @@ async def admin_login(payload: dict, request: Request):
 
     security.clear_admin_login_failures(client_ip)
 
-    # 2-Step Verification via Resend Email OTP (when enabled & configured)
+    # 2-Step Verification via Email OTP (Gmail SMTP or Resend, when enabled & configured)
     tool_cfg = temp_store.get_tool_settings_sync()
-    resend_key = (os.getenv("RESEND_API_KEY") or "").strip()
+    from backend import notifier
     tfa_email = str(tool_cfg.get("admin_2fa_email") or "").strip()
     if (
         tool_cfg.get("admin_2fa_enabled", True)
-        and resend_key
+        and notifier.is_email_channel_configured()
         and tfa_email
         and not security.is_2fa_bypassed_by_env()
     ):
-        from backend import notifier
         challenge_id, code, ttl = security.create_otp_challenge("admin_login", tfa_email)
         sent = await notifier.send_2fa_otp_email(
             to_email=tfa_email,
@@ -2190,17 +2189,16 @@ async def unlock_sensitive_vault(
         raise HTTPException(status_code=401, detail="Invalid sensitive vault password.")
     security.clear_sensitive_failures(ip)
 
-    # Second-layer Email OTP 2FA for Sensitive Vault (when enabled & Resend configured)
+    # Second-layer Email OTP 2FA for Sensitive Vault (Gmail SMTP or Resend)
     tool_cfg = temp_store.get_tool_settings_sync()
-    resend_key = (os.getenv("RESEND_API_KEY") or "").strip()
+    from backend import notifier
     tfa_email = str(tool_cfg.get("admin_2fa_email") or "").strip()
     if (
         tool_cfg.get("sensitive_2fa_enabled", True)
-        and resend_key
+        and notifier.is_email_channel_configured()
         and tfa_email
         and not security.is_2fa_bypassed_by_env()
     ):
-        from backend import notifier
         challenge_id, code, ttl = security.create_otp_challenge("sensitive_unlock", tfa_email)
         sent = await notifier.send_2fa_otp_email(
             to_email=tfa_email,

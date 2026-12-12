@@ -1397,16 +1397,57 @@
                 </div>
               </div>
 
-              <!-- Resend Email Notification Card -->
+              <!-- Email Notifications & Welcome Email Card (Gmail SMTP + Resend) -->
               <div class="space-y-3.5 rounded-2xl border border-hairline bg-card p-5">
-                <div class="flex items-start justify-between gap-2">
+                <div class="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <h3 class="text-sm font-semibold text-ink">Resend Email Notifications</h3>
-                    <p class="mt-0.5 text-[11px] text-taupe">Resend API Key is encrypted at rest. Receive instant HTML emails alongside Telegram.</p>
+                    <h3 class="text-sm font-semibold text-ink">Email Sender (Gmail SMTP &amp; Resend)</h3>
+                    <p class="mt-0.5 text-[11px] text-taupe">Send Welcome Emails, 2FA codes &amp; alerts directly from your Gmail (no domain DNS needed) or Resend.</p>
                   </div>
-                  <span id="resendKeyStatusBadge" class="rounded-full bg-cream px-2.5 py-0.5 text-[10px] font-semibold text-taupe">Not set</span>
+                  <select data-tool-key="email_provider" class="rounded-xl border border-hairline bg-white px-2.5 py-1 text-[11px] font-semibold text-ink outline-none focus:border-ink">
+                    <option value="auto">Auto (Gmail if set, else Resend)</option>
+                    <option value="gmail">Gmail SMTP only</option>
+                    <option value="resend">Resend API only</option>
+                  </select>
                 </div>
+
+                <!-- Gmail SMTP Box (1-click changeable Gmail) -->
+                <div class="space-y-2.5 rounded-xl border border-hairline bg-white p-4">
+                  <div class="flex items-center justify-between gap-2">
+                    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink">Gmail Direct Sender (Recommended)</p>
+                    <span id="gmailAppPwBadge" class="rounded-full bg-cream px-2.5 py-0.5 text-[10px] font-semibold text-taupe">Not set</span>
+                  </div>
+                  <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label class="mb-1 block font-semibold text-muted">Sender Gmail Address</label>
+                      <input data-tool-key="gmail_sender_email" type="email" placeholder="ibrahim009.developer@gmail.com"
+                             class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" />
+                    </div>
+                    <div>
+                      <label class="mb-1 block font-semibold text-muted">Display Name</label>
+                      <input data-tool-key="gmail_sender_name" type="text" placeholder="LeadPulse"
+                             class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" />
+                    </div>
+                  </div>
+                  <div>
+                    <label class="mb-1 block font-semibold text-muted">Gmail App Password <span class="font-normal text-taupe">(16-char code from Google, AES encrypted)</span></label>
+                    <div class="flex items-center gap-2">
+                      <input type="password" data-secret-input="GMAIL_APP_PASSWORD" placeholder="Paste 16-char Google App Password..." autocomplete="new-password"
+                             class="min-w-0 flex-1 rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" />
+                      <label class="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted whitespace-nowrap">
+                        <input type="checkbox" data-secret-clear="GMAIL_APP_PASSWORD" class="h-3.5 w-3.5 accent-rose-600" /> Clear
+                      </label>
+                    </div>
+                    <p class="mt-1 text-[10.5px] text-taupe">Get it in 10s: Google Account &rarr; Security &rarr; 2-Step Verification &rarr; <strong>App passwords</strong>. Change the Gmail above anytime in 1 click.</p>
+                  </div>
+                </div>
+
+                <!-- Resend Fallback & Recipients Box -->
                 <div class="space-y-3 rounded-xl border border-hairline bg-white p-4">
+                  <div class="flex items-center justify-between gap-2">
+                    <p class="text-[11px] font-semibold uppercase tracking-wider text-taupe">Resend API (Optional / Fallback)</p>
+                    <span id="resendKeyStatusBadge" class="rounded-full bg-cream px-2.5 py-0.5 text-[10px] font-semibold text-taupe">Not set</span>
+                  </div>
                   <div>
                     <label class="mb-1 block font-semibold text-muted">Resend API Key <span class="font-normal text-taupe">(starts with re_..., encrypted)</span></label>
                     <div class="flex items-center gap-2">
@@ -1418,12 +1459,12 @@
                     </div>
                   </div>
                   <div>
-                    <label class="mb-1 block font-semibold text-muted">From Email <span class="font-normal text-taupe">(use onboarding@resend.dev or your verified domain)</span></label>
+                    <label class="mb-1 block font-semibold text-muted">Resend From Email</label>
                     <input data-tool-key="notification_from_email" type="text" placeholder="LeadPulse <onboarding@resend.dev>"
                            class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" />
                   </div>
                   <div>
-                    <label class="mb-1 block font-semibold text-muted">Notification Recipient Emails <span class="font-normal text-taupe">(one per line — multiple supported)</span></label>
+                    <label class="mb-1 block font-semibold text-muted">Admin Alert Recipient Emails <span class="font-normal text-taupe">(one per line — multiple supported)</span></label>
                     <textarea data-tool-key="notification_to_emails" rows="2" placeholder="you@gmail.com&#10;team@yourdomain.com"
                               class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink"></textarea>
                   </div>
@@ -1439,7 +1480,7 @@
                     </div>
                     <div>
                       <label class="mb-1 block font-semibold text-muted">Upgrade &amp; Reply-To Email <span class="font-normal text-taupe">(shown inside Welcome Email for plan upgrades)</span></label>
-                      <input data-tool-key="welcome_reply_to_email" type="email" placeholder="your-upgrade-email@gmail.com"
+                      <input data-tool-key="welcome_reply_to_email" type="email" placeholder="ibrahim009.developer@gmail.com"
                              class="w-full rounded-xl border border-hairline px-3 py-2 text-xs text-ink outline-none focus:border-ink" />
                     </div>
                   </div>

@@ -2168,10 +2168,13 @@ DEFAULT_TOOL_SETTINGS: Dict[str, Any] = {
     "notify_on_payment_request": True,
     "notify_on_contact": True,
     "telegram_chat_ids": "",
+    "email_provider": "auto",
+    "gmail_sender_email": "ibrahim009.developer@gmail.com",
+    "gmail_sender_name": "LeadPulse",
     "notification_from_email": "LeadPulse <onboarding@resend.dev>",
     "notification_to_emails": "ibrahimshakeshuvo100@gmail.com",
     "send_welcome_email": True,
-    "welcome_reply_to_email": "ibrahimshakeshuvo100@gmail.com",
+    "welcome_reply_to_email": "ibrahim009.developer@gmail.com",
     "admin_2fa_enabled": True,
     "sensitive_2fa_enabled": True,
     "admin_2fa_email": "ibrahimshakeshuvo100@gmail.com",
@@ -2185,6 +2188,7 @@ DEFAULT_TOOL_SETTINGS: Dict[str, Any] = {
 
 MANAGED_SECRET_KEYS: List[str] = [
     "TELEGRAM_BOT_TOKEN",
+    "GMAIL_APP_PASSWORD",
     "RESEND_API_KEY",
     "STRIPE_SECRET_KEY",
     "STRIPE_WEBHOOK_SECRET",
