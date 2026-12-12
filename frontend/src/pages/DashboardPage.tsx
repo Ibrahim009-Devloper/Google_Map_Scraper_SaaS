@@ -1345,12 +1345,20 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             LeadPulse — Google Maps lead generation, website scans and SEO audits.
           </p>
           <nav aria-label="Footer" className="flex items-center gap-6">
-            <a href="#overview" className="font-body text-body-sm text-muted hover:text-ink">
+            <button
+              type="button"
+              onClick={() => document.getElementById('overview')?.scrollIntoView({ behavior: 'smooth' })}
+              className="font-body text-body-sm text-muted hover:text-ink cursor-pointer"
+            >
               Overview
-            </a>
-            <a href="#leads" className="font-body text-body-sm text-muted hover:text-ink">
+            </button>
+            <button
+              type="button"
+              onClick={() => document.getElementById('leads')?.scrollIntoView({ behavior: 'smooth' })}
+              className="font-body text-body-sm text-muted hover:text-ink cursor-pointer"
+            >
               Leads
-            </a>
+            </button>
             <button
               type="button"
               onClick={() => onNavigate('pricing')}

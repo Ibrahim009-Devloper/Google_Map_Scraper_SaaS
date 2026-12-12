@@ -35,6 +35,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, siteConten
   const niches = copyList(siteContent, 'industries', NICHES);
   const [legalModal, setLegalModal] = useState<'terms' | 'privacy' | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const scrollToSection = (id: string) => {
+    const target = document.getElementById(id);
+    if (!target) return;
+    const top = target.getBoundingClientRect().top + window.scrollY - 88;
+    window.scrollTo({ top, behavior: 'smooth' });
+  };
   // Hold the page back while the hero wordmark spells itself out letter by letter.
   const [pageReady, setPageReady] = useState(false);
   const [pageSettled, setPageSettled] = useState(false);
@@ -106,7 +113,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, siteConten
         {/* STICKY HEADER */}
         <header className="sticky top-0 z-30 bg-cream/90 backdrop-blur-md">
           <div className="max-w-[1160px] mx-auto px-4 sm:px-10 h-16 sm:h-20 flex items-center justify-between gap-3">
-            <a href="#top" className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+              className="flex items-center gap-2 sm:gap-2.5 shrink-0 cursor-pointer"
+            >
               <span className="w-8 h-8 rounded-full bg-olive-btn text-cream-light flex items-center justify-center shrink-0">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path
@@ -121,21 +132,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, siteConten
               <span className="font-serif text-xl sm:text-2xl font-medium text-ink tracking-tight whitespace-nowrap">
                 {t('brand_name', 'LeadPulse')}
               </span>
-            </a>
+            </button>
 
             <nav aria-label="Primary" className="hidden md:flex items-center gap-8">
-              <a
-                href="#how-it-works"
-                className="font-sans text-body-sm text-muted hover:text-ink transition-colors whitespace-nowrap shrink-0"
+              <button
+                type="button"
+                onClick={() => scrollToSection('how-it-works')}
+                className="font-sans text-body-sm text-muted hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {t('nav_how_it_works', 'How it works')}
-              </a>
-              <a
-                href="#features"
-                className="font-sans text-body-sm text-muted hover:text-ink transition-colors whitespace-nowrap shrink-0"
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToSection('features')}
+                className="font-sans text-body-sm text-muted hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {t('nav_features', 'Features')}
-              </a>
+              </button>
               <button
                 type="button"
                 onClick={() => onNavigate('pricing')}
@@ -187,20 +200,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, siteConten
 
           {mobileMenuOpen && (
             <div className="md:hidden border-t border-hairline bg-cream px-5 py-4 flex flex-col gap-2">
-              <a
-                href="#how-it-works"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-2.5 text-sm font-medium text-ink"
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  scrollToSection('how-it-works');
+                }}
+                className="py-2.5 text-left text-sm font-medium text-ink cursor-pointer"
               >
                 {t('nav_how_it_works', 'How it works')}
-              </a>
-              <a
-                href="#features"
-                onClick={() => setMobileMenuOpen(false)}
-                className="py-2.5 text-sm font-medium text-ink"
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  scrollToSection('features');
+                }}
+                className="py-2.5 text-left text-sm font-medium text-ink cursor-pointer"
               >
                 {t('nav_features', 'Features')}
-              </a>
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -271,20 +290,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, siteConten
               >
                 {t('hero_cta_primary', 'Get started')}
               </button>
-              <a
-                href="#how-it-works"
-                onClick={(event) => {
-                  event.preventDefault();
-                  const target = document.getElementById('how-it-works');
-                  if (!target) return;
-                  // Offset by the sticky header so the heading isn't hidden under it.
-                  const top = target.getBoundingClientRect().top + window.scrollY - 88;
-                  window.scrollTo({ top, behavior: 'smooth' });
-                }}
+              <button
+                type="button"
+                onClick={() => scrollToSection('how-it-works')}
                 className="h-12 px-7 rounded-full bg-cream-light border border-hairline text-ink font-sans text-body-sm font-semibold inline-flex items-center justify-center btn-light-pill whitespace-nowrap cursor-pointer"
               >
                 {t('hero_cta_secondary', 'How it works')}
-              </a>
+              </button>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-sans text-body-sm text-muted">
               <span className="font-semibold text-ink">{t('hero_free_leads', '25 free leads')}</span>

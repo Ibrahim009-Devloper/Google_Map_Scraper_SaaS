@@ -491,14 +491,18 @@ export const CustomSeoAuditPage: React.FC<CustomSeoAuditPageProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('dashboard', { section: 'pricing' })}
+              onClick={() => onNavigate('pricing')}
               className="font-body text-body-sm text-muted hover:text-ink cursor-pointer"
             >
               Pricing
             </button>
-            <a href="#top" className="font-body text-body-sm text-muted hover:text-ink">
+            <button
+              type="button"
+              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+              className="font-body text-body-sm text-muted hover:text-ink cursor-pointer"
+            >
               SEO Audit
-            </a>
+            </button>
           </nav>
         </div>
       </footer>

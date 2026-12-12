@@ -35,11 +35,6 @@ function routeToPath(
   if (nextRoute === 'login') {
     return options?.authMode === 'signup' ? '/signup' : '/login';
   }
-  if (nextRoute === 'dashboard') {
-    return options?.section && options.section !== 'top'
-      ? `/dashboard#${options.section}`
-      : '/dashboard';
-  }
   return `/${nextRoute}`;
 }
 
@@ -67,14 +62,29 @@ function parseRouteFromLocation(): {
   }
   if (rawPath === '/dashboard') {
     const sec = !isOAuthHash && rawHash ? rawHash : undefined;
+    if (rawHash && !isOAuthHash) {
+      window.history.replaceState(null, '', '/dashboard');
+    }
     return { route: 'dashboard', authMode: 'login', section: sec };
   }
-  if (rawPath === '/pricing') return { route: 'pricing', authMode: 'login' };
-  if (rawPath === '/seo-audit') return { route: 'seo-audit', authMode: 'login' };
-  if (rawPath === '/seo-report') return { route: 'seo-report', authMode: 'login' };
-  if (rawPath === '/contact') return { route: 'contact', authMode: 'login' };
+  if (rawPath === '/pricing') {
+    if (rawHash && !isOAuthHash) window.history.replaceState(null, '', '/pricing');
+    return { route: 'pricing', authMode: 'login' };
+  }
+  if (rawPath === '/seo-audit') {
+    if (rawHash && !isOAuthHash) window.history.replaceState(null, '', '/seo-audit');
+    return { route: 'seo-audit', authMode: 'login' };
+  }
+  if (rawPath === '/seo-report') {
+    if (rawHash && !isOAuthHash) window.history.replaceState(null, '', '/seo-report');
+    return { route: 'seo-report', authMode: 'login' };
+  }
+  if (rawPath === '/contact') {
+    if (rawHash && !isOAuthHash) window.history.replaceState(null, '', '/contact');
+    return { route: 'contact', authMode: 'login' };
+  }
 
-  // Backward-compatible upgrade for legacy /#login, /#pricing, /#dashboard links
+  // Backward-compatible upgrade for legacy /#login, /#pricing, /#dashboard, /#top links
   if (rawPath === '/' && rawHash && !isOAuthHash) {
     if (rawHash.startsWith('login')) {
       const mode = rawHash.includes('mode=signup') ? 'signup' : 'login';
@@ -87,7 +97,7 @@ function parseRouteFromLocation(): {
     }
     if (rawHash.startsWith('dashboard')) {
       const [, sec] = rawHash.split(':');
-      window.history.replaceState(null, '', sec ? `/dashboard#${sec}` : '/dashboard');
+      window.history.replaceState(null, '', '/dashboard');
       return { route: 'dashboard', authMode: 'login', section: sec };
     }
     if (rawHash.startsWith('pricing')) {
@@ -106,6 +116,8 @@ function parseRouteFromLocation(): {
       window.history.replaceState(null, '', '/contact');
       return { route: 'contact', authMode: 'login' };
     }
+    // Clean up any stray anchor hashes like #top, #features, #how-it-works
+    window.history.replaceState(null, '', '/');
   }
 
   return { route: 'landing', authMode: 'login' };
