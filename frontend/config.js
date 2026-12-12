@@ -9,7 +9,7 @@
     host === "leadpluseharvesterpro.devs.li" ||
     host.endsWith(".pages.dev")
   ) {
-    window.LEADPULSE_API_BASE = "https://api.leadpluseharvesterpro.devs.li";
+    window.LEADPULSE_API_BASE = "https://leadpulse-api.devs.li";
   } else {
     window.LEADPULSE_API_BASE = "";
   }

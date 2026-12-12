@@ -25,7 +25,17 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const unreadCount = notifications.filter((n) => n.unread).length;
-  const initials = session?.initials || 'IS';
+  const initials =
+    session?.initials ||
+    (session?.name
+      ? session.name
+          .trim()
+          .split(/\s+/)
+          .map((p) => p[0])
+          .join('')
+          .slice(0, 2)
+          .toUpperCase()
+      : 'U');
 
   const navLinkClass = (isActive: boolean) =>
     `font-body text-body-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -213,51 +223,51 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
             </button>
           )}
 
-          {/* Avatar / Account menu */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                setShowProfileMenu((prev) => !prev);
-                setShowNotifications(false);
-              }}
-              aria-label="Account menu"
-              className="w-9 h-9 rounded-full bg-accent-blue-bg text-accent-blue font-headline text-label-sm flex items-center justify-center shrink-0 cursor-pointer hover:ring-2 hover:ring-brand-blue/40 transition-all"
-            >
-              {initials}
-            </button>
+          {/* Avatar / Account menu — shown ONLY when signed in (never show fake guest avatar) */}
+          {session && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowProfileMenu((prev) => !prev);
+                  setShowNotifications(false);
+                }}
+                aria-label="Account menu"
+                className="w-9 h-9 rounded-full bg-accent-blue-bg text-accent-blue font-headline text-label-sm flex items-center justify-center shrink-0 cursor-pointer hover:ring-2 hover:ring-brand-blue/40 transition-all"
+              >
+                {initials}
+              </button>
 
-            {showProfileMenu && (
-              <div className="absolute right-0 mt-2 w-60 bg-card border border-hairline rounded-lg shadow-lg p-3 z-50 flex flex-col gap-2">
-                <div className="pb-2 border-b border-hairline">
-                  <p className="font-body text-body-sm font-semibold text-ink truncate">
-                    {session ? session.name : 'Guest Workspace'}
-                  </p>
-                  <p className="font-mono text-label-xs text-muted truncate">
-                    {session ? session.agencyName : 'Northbridge Digital'} · {session?.plan || 'Starter'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowProfileMenu(false);
-                    onNavigate('seo-audit');
-                  }}
-                  className="text-left px-2.5 py-1.5 rounded-sm font-body text-body-sm text-ink hover:bg-page cursor-pointer"
-                >
-                  Run an SEO check
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowProfileMenu(false);
-                    onNavigate('landing');
-                  }}
-                  className="text-left px-2.5 py-1.5 rounded-sm font-body text-body-sm text-ink hover:bg-page cursor-pointer"
-                >
-                  View Landing Page
-                </button>
-                {session ? (
+              {showProfileMenu && (
+                <div className="absolute right-0 mt-2 w-60 bg-card border border-hairline rounded-lg shadow-lg p-3 z-50 flex flex-col gap-2">
+                  <div className="pb-2 border-b border-hairline">
+                    <p className="font-body text-body-sm font-semibold text-ink truncate">
+                      {session.name}
+                    </p>
+                    <p className="font-mono text-label-xs text-muted truncate">
+                      {session.email || session.agencyName || 'LeadPulse'} · {session.plan}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowProfileMenu(false);
+                      onNavigate('seo-audit');
+                    }}
+                    className="text-left px-2.5 py-1.5 rounded-sm font-body text-body-sm text-ink hover:bg-page cursor-pointer"
+                  >
+                    Run an SEO check
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowProfileMenu(false);
+                      onNavigate('landing');
+                    }}
+                    className="text-left px-2.5 py-1.5 rounded-sm font-body text-body-sm text-ink hover:bg-page cursor-pointer"
+                  >
+                    View Landing Page
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -268,21 +278,10 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
                   >
                     Sign out
                   </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowProfileMenu(false);
-                      onNavigate('login', { authMode: 'login' });
-                    }}
-                    className="text-left px-2.5 py-1.5 rounded-sm font-body text-body-sm text-accent-blue hover:bg-accent-blue-bg cursor-pointer"
-                  >
-                    Sign in to workspace
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

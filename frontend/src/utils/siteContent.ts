@@ -33,7 +33,7 @@ function backendBase(): string {
       host === 'leadpluseharvesterpro.devs.li' ||
       host.endsWith('.pages.dev')
     ) {
-      raw = 'https://api.leadpluseharvesterpro.devs.li';
+      raw = 'https://leadpulse-api.devs.li';
     }
   }
   return raw.replace(/\/+$/, '');

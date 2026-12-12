@@ -11,7 +11,7 @@ function resolveApiBase() {
     host === "leadpluseharvesterpro.devs.li" ||
     host.endsWith(".pages.dev")
   ) {
-    return "https://api.leadpluseharvesterpro.devs.li";
+    return "https://leadpulse-api.devs.li";
   }
   return "";
 }

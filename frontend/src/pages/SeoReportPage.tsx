@@ -40,7 +40,7 @@ export const SeoReportPage: React.FC<SeoReportPageProps> = ({
   const [loadingPageRank, setLoadingPageRank] = useState(false);
   const [copiedHook, setCopiedHook] = useState(false);
   const [showFullModal, setShowFullModal] = useState(false);
-  const [agencyName, setAgencyName] = useState(session?.agencyName || 'Northbridge Digital');
+  const [agencyName, setAgencyName] = useState(session?.agencyName || 'LeadPulse Agency');
   const [brandColor, setBrandColor] = useState('#075985');
 
   // Check cards cascade in one-by-one as they scroll into view

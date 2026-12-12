@@ -118,7 +118,7 @@ export async function exportLeadsToXlsx(leads: LeadItem[], filename = 'leadpulse
 
 export async function downloadWhiteLabelPdf(
   report: SeoReportData,
-  agencyName = 'Northbridge Digital',
+  agencyName = 'LeadPulse Agency',
   brandColorHex = '#075985'
 ): Promise<void> {
   const { jsPDF } = await import('jspdf');

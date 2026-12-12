@@ -649,20 +649,14 @@ export default function App() {
   const handleUpgradePlan = (plan: 'Starter' | 'Pro' | 'Premium', bonusCredits: number) => {
     setCredits((prev) => {
       const next = plan === 'Starter' ? Math.max(prev, 50) : prev + bonusCredits;
-      const baseSession: UserSession = session || {
-        name: 'Imran Siddiqui',
-        agencyName: 'Northbridge Digital',
-        email: 'imran@northbridgedigital.co.uk',
-        initials: 'IS',
-        plan,
-        credits: next,
-      };
-      const updated = { ...baseSession, plan, credits: next };
-      setSession(updated);
-      try {
-        localStorage.setItem('leadpulse_session', JSON.stringify(updated));
-      } catch {
-        // ignore
+      if (session) {
+        const updated = { ...session, plan, credits: next };
+        setSession(updated);
+        try {
+          localStorage.setItem('leadpulse_session', JSON.stringify(updated));
+        } catch {
+          // ignore
+        }
       }
       return next;
     });

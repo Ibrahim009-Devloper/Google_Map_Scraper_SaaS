@@ -528,7 +528,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   type="text"
                   value={signupAgency}
                   onChange={(e) => setSignupAgency(e.target.value)}
-                  placeholder="Northbridge Digital"
+                  placeholder="Your Agency Name"
                   className="h-11 px-4 rounded-card-sm bg-cream border border-hairline font-sans text-body-md text-ink placeholder:text-muted focus:outline-none focus:border-ink"
                 />
               </div>
